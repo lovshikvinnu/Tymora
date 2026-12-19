@@ -356,10 +356,7 @@ Inside an atomic write transaction:
 
 ---
 
-## 5. Remaining Unresolved Details
+## 5. Related Decisions & References
 
-1. **Entertainment Session Overdraft Settlement on Stop:** If an active entertainment session runs longer than the user's current balance (e.g., balance was `1,200s` and elapsed duration on stop reaches `1,800s`), confirm whether stopping should:
-   - **Option A:** Deduct up to available balance (`1,200s`, bringing wallet to `0`) and close the session with an `overdraft_seconds` audit note (preventing the session from being stuck open), **OR**
-   - **Option B:** Strictly reject with `HTTP 409` (requiring a manual adjustment/force-stop flow).
-2. **Single Active Entertainment Session:** Confirm whether at most one `active` entertainment session should be enforced via a partial unique index (matching `focus_sessions`).
-3. **Focus Session Interruption Detection Threshold:** Confirm exact rules for moving an `active` session into `needs_review` (e.g., startup sweep on server restart + configurable max segment age threshold).
+- **Approved Decisions:** [ADR-002](../decisions/ADR/ADR-002-synchronous-sqlalchemy-sqlite-wal.md), [ADR-003](../decisions/ADR/ADR-003-ledger-credit-lots-and-fifo-expiry.md), [ADR-004](../decisions/ADR/ADR-004-focus-session-segments-and-recovery-review.md), [ADR-005](../decisions/ADR/ADR-005-timed-entertainment-sessions.md)
+- **Unresolved Edge Decisions:** See [Pending Architecture Decisions](../decisions/PENDING_DECISIONS.md) (`PD-001`, `PD-002`, `PD-003`).

@@ -1,0 +1,29 @@
+# ADR-005: Timed Entertainment Sessions as the Spending Model
+
+- **Decision ID:** ADR-005
+- **Title:** Timed Entertainment Sessions as the Spending Model
+- **Date:** 2026-12-19
+- **Status:** accepted
+
+## Context and Problem
+
+Entertainment consumption in Tymora v0.1 could either be recorded as an arbitrary manual point-in-time deduction ("spend 30 minutes") or modeled as a timed entertainment session (`start` and `stop`) that measures actual elapsed time.
+
+## Options Considered
+
+1. **Flat point-in-time credit debit** (`POST /wallet/spend` with user-entered duration).
+2. **Timed entertainment sessions** (`start` and `stop` recording actual elapsed duration and deducting credits accordingly).
+
+## Decision Taken
+
+Adopt **timed entertainment sessions** (`entertainment_sessions`) as the spending model. In v0.1, users manually start and stop an entertainment session, and the server records actual elapsed integer seconds and deducts credits using earliest-expiring-first allocation. Automatic application/browser monitoring and blocking remain outside v0.1 scope.
+
+## Reasoning
+
+- Aligns the user experience directly with real-time **Work → Earn → Enjoy** time tracking.
+- Provides a natural domain abstraction that future Windows/browser trackers can automate later without changing the core wallet model.
+
+## Consequences and Trade-Offs
+
+- **Positive:** Accurate duration-based spending and seamless path toward future automated tracking.
+- **Trade-off:** Introduces an overdraft edge case if a user stops a session after exceeding their available wallet balance (tracked in Pending Decisions).

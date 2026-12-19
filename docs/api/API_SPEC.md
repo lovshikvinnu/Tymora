@@ -359,8 +359,7 @@ Read-only paginated ledger query supporting `transaction_type` (`earn` | `spend`
 
 ---
 
-## 7. Remaining Unresolved Details
+## 7. Related Decisions & References
 
-1. **Entertainment Overdraft Behavior on `stop`:** If a timed entertainment session runs longer than the available balance at stop time, confirm whether `stop` clamps deduction to available balance (with audit flag) vs returning `HTTP 409` (and if `409`, what fallback closes the open session).
-2. **Entertainment Session Pause/Cancel:** Confirm whether `entertainment-sessions` in v0.1 need `pause`/`resume`/`cancel` endpoints or strictly `start`/`stop`.
-3. **Exact CSRF Header/Token Contract:** Confirm whether Vite dev + localhost production uses `Origin`/`Sec-Fetch-Site` + custom header (`X-Tymora-Request`) or double-submit CSRF cookie/header.
+- **Approved Decisions:** [ADR Index](../decisions/ADR/README.md) ([ADR-003](../decisions/ADR/ADR-003-ledger-credit-lots-and-fifo-expiry.md), [ADR-004](../decisions/ADR/ADR-004-focus-session-segments-and-recovery-review.md), [ADR-005](../decisions/ADR/ADR-005-timed-entertainment-sessions.md), [ADR-006](../decisions/ADR/ADR-006-localhost-security-and-csrf-protection.md))
+- **Unresolved Edge Decisions:** See [Pending Architecture Decisions](../decisions/PENDING_DECISIONS.md) (`PD-001`, `PD-002`, `PD-003`, `PD-004`).
