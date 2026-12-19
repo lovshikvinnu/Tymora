@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, TymoraError
+from app.core.ids import parse_uuidv4
 from app.core.time import coerce_utc, ensure_utc, to_utc_iso, utc_now
 from app.models.wallet import IdempotencyRecord
 from app.repositories import idempotency_repository
@@ -45,28 +46,14 @@ def validate_idempotency_key(raw_key: str) -> str:
     """Validate and normalize a UUIDv4 Idempotency-Key string (max length 64)."""
     if not isinstance(raw_key, str):
         raise InvalidIdempotencyKeyError("Idempotency-Key must be a UUIDv4 string.")
-    if not raw_key or raw_key != raw_key.strip():
-        raise InvalidIdempotencyKeyError(
-            "Idempotency-Key must not be empty or contain leading/trailing whitespace."
-        )
     if len(raw_key) > IDEMPOTENCY_KEY_MAX_LENGTH:
         raise InvalidIdempotencyKeyError(
             f"Idempotency-Key exceeds maximum length of {IDEMPOTENCY_KEY_MAX_LENGTH} characters."
         )
-    if raw_key.startswith("{") or raw_key.lower().startswith("urn:"):
-        raise InvalidIdempotencyKeyError(
-            "Idempotency-Key must be a standard UUIDv4 string without braces or URN prefix."
-        )
-
     try:
-        parsed = UUID(raw_key)
+        parsed = parse_uuidv4(raw_key, field_name="Idempotency-Key")
     except ValueError as exc:
-        raise InvalidIdempotencyKeyError("Idempotency-Key must be a valid UUIDv4.") from exc
-
-    if parsed.version != 4:
-        raise InvalidIdempotencyKeyError(
-            f"Idempotency-Key must be UUID version 4, got version {parsed.version}."
-        )
+        raise InvalidIdempotencyKeyError(str(exc)) from exc
     return str(parsed)
 
 

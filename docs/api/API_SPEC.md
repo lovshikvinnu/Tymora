@@ -197,8 +197,34 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 
 ### 6.3 Wallet (Read-Only) & Policy
 
-- **`GET /api/v1/wallet`** *(Implemented in Stage 3)*: Strictly read-only; never materializes expirations, mutates lots, or prunes `idempotency_records`. Reads active `RewardPolicy` (returns `500 INTERNAL_ERROR` and logs if missing/corrupted), sums active lots satisfying `status = 'active' AND expires_at > now_utc AND remaining_seconds > 0`, and returns `available_balance_seconds`, `max_balance_seconds`, `active_lots` (sorted `expires_at ASC, created_at ASC, id ASC`), and UTC `as_of`.
+- **`GET /api/v1/wallet`** *(Implemented in Stage 3)*: Strictly read-only; never materializes expirations, mutates lots, or prunes `idempotency_records`. Reads active `RewardPolicy` (returns `500 INTERNAL_ERROR` and logs if missing/corrupted), sums active lots satisfying `status = 'active' AND expires_at > now_utc AND remaining_seconds > 0`, and returns `available_balance_seconds`, `max_balance_seconds`, `active_lots` (sorted `expires_at ASC, created_at ASC, id ASC`), and UTC `as_of`. `active_lots` items intentionally omit `status` because all returned lots are active, unexpired, and positive-balance.
+
+**Response `200 OK` (`GET /api/v1/wallet`):**
+```json
+{
+  "available_balance_seconds": 650,
+  "max_balance_seconds": 10800,
+  "active_lots": [
+    {
+      "id": "c9999999-1111-4222-8333-444444444444",
+      "earn_transaction_id": "a1111111-2222-4333-8444-555555555555",
+      "initial_seconds": 250,
+      "remaining_seconds": 250,
+      "expires_at": "2026-12-21T09:00:00Z",
+      "created_at": "2026-12-19T09:00:00Z"
+    }
+  ],
+  "as_of": "2026-12-19T10:00:00Z"
+}
+```
+
 - **`GET /api/v1/wallet/transactions`** *(Implemented in Stage 3)*: Strictly read-only paginated ledger query. Supports optional `transaction_type` (`earn` | `spend` | `expire`), `limit` (default `20`, `1..100`), `offset` (default `0`, `>= 0`). Ordered by `created_at DESC, id DESC`; returns `{ items, total, limit, offset }`. Never exposes `idempotency_key`.
+
+- **Permanent Earning Replay vs. 7-Day Cache Contract:**
+  - While the 7-day `idempotency_records` cache retains a response (Stage 5 completion endpoints), identical retries return the exact cached HTTP response (preserving original requested/forfeited amounts).
+  - Once the 7-day cache expires or is unavailable, `wallet_service.earn_credits` / `earn_credits_in_tx` permanently protects **positive** earnings via `wallet_transactions`: same `(focus_session_id, idempotency_key)` replays `credited_seconds` from the ledger with `requested_reward_seconds: null` and `forfeited_seconds: null` (`replayed: true`), rather than fabricating unavailable historical request values.
+  - Zero-credit earnings create no `wallet_transactions` or `credit_lots` rows; their replay protection relies on the 7-day `idempotency_records` cache and, in Stage 5, terminal `focus_sessions` state persisted atomically in the same transaction.
+
 - `GET /api/v1/policy` & `PUT /api/v1/policy` *(Pending Stage 4)*: View or create a new active reward policy version (`PUT` requires `X-Tymora-Request`).
 
 ---

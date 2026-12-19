@@ -18,6 +18,7 @@ from app.core.exceptions import (
     TymoraError,
     ValidationError,
 )
+from app.core.ids import parse_uuidv4
 from app.core.time import coerce_utc, ensure_utc, utc_now
 from app.database.session import immediate_transaction
 from app.models.wallet import CreditLot, WalletAllocation, WalletTransaction
@@ -47,13 +48,19 @@ class ExpiryMaterializationResult:
 
 @dataclass(frozen=True, slots=True)
 class EarnCreditsResult:
-    """Auditable outcome of a wallet credit-earning operation."""
+    """Auditable outcome of a wallet credit-earning operation.
+
+    For permanent ledger-only replays (when the 7-day response cache is unavailable),
+    ``requested_reward_seconds`` and ``forfeited_seconds`` are ``None`` because the
+    permanent ledger stores only ``credited_seconds`` and never invents historical
+    request inputs.
+    """
 
     focus_session_id: UUID
     policy_id: UUID
-    requested_reward_seconds: int
+    requested_reward_seconds: int | None
     credited_seconds: int
-    forfeited_seconds: int
+    forfeited_seconds: int | None
     transaction_id: UUID | None
     credit_lot_id: UUID | None
     idempotency_key: str
@@ -145,14 +152,22 @@ def materialize_expired_lots(
 
 def earn_credits_in_tx(
     session: Session,
-    focus_session_id: UUID,
-    policy_id: UUID,
+    focus_session_id: UUID | str,
+    policy_id: UUID | str,
     requested_reward_seconds: int,
     idempotency_key: str,
     description: str | None = None,
     now_utc: datetime | None = None,
 ) -> EarnCreditsResult:
     """Grant credits atomically for a focus session inside the caller's write transaction."""
+    try:
+        validated_focus_session_id = parse_uuidv4(
+            focus_session_id, field_name="focus_session_id"
+        )
+        validated_policy_id = parse_uuidv4(policy_id, field_name="policy_id")
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+
     if (
         isinstance(requested_reward_seconds, bool)
         or not isinstance(requested_reward_seconds, int)
@@ -165,20 +180,22 @@ def earn_credits_in_tx(
     normalized_key = validate_idempotency_key(idempotency_key)
     resolved_now = ensure_utc(now_utc) if now_utc is not None else utc_now()
 
-    focus_session = wallet_repository.get_focus_session_by_id(session, focus_session_id)
+    focus_session = wallet_repository.get_focus_session_by_id(
+        session, validated_focus_session_id
+    )
     if focus_session is None:
         raise NotFoundError(
             code="SESSION_NOT_FOUND",
-            message=f"Focus session {focus_session_id} was not found.",
-            details={"focus_session_id": str(focus_session_id)},
+            message=f"Focus session {validated_focus_session_id} was not found.",
+            details={"focus_session_id": str(validated_focus_session_id)},
         )
 
-    policy = policy_repository.get_policy_by_id(session, policy_id)
+    policy = policy_repository.get_policy_by_id(session, validated_policy_id)
     if policy is None:
         raise NotFoundError(
             code="POLICY_NOT_FOUND",
-            message=f"Reward policy {policy_id} was not found.",
-            details={"policy_id": str(policy_id)},
+            message=f"Reward policy {validated_policy_id} was not found.",
+            details={"policy_id": str(validated_policy_id)},
         )
 
     if focus_session.policy_id != policy.id:
@@ -186,14 +203,14 @@ def earn_credits_in_tx(
             code="INVALID_REQUEST",
             message="Policy ID does not match the focus session's assigned reward policy.",
             details={
-                "focus_session_id": str(focus_session_id),
+                "focus_session_id": str(validated_focus_session_id),
                 "expected_policy_id": str(focus_session.policy_id),
                 "policy_id": str(policy.id),
             },
         )
 
     existing_by_session = wallet_repository.get_transaction_by_focus_session(
-        session, focus_session_id
+        session, validated_focus_session_id
     )
     existing_by_key = wallet_repository.get_transaction_by_type_and_idempotency_key(
         session,
@@ -207,7 +224,7 @@ def earn_credits_in_tx(
                 code="INVALID_STATE_TRANSITION",
                 message="Focus session already has an earning transaction with a different idempotency key.",
                 details={
-                    "focus_session_id": str(focus_session_id),
+                    "focus_session_id": str(validated_focus_session_id),
                     "existing_transaction_id": str(existing_by_session.id),
                 },
             )
@@ -223,11 +240,11 @@ def earn_credits_in_tx(
         credited = existing_by_session.amount_seconds
         available_balance = wallet_repository.sum_available_balance(session, now_utc=resolved_now)
         return EarnCreditsResult(
-            focus_session_id=focus_session_id,
+            focus_session_id=validated_focus_session_id,
             policy_id=policy.id,
-            requested_reward_seconds=requested_reward_seconds,
+            requested_reward_seconds=None,
             credited_seconds=credited,
-            forfeited_seconds=max(0, requested_reward_seconds - credited),
+            forfeited_seconds=None,
             transaction_id=existing_by_session.id,
             credit_lot_id=existing_lot.id,
             idempotency_key=normalized_key,
@@ -243,7 +260,7 @@ def earn_credits_in_tx(
             message="Idempotency-Key has already been used for another focus session earning.",
             details={
                 "idempotency_key": normalized_key,
-                "focus_session_id": str(focus_session_id),
+                "focus_session_id": str(validated_focus_session_id),
             },
         )
 
@@ -256,7 +273,7 @@ def earn_credits_in_tx(
 
     if credited_seconds == 0:
         return EarnCreditsResult(
-            focus_session_id=focus_session_id,
+            focus_session_id=validated_focus_session_id,
             policy_id=policy.id,
             requested_reward_seconds=requested_reward_seconds,
             credited_seconds=0,
@@ -271,7 +288,7 @@ def earn_credits_in_tx(
         )
 
     earn_tx = WalletTransaction(
-        focus_session_id=focus_session_id,
+        focus_session_id=validated_focus_session_id,
         entertainment_session_id=None,
         policy_id=policy.id,
         transaction_type="earn",
@@ -285,7 +302,7 @@ def earn_credits_in_tx(
     except IntegrityError as exc:
         translated = _translate_earn_integrity_error(
             exc,
-            focus_session_id=focus_session_id,
+            focus_session_id=validated_focus_session_id,
             idempotency_key=normalized_key,
         )
         if translated is not None:
@@ -305,7 +322,7 @@ def earn_credits_in_tx(
     wallet_repository.create_credit_lot(session, credit_lot)
 
     return EarnCreditsResult(
-        focus_session_id=focus_session_id,
+        focus_session_id=validated_focus_session_id,
         policy_id=policy.id,
         requested_reward_seconds=requested_reward_seconds,
         credited_seconds=credited_seconds,
@@ -322,8 +339,8 @@ def earn_credits_in_tx(
 
 def earn_credits(
     engine: Engine,
-    focus_session_id: UUID,
-    policy_id: UUID,
+    focus_session_id: UUID | str,
+    policy_id: UUID | str,
     requested_reward_seconds: int,
     idempotency_key: str,
     description: str | None = None,

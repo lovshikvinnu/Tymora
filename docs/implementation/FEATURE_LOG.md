@@ -4,6 +4,19 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 2 Stage 3 — PR #4 Architecture Review Corrections (2026-12-19)
+
+- **Branch:** `feat/004-milestone2-stage3-wallet-ledger` (updating PR `#4` without creating a new PR or starting Stage 4)
+- **What Was Corrected:**
+  - `backend/app/core/ids.py` & `backend/app/services/idempotency_service.py`: Added shared `parse_uuidv4()` helper reusing `parse_uuid()` and reused it in `validate_idempotency_key()` to avoid duplicate UUIDv4 parsing logic.
+  - `backend/app/services/wallet_service.py`: Validated `focus_session_id` and `policy_id` with `parse_uuidv4()` at the entry of `earn_credits_in_tx()` before any DB access (raising `422 VALIDATION_ERROR` on malformed/non-v4 inputs while preserving `404` for nonexistent valid UUIDv4s). Updated `EarnCreditsResult` so permanent ledger-only replays (`replayed=True`) return `credited_seconds` from the persisted `WalletTransaction` and `requested_reward_seconds=None`, `forfeited_seconds=None` rather than reconstructing contradictory values from retried inputs.
+  - `backend/app/schemas/wallet.py`: Removed redundant `status` field from `CreditLotResponse` (retaining `CreditLot.status` internally and in the database).
+  - `backend/tests/test_wallet.py`: Added `10` parameterized malformed/non-v4 UUIDv4 validation tests proving zero DB access, updated permanent replay regression test to pass a changed `requested_reward_seconds` after 7-day cache pruning and verify `None` for unknown original requested/forfeited amounts, and verified `status` is absent from `GET /api/v1/wallet` `active_lots` payloads.
+  - Docs: Explicitly documented the positive-earning-only permanent ledger boundary, zero-credit 7-day cache dependency + Stage 5 terminal completion requirement, ledger-only replay contract, and `CreditLotResponse` shape across `API_SPEC.md`, `DATABASE.md`, `KNOWN_ISSUES.md`, `FEATURE_LOG.md`, `CHANGELOG.md`, `TEST_PLAN.md`, `TEST_RESULTS.md`, and `CURRENT_HANDOFF.md`.
+- **Tests & Checks Executed:** Local `pytest -v` → **129 passed, 0 failed** (`117` expected warnings) in `5.40s` (`test_wallet.py`: `31` passed); `pip check` → `No broken requirements found.`; Alembic `upgrade head` + `check` on temporary SQLite DB → `No new upgrade operations detected.` (`exit 0`, no schema migration added).
+
+---
+
 ## Milestone 2 Stage 3 — Wallet Ledger, Earning, Expiry Materialization & Read-Only Wallet APIs (2026-12-19)
 
 - **Branch:** `feat/004-milestone2-stage3-wallet-ledger` (branched from `main` at `e14a5dc9f8a1d25c8edfeb63e776c30ea14ca957bcf822098604555cfc1bbf77`)

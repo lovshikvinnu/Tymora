@@ -1,8 +1,9 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-19  
-**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Stage 3 Complete** (Wallet Ledger, Earning, Expiry Materialization & Read-Only Wallet APIs; awaiting Stage 3 PR review before Stage 4)  
-**Git Branch:** `feat/004-milestone2-stage3-wallet-ledger` (branched from `main` at `e14a5dc9f8a1d25c8edfeb63e776c30ea14ca957bcf822098604555cfc1bbf77`; PR open into `main` — do not merge without architecture approval)
+**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Stage 3 Corrections Complete (Awaiting Fresh Architecture Review)**  
+**Git Branch & PR:** `feat/004-milestone2-stage3-wallet-ledger` · **PR #4** (`OPEN`, unmerged, targeting `main` at `e14a5dc9f8a1d25c8edfeb63e776c30ea14ca957bcf822098604555cfc1bbf77`)  
+**Stage 4 Authorization:** **Not authorized** — wait for fresh architecture review and approval of PR #4 before starting Stage 4.
 
 ---
 
@@ -19,30 +20,29 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 - **Milestone 2 Staged Implementation Sequence:**
   1. **Stage 1 (Merged at `3843e94`):** Synchronous SQLite driver hardening, `FocusSession.review_audits` `delete-orphan` removal, `env.py` SQLite FK migration lifecycle, and online-only Migration `0002_wallet_tx_sign_invariant`.
   2. **Stage 2 (Merged at `e14a5dc`):** FastAPI `lifespan`, `app.state` DB dependencies (`dependencies.py`), atomic default `RewardPolicy` startup bootstrap (`BEGIN IMMEDIATE`), and reusable transaction-scoped 7-day `IdempotencyRecord` infrastructure.
-  3. **Stage 3 (Done in this branch):** Wallet repositories, write-path overdue lot expiry materialization (`created_at = lot.expires_at` + positive `WalletAllocation`), atomic earning (`earn_credits` / `earn_credits_in_tx`) with policy provenance & permanent ledger idempotency, and strictly read-only `GET /api/v1/wallet` + `GET /api/v1/wallet/transactions`.
-  4. **Stage 4 (Next after Stage 3 approval):** Pure reward calculator + `GET`/`PUT /api/v1/policy` (`409 ACTIVE_SESSION_EXISTS`, `409 POLICY_CAP_BELOW_BALANCE`, no-op if unchanged).
-  5. **Stage 5:** Focus lifecycle (`POST/GET /sessions*`, `pause`, `resume`, `complete`, `cancel`, `review`), `>14,400s` commit-before-409 `needs_review`, startup recovery, `ADR-010` mutual exclusion.
-  6. **Stage 6:** Full regression suite, security & migration checks, and complete documentation update.
+  3. **Stage 3 (Implemented on `feat/004-milestone2-stage3-wallet-ledger` / PR #4 — awaiting fresh architecture review; not approved/merged):** Wallet repositories, write-path overdue lot expiry materialization (`created_at = lot.expires_at` + positive `WalletAllocation`), atomic earning (`earn_credits` / `earn_credits_in_tx`) with policy provenance & permanent positive-earning ledger idempotency, and strictly read-only `GET /api/v1/wallet` + `GET /api/v1/wallet/transactions`.
+  4. **Stage 4 (Not yet authorized):** Pure reward calculator + `GET`/`PUT /api/v1/policy`.
+  5. **Stage 5 (Not yet authorized):** Focus lifecycle (`POST/GET /sessions*`, `pause`, `resume`, `complete`, `cancel`, `review`), `>14,400s` commit-before-409 `needs_review`, startup recovery, `ADR-010` mutual exclusion, and terminal zero-credit completion protection.
+  6. **Stage 6 (Not yet authorized):** Full regression suite, security & migration checks, and complete documentation update.
 
 ---
 
-## 3. Completed Work (Milestone 1 + Stages 1–2 Merged + Milestone 2 Stage 3)
+## 3. Stage 3 Implementation & PR #4 Review Corrections
 
-- **Wallet Repositories (`backend/app/repositories/wallet_repository.py` & `policy_repository.py`):** Added non-committing SQLAlchemy 2.x queries for `WalletTransaction`, `CreditLot`, and `WalletAllocation` (create/flush, lookup by focus session / `(transaction_type, idempotency_key)` / earn transaction, overdue & available active lot queries, paginated ledger history `created_at DESC, id DESC`, counts, ledger/available balance sums, and `get_policy_by_id`).
-- **Expiry Materialization (`wallet_service.materialize_expired_lots`):** Runs inside caller-owned `BEGIN IMMEDIATE`, selects `status == 'active' AND expires_at <= now_utc`, inserts negative `expire` transactions (`created_at = lot.expires_at`) + positive `WalletAllocation` (`created_at = now_utc`) for positive remaining balances, marks zero-remaining overdue active lots expired without zero-value rows, and rolls back atomically on failure.
-- **Earning Service (`wallet_service.earn_credits` & `earn_credits_in_tx`):** Validates non-negative non-boolean integer `requested_reward_seconds` and UUIDv4 `idempotency_key`, verifies `focus_session.policy_id == policy_id`, enforces permanent ledger idempotency (same session + same key replay; same key + other session `409 IDEMPOTENCY_KEY_CONFLICT`; same session + other key `409 INVALID_STATE_TRANSITION`) surviving 7-day `idempotency_records` cache pruning, materializes overdue expirations before cap calculation, omits ledger/lot rows on zero-credit results, and selectively translates only recognized duplicate earning `IntegrityError`s.
-- **Read-Only Wallet APIs (`backend/app/api/v1/wallet.py`, `backend/app/schemas/wallet.py`):** Implemented strictly non-mutating `GET /api/v1/wallet` (returns `available_balance_seconds`, `max_balance_seconds`, sorted `active_lots` excluding overdue lots, UTC `as_of`; `500 INTERNAL_ERROR` if active policy missing/corrupted) and `GET /api/v1/wallet/transactions` (`transaction_type`, `limit` 1..100 default 20, `offset` >= 0, exact `total`, never exposes `idempotency_key`).
-- **Tests:** `119 passed, 0 failed` (`test_core.py`: 36, `test_database.py`: 13, `test_idempotency.py`: 16, `test_lifespan_and_dependencies.py`: 11, `test_security.py`: 22, `test_wallet.py`: 21). `pip check` clean; `alembic upgrade head` & `alembic check` exited `0`.
+- **UUIDv4 Service-Boundary Validation (`ids.py`, `idempotency_service.py`, `wallet_service.py`):** Added `parse_uuidv4()` (reusing `parse_uuid()`) and applied it to both `focus_session_id` and `policy_id` at the entry of `earn_credits_in_tx()` prior to any database access (`422 VALIDATION_ERROR` for malformed or non-v4 UUIDs; valid UUIDv4s with nonexistent records continue returning `404 SESSION_NOT_FOUND` / `404 POLICY_NOT_FOUND`).
+- **Permanent Ledger Replay Contract (`wallet_service.py`):** `EarnCreditsResult` keeps `credited_seconds` from the persisted `WalletTransaction` on permanent ledger-only replays (`replayed=True` after 7-day `idempotency_records` cache expiry) and explicitly sets `requested_reward_seconds = None` and `forfeited_seconds = None` so unavailable historical inputs are never fabricated or mismatched against retried arguments. First-time earnings preserve integer `requested_reward_seconds` and `forfeited_seconds`, and Stage 5 cached responses preserve the original payload within the 7-day cache window.
+- **Zero-Credit Permanent Idempotency Boundary (Documented, Behavior Unchanged):** Permanent ledger-based earning idempotency applies only to positive earnings. Zero-credit earning operations intentionally do not create zero-value `wallet_transactions` or `credit_lots` rows; their replay protection depends on the 7-day `idempotency_records` cache until **Stage 5** makes focus-session completion terminal and persists completion/idempotency state atomically in the same transaction.
+- **`CreditLotResponse` Alignment (`schemas/wallet.py`):** Removed the redundant `status` field from `CreditLotResponse` (`GET /api/v1/wallet` returns only active, unexpired, positive-balance lots), leaving `CreditLot.status` unchanged in the database and internal lifecycle logic.
+- **Database Migrations:** **No schema migrations were added or modified** in Stage 3 or in these review corrections.
 
 ---
 
-## 4. Pending Work
+## 4. Verification Results (Local Execution Only — No GitHub CI Configured)
 
-- Milestone 2 Stage 4: Reward calculation engine & versioned `/api/v1/policy` endpoints (`FEAT-004`).
-- Milestone 2 Stage 5: Focus session lifecycle, recovery review & audit (`FEAT-003`).
-- Milestone 2 Stage 6: Final Milestone 2 integration, regression & documentation sync.
-- Milestone 3: `FEAT-005` FIFO spending allocator + `FEAT-006` (timed entertainment sessions & overdraft settlement).
-- Milestone 4: `FEAT-007` (`dashboard/` Vite + React + TypeScript + Tailwind UI).
+- **Focused Wallet Suite (`..\.venv\Scripts\pytest.exe -v tests/test_wallet.py`):** **31 passed, 0 failed** (`63` expected warnings) in `3.51s`.
+- **Full Backend Suite (`..\.venv\Scripts\pytest.exe -v`):** **129 passed, 0 failed** (`117` expected warnings) in `5.40s` (`test_core.py`: 36, `test_database.py`: 13, `test_idempotency.py`: 16, `test_lifespan_and_dependencies.py`: 11, `test_security.py`: 22, `test_wallet.py`: 31).
+- **Dependency Check (`..\.venv\Scripts\pip.exe check`):** `No broken requirements found.` (`exit 0`).
+- **Alembic Check (temporary SQLite DB):** `alembic upgrade head` & `alembic check` → `No new upgrade operations detected.` (`exit 0`).
 
 ---
 
@@ -50,44 +50,23 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 - Wallet API & Schemas: [wallet.py](../../backend/app/api/v1/wallet.py) · [router.py](../../backend/app/api/v1/router.py) · [wallet.py](../../backend/app/schemas/wallet.py)
 - Wallet Service & Repos: [wallet_service.py](../../backend/app/services/wallet_service.py) · [wallet_repository.py](../../backend/app/repositories/wallet_repository.py) · [policy_repository.py](../../backend/app/repositories/policy_repository.py)
-- Core & Shared Helpers: [time.py](../../backend/app/core/time.py) · [exceptions.py](../../backend/app/core/exceptions.py) · [idempotency_service.py](../../backend/app/services/idempotency_service.py)
+- Core & Shared Helpers: [ids.py](../../backend/app/core/ids.py) · [time.py](../../backend/app/core/time.py) · [exceptions.py](../../backend/app/core/exceptions.py) · [idempotency_service.py](../../backend/app/services/idempotency_service.py)
 - Tests: [test_wallet.py](../../backend/tests/test_wallet.py) · [test_core.py](../../backend/tests/test_core.py) · [test_database.py](../../backend/tests/test_database.py) · [test_lifespan_and_dependencies.py](../../backend/tests/test_lifespan_and_dependencies.py) · [test_idempotency.py](../../backend/tests/test_idempotency.py) · [test_security.py](../../backend/tests/test_security.py)
 - Docs: [DATABASE.md](../database/DATABASE.md) · [API_SPEC.md](../api/API_SPEC.md) · [IMPLEMENTATION_STATUS.md](../implementation/IMPLEMENTATION_STATUS.md) · [FEATURE_LOG.md](../implementation/FEATURE_LOG.md) · [TEST_RESULTS.md](../testing/TEST_RESULTS.md) · [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md)
 
 ---
 
-## 6. Development & Test Commands
-
-```powershell
-# Activate Python 3.12 virtual environment
-.\.venv\Scripts\Activate.ps1
-
-# Run full automated test suite (119 tests)
-cd backend
-..\.venv\Scripts\pytest.exe -v
-
-# Verify dependency integrity
-..\.venv\Scripts\pip.exe check
-
-# Provision database online (required before running uvicorn)
-$env:TYMORA_DATABASE_URL="sqlite:///./data/tymora.db"
-..\.venv\Scripts\alembic.exe upgrade head
-..\.venv\Scripts\alembic.exe check
-```
-
----
-
-## 7. Known Issues
+## 6. Known Issues
 
 - `ENV-001`: Host uses `py -V:Astral/CPython3.12.13` instead of `py -3.12`.
 - `DB-001`: Alembic emits expected reflection warnings for `uq_focus_sessions_single_open` and `uq_entertainment_sessions_single_open` (verified directly in `test_database.py`). Migration `0002` intentionally requires online execution (`--sql` rejected).
 - `TEST-001`: `fastapi.testclient` emits `StarletteDeprecationWarning` for `httpx` vs `httpx2`.
-- `IMPL-002`: Permanent `wallet_transactions` ledger enforces 1 earn per focus session and unique `(transaction_type, idempotency_key)` after 7-day `idempotency_records` cache expiry, without permanently storing a full request payload hash column.
+- `IMPL-002`: Permanent positive-earning ledger replay returns `requested_reward_seconds = null` and `forfeited_seconds = null` once the 7-day `idempotency_records` cache expires; zero-credit earnings create no permanent ledger rows and rely on the 7-day cache plus Stage 5 terminal `focus_sessions` state.
 - See [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md) for details.
 
 ---
 
-## 8. Next Authorized Step
+## 7. Next Authorized Step
 
-**Await architecture team review of Milestone 2 Stage 3 (`feat/004-milestone2-stage3-wallet-ledger` PR).**  
-Once Stage 3 is approved/merged and Stage 4 is authorized, proceed to **Milestone 2 Stage 4** (pure reward calculation engine and `GET`/`PUT /api/v1/policy`).
+**Await fresh architecture team review of PR #4 (`feat/004-milestone2-stage3-wallet-ledger`).**  
+Do not merge PR #4 and do not begin Stage 4 without explicit authorization.

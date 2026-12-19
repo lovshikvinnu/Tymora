@@ -297,6 +297,60 @@ class TestWalletEarningAndCap:
         finally:
             engine.dispose()
 
+    @pytest.mark.parametrize(
+        "bad_uuid",
+        [
+            "not-a-uuid",
+            "",
+            "   ",
+            f" {uuid4()}",
+            f"{{{uuid4()}}}",
+            f"urn:uuid:{uuid4()}",
+            "550e8400-e29b-11d4-a716-446655440000",  # UUID v1 string
+            UUID("550e8400-e29b-11d4-a716-446655440000"),  # UUID v1 object
+            12345,
+            None,
+        ],
+    )
+    def test_rejects_malformed_and_non_v4_focus_session_and_policy_ids_before_db_access(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_uuid: object
+    ) -> None:
+        db_url = _setup_migrated_db(tmp_path, "bad_uuids.db")
+        engine = build_engine(db_url)
+        try:
+            policy_id = policy_service.initialize_default_policy(engine)
+            with immediate_transaction(engine) as session:
+                fs_id = _seed_focus_session(session, policy_id=policy_id).id
+
+            def _forbid_db_lookup(*_args: object, **_kwargs: object) -> None:
+                raise AssertionError("Database lookup should not execute for invalid UUID inputs.")
+
+            with monkeypatch.context() as mp:
+                mp.setattr(wallet_repository, "get_focus_session_by_id", _forbid_db_lookup)
+                with pytest.raises(ValidationError) as exc_fs:
+                    wallet_service.earn_credits(
+                        engine,
+                        focus_session_id=bad_uuid,  # type: ignore[arg-type]
+                        policy_id=policy_id,
+                        requested_reward_seconds=120,
+                        idempotency_key=str(uuid4()),
+                    )
+                assert exc_fs.value.status_code == 422
+                assert exc_fs.value.code == "VALIDATION_ERROR"
+
+                with pytest.raises(ValidationError) as exc_pol:
+                    wallet_service.earn_credits(
+                        engine,
+                        focus_session_id=fs_id,
+                        policy_id=bad_uuid,  # type: ignore[arg-type]
+                        requested_reward_seconds=120,
+                        idempotency_key=str(uuid4()),
+                    )
+                assert exc_pol.value.status_code == 422
+                assert exc_pol.value.code == "VALIDATION_ERROR"
+        finally:
+            engine.dispose()
+
     def test_missing_focus_session_or_policy_raises_404(self, tmp_path: Path) -> None:
         db_url = _setup_migrated_db(tmp_path, "missing_records.db")
         engine = build_engine(db_url)
@@ -309,7 +363,7 @@ class TestWalletEarningAndCap:
             with pytest.raises(NotFoundError) as exc_fs:
                 wallet_service.earn_credits(
                     engine,
-                    focus_session_id=uuid4(),
+                    focus_session_id=str(uuid4()),
                     policy_id=policy_id,
                     requested_reward_seconds=120,
                     idempotency_key=str(uuid4()),
@@ -321,7 +375,7 @@ class TestWalletEarningAndCap:
                 wallet_service.earn_credits(
                     engine,
                     focus_session_id=fs_id,
-                    policy_id=uuid4(),
+                    policy_id=str(uuid4()),
                     requested_reward_seconds=120,
                     idempotency_key=str(uuid4()),
                 )
@@ -423,11 +477,13 @@ class TestPermanentEarningIdempotencyAndConcurrency:
                 assert pruned == 1
 
             # 1) Same session + same key (uppercase) still replays from permanent ledger
+            # Even with a different requested_reward_seconds after cache expiry, replay stays consistent
+            # and marks original requested/forfeited values as unknown (None) instead of inventing them.
             replay = wallet_service.earn_credits(
                 engine,
                 focus_session_id=fs1_id,
                 policy_id=policy_id,
-                requested_reward_seconds=600,
+                requested_reward_seconds=300,
                 idempotency_key=key1.upper(),
                 now_utc=t_after_prune,
             )
@@ -435,6 +491,8 @@ class TestPermanentEarningIdempotencyAndConcurrency:
             assert replay.transaction_id == first.transaction_id
             assert replay.credit_lot_id == first.credit_lot_id
             assert replay.credited_seconds == 600
+            assert replay.requested_reward_seconds is None
+            assert replay.forfeited_seconds is None
 
             # 2) Same key + different focus session -> 409 IDEMPOTENCY_KEY_CONFLICT
             with pytest.raises(ConflictError) as exc_key_conflict:
@@ -1073,6 +1131,17 @@ class TestReadOnlyWalletAPIs:
 
             lots = body["active_lots"]
             assert len(lots) == 2
+            expected_lot_keys = {
+                "id",
+                "earn_transaction_id",
+                "initial_seconds",
+                "remaining_seconds",
+                "expires_at",
+                "created_at",
+            }
+            for lot in lots:
+                assert "status" not in lot
+                assert set(lot.keys()) == expected_lot_keys
             # Lot C expires at 09:00Z before Lot B at 10:00Z
             assert lots[0]["id"] == str(lot_c.credit_lot_id)
             assert lots[0]["remaining_seconds"] == 250

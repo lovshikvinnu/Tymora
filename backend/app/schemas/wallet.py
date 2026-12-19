@@ -30,7 +30,6 @@ class CreditLotResponse(BaseModel):
     initial_seconds: int
     remaining_seconds: int
     expires_at: UtcDateTime
-    status: Literal["active", "depleted", "expired"]
     created_at: UtcDateTime
 
 
