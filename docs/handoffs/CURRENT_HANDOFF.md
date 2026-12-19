@@ -32,7 +32,7 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 - **Database Dependencies (`backend/app/database/dependencies.py`):** `get_db_engine`, `get_session_factory`, and `get_db_session` retrieve resources from `request.app.state`, raise `DatabaseStateError` if uninitialized, and always close sessions on teardown without auto-committing.
 - **Default Policy Initialization (`policy_repository.py`, `policy_service.py`):** Seeds `2/1`, `10,800s`, `172,800s`, `60s` inside `BEGIN IMMEDIATE` when empty, preserves existing active policy, fails startup clearly if only inactive or >1 active rows exist, and serializes concurrent startups cleanly.
 - **Idempotency Infrastructure (`idempotency_repository.py`, `idempotency_service.py`):** Strict UUIDv4 validation (`<= 64` chars), canonical SHA-256 JSON fingerprinting (`operation`, `target_resource_id`, normalized payload), replay vs `409 IDEMPOTENCY_KEY_CONFLICT`, 7-day retention (`expires_at <= now_utc` write-path pruning only), and caller-owned transaction execution.
-- **Tests:** `98 passed, 0 failed` (`test_core.py`: 36, `test_database.py`: 13, `test_idempotency.py`: 16, `test_lifespan_and_dependencies.py`: 11, `test_security.py`: 22).
+- **Tests:** `98 passed, 0 failed` (`test_core.py`: 36, `test_database.py`: 13, `test_idempotency.py`: 16, `test_lifespan_and_dependencies.py`: 11 including `threading.Barrier(4)` + 4-independent-engine concurrent startup test, `test_security.py`: 22). PR #3 open for review (`OPEN`, not yet approved/merged).
 
 ---
 

@@ -14,8 +14,8 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
   - `backend/app/repositories/policy_repository.py` & `backend/app/services/policy_service.py`: Implemented `initialize_default_policy()` handling empty table seed (`2/1`, `10800s`, `172800s`, `60s`), existing active preservation, inactive-only startup failure, corrupted multiple-active failure, and concurrent startup serialization via `BEGIN IMMEDIATE`.
   - `backend/app/repositories/idempotency_repository.py` & `backend/app/services/idempotency_service.py`: Implemented UUIDv4 validation (`max 64`, rejecting padded/malformed/non-v4), canonical SHA-256 request hashing (`operation`, `target_resource_id`, normalized JSON payload), `prune_expired_records` (`expires_at <= now_utc` on write paths only), `lookup_cached_response` (`409 IDEMPOTENCY_KEY_CONFLICT` on mismatch), and `store_cached_response` (`expires_at = now_utc + 7 days`) all participating in caller-owned transactions.
   - Tests: Added `backend/tests/test_lifespan_and_dependencies.py` (`11` tests) and `backend/tests/test_idempotency.py` (`16` tests).
-- **Tests & Checks Executed:** `pytest -v` → **98 passed, 0 failed** (`55` expected reflection/deprecation warnings) in `13.37s`.
-- **Remaining Work:** Await Stage 2 PR review, then proceed to Stage 3 (wallet repositories, expiry materialization, `WalletAllocation`, permanent earn key guard, and wallet read APIs).
+- **Tests & Checks Executed:** `pytest -v` → **98 passed, 0 failed** (`55` expected reflection/deprecation warnings) in `4.67s` (including corrected `threading.Barrier(4)` + 4-independent-engine concurrent startup test verified `10/10` repeats, `pip check` clean, and Alembic `upgrade head` + `check` passing).
+- **Remaining Work:** Await Stage 2 PR `#3` review, then proceed to Stage 3 (wallet repositories, expiry materialization, `WalletAllocation`, permanent earn key guard, and wallet read APIs).
 
 ---
 

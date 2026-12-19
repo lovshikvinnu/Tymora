@@ -4,6 +4,34 @@
 
 ---
 
+## Run #8 — PR #3 Concurrent Startup Test Correction Suite (`2026-12-19`)
+
+- **Branch / Interpreter:** `feat/003-milestone2-stage2-app-lifecycle-idempotency` · Python `3.12.13` (`.venv`)
+- **Commands Executed:**
+  ```powershell
+  cd backend
+  ..\.venv\Scripts\pytest.exe -v tests/test_lifespan_and_dependencies.py -k "concurrent_startup"
+  # Also repeated 10x sequentially to verify zero flakiness (10/10 passed)
+  ..\.venv\Scripts\pytest.exe -v
+  ```
+- **Outcome:**
+  - Independent concurrency test: **1 passed** (10 deselected) in `1.89s` (plus `10/10` repeat pass using `threading.Barrier(4)` and 4 independent `build_engine(..., busy_timeout_ms=5000)` instances).
+  - Complete backend suite: **98 passed, 0 failed** (`55` warnings) in `4.67s`
+    - `tests/test_core.py`: **36 passed**
+    - `tests/test_database.py`: **13 passed**
+    - `tests/test_idempotency.py`: **16 passed**
+    - `tests/test_lifespan_and_dependencies.py`: **11 passed**
+    - `tests/test_security.py`: **22 passed**
+- **Dependency & Migration Verification:**
+  - `..\.venv\Scripts\pip.exe check` → `No broken requirements found.` (`exit 0`)
+  - `..\.venv\Scripts\alembic.exe -x db_url=... upgrade head` and `alembic check` (`No new upgrade operations detected.`) exited `0`.
+- **Warnings (`55` expected, non-blocking):**
+  - `1` × `StarletteDeprecationWarning` (`fastapi/testclient.py:1`: `httpx` vs `httpx2`).
+  - `46` × `SAWarning` (`contextlib.py:144`: `23` × `uq_entertainment_sessions_single_open` and `23` × `uq_focus_sessions_single_open` skipped reflection during SQLite `batch_alter_table`).
+  - `4` × `SAWarning` (`migrations/env.py:98`) and `4` × `UserWarning` (`alembic/ddl/impl.py:859`) during `alembic check`.
+
+---
+
 ## Run #7 — Milestone 2 Stage 2 Lifespan, Dependencies, Policy Init & Idempotency Suite (`2026-12-19`)
 
 - **Branch / Interpreter:** `feat/003-milestone2-stage2-app-lifecycle-idempotency` · Python `3.12.13` (`.venv`)

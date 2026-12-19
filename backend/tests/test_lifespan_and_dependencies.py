@@ -2,8 +2,9 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from typing import Annotated
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from alembic import command
 from alembic.config import Config
@@ -249,16 +250,35 @@ class TestDefaultPolicyInitialization:
         self, tmp_path: Path
     ) -> None:
         db_url = _migrate_sqlite_db(tmp_path / "concurrent_seed.db")
-        engine = build_engine(db_url, busy_timeout_ms=5000)
+        barrier = Barrier(4)
+
+        def _initialize_from_independent_engine() -> UUID:
+            worker_engine = build_engine(db_url, busy_timeout_ms=5000)
+            try:
+                barrier.wait(timeout=10)
+                return initialize_default_policy(worker_engine)
+            finally:
+                worker_engine.dispose()
 
         with ThreadPoolExecutor(max_workers=4) as pool:
-            results = [pool.submit(initialize_default_policy, engine).result() for _ in range(4)]
+            futures = [pool.submit(_initialize_from_independent_engine) for _ in range(4)]
+            results = [future.result() for future in futures]
 
+        assert len(results) == 4
         assert len(set(results)) == 1
-        with engine.connect() as conn:
-            count = conn.execute(text("SELECT COUNT(*) FROM reward_policies")).scalar_one()
-        assert count == 1
-        engine.dispose()
+
+        verify_engine = build_engine(db_url, busy_timeout_ms=5000)
+        try:
+            with verify_engine.connect() as conn:
+                total_count = conn.execute(text("SELECT COUNT(*) FROM reward_policies")).scalar_one()
+                active_rows = conn.execute(
+                    text("SELECT id FROM reward_policies WHERE is_active = 1")
+                ).scalars().all()
+            assert total_count == 1
+            assert len(active_rows) == 1
+            assert UUID(active_rows[0]) == results[0]
+        finally:
+            verify_engine.dispose()
 
     def test_failed_policy_initialization_rolls_back_cleanly(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
