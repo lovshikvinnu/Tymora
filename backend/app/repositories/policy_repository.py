@@ -1,9 +1,16 @@
 """Repository queries for RewardPolicy persistence."""
 
+from uuid import UUID
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.policy import RewardPolicy
+
+
+def get_policy_by_id(session: Session, policy_id: UUID) -> RewardPolicy | None:
+    """Return a RewardPolicy row by primary key if it exists."""
+    return session.get(RewardPolicy, policy_id)
 
 
 def count_policies(session: Session) -> int:

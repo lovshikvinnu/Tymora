@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import hashlib
 import json
 import math
@@ -12,7 +12,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, TymoraError
-from app.core.time import ensure_utc, to_utc_iso, utc_now
+from app.core.time import coerce_utc, ensure_utc, to_utc_iso, utc_now
 from app.models.wallet import IdempotencyRecord
 from app.repositories import idempotency_repository
 
@@ -39,13 +39,6 @@ class CachedIdempotencyResponse:
     status_code: int
     body: str
     expires_at: datetime
-
-
-def _coerce_utc(dt: datetime) -> datetime:
-    """Interpret SQLite-returned naive datetimes as UTC or convert aware datetimes to UTC."""
-    if dt.tzinfo is None or dt.utcoffset() is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return ensure_utc(dt)
 
 
 def validate_idempotency_key(raw_key: str) -> str:
@@ -181,7 +174,7 @@ def lookup_cached_response(
     if existing is None:
         return None
 
-    existing_expires = _coerce_utc(existing.expires_at)
+    existing_expires = coerce_utc(existing.expires_at)
     if existing_expires <= resolved_now:
         return None
 
