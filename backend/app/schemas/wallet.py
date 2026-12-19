@@ -1,23 +1,11 @@
 """Pydantic schemas for read-only wallet and ledger API responses."""
 
-from datetime import datetime
-from typing import Annotated, Literal
+from typing import Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, PlainSerializer
+from pydantic import BaseModel, ConfigDict
 
-from app.core.time import coerce_utc, to_utc_iso
-
-
-def _serialize_utc_iso(dt: datetime) -> str:
-    return to_utc_iso(coerce_utc(dt))
-
-
-UtcDateTime = Annotated[
-    datetime,
-    AfterValidator(coerce_utc),
-    PlainSerializer(_serialize_utc_iso, return_type=str, when_used="json"),
-]
+from app.schemas.common import UtcDateTime
 
 
 class CreditLotResponse(BaseModel):
