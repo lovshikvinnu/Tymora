@@ -1,6 +1,6 @@
 # Tymora Core Architecture
 
-> **Status:** Approved Architecture (v0.1 — Milestone 1 Merged; Milestone 2 Stage 1 DB Hardening In Progress)  
+> **Status:** Approved Architecture (v0.1 — Milestone 2 Stage 2 Implemented & Tested on Feature Branch; Stages 3–6 Pending)  
 > **Sources of Truth:** [ADR Index](../adr/README.md) (`ADR-001` through `ADR-010`)
 
 ---

@@ -6,6 +6,13 @@ All notable user-facing changes to **Tymora** will be documented in this file.
 
 ## [Unreleased] — v0.1 Development
 
+### Added & Hardened (Milestone 2 Stage 2)
+- Added FastAPI application `lifespan` in `backend/app/main.py` initializing one SQLAlchemy `Engine`, default `RewardPolicy`, and `sessionmaker` on `application.state` per app startup, and disposing the engine cleanly on shutdown or startup failure (without running schema migrations or `create_all()`).
+- Added FastAPI database dependencies (`get_db_engine`, `get_session_factory`, `get_db_session`) in `backend/app/database/dependencies.py` with clean session closing and no implicit commits on teardown.
+- Implemented `policy_repository` and `policy_service.initialize_default_policy()` executing inside `BEGIN IMMEDIATE` to seed the approved default `RewardPolicy` (`2:1`, `10,800s` cap, `172,800s` expiry, `60s` min interval) on empty tables, preserve existing active policies, and fail startup clearly if only inactive or multiple active policies exist.
+- Implemented `idempotency_repository` and `idempotency_service` providing strict UUIDv4 validation (`<= 64` chars), deterministic SHA-256 JSON payload/target/operation fingerprinting, `409 IDEMPOTENCY_KEY_CONFLICT` mismatch rejection, and caller-transaction-scoped 7-day retention pruning (`expires_at <= now_utc` on write paths only).
+- Expanded automated test suite to `98` passing tests (`test_core.py`, `test_database.py`, `test_idempotency.py`, `test_lifespan_and_dependencies.py`, `test_security.py`).
+
 ### Added & Hardened (Milestone 2 Stage 1)
 - Restricted `Settings.validate_database_url` and `build_engine()` strictly to synchronous SQLite drivers (`sqlite`, `sqlite+pysqlite`), rejecting asynchronous drivers (`sqlite+aiosqlite`) and non-SQLite backends in v0.1.
 - Added `ck_wallet_transactions_sign` to `WalletTransaction` (`earn > 0`, `spend < 0`, `expire < 0`) via new Alembic migration `0002_wallet_tx_sign_invariant` with pre-rebuild historical data validation (never modifying/deleting legacy rows) and an explicit online-only guard (`context.is_offline_mode()` raises a clear `RuntimeError` during `--sql` offline generation so preflight validation is never bypassed).

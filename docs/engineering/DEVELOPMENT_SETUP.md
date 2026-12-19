@@ -74,6 +74,8 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 **Security rule:** Always bind to `127.0.0.1`, never `0.0.0.0`.
 
+**Database readiness rule:** Application lifespan startup expects the SQLite schema to be provisioned already via `alembic upgrade head` (startup does not run Alembic or `create_all()`). On an empty migrated database, lifespan seeds the default active `RewardPolicy` atomically before serving requests; on startup errors or shutdown, the engine is disposed cleanly.
+
 ---
 
 ## 6. Running Tests
