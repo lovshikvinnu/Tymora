@@ -75,10 +75,10 @@ Inspection of `main` (`788a98f162719931a8bfe61305050bc14f6252c75e9f84eb7e7724036
 
 | File | Role in Stage 4 Implementation | Status |
 | --- | --- | --- |
-| `backend/app/core/constants.py` | Shared `POSTGRES_INT32_MAX = 2_147_483_647` (single source of truth for upper bound across ORM models, schemas, `reward_service`, `policy_service`, and migrations) | **New** |
+| `backend/app/core/constants.py` | Shared `POSTGRES_INT32_MAX = 2_147_483_647` (single source of truth for runtime/application modules: ORM models, schemas, `reward_service`, and `policy_service`; **not** imported by historical migrations) | **New** |
 | `backend/app/models/policy.py` | Add 5 upper-bound `CheckConstraint`s (`<= 2,147,483,647`) alongside existing lower-bound constraints | **Extended** |
 | `backend/app/models/focus.py` | Add `FocusSessionPolicyAudit` ORM model and `FocusSession.policy_audits` (`cascade="save-update, merge"`) | **Extended** |
-| `backend/migrations/versions/0003_focus_policy_reassignment_audit.py` | Add `reward_policies` upper-bound `CHECK`s (with preflight & online-only guard) + create `focus_session_policy_audits` | **New** |
+| `backend/migrations/versions/0003_focus_policy_reassignment_audit.py` | Self-contained migration freezing its own `2147483647` bound (without importing `app.core.constants`) to add `reward_policies` upper-bound `CHECK`s (with preflight & online-only guard) + create `focus_session_policy_audits` | **New** |
 | `backend/app/services/reward_service.py` | Pure, DB-free `RewardPolicyRules`, `RewardCalculationResult`, and `calculate_reward(...)` | **New** |
 | `backend/app/schemas/common.py` | Shared `UtcDateTime` type extracted from `schemas/wallet.py` | **New** |
 | `backend/app/schemas/wallet.py` | Import `UtcDateTime` from `schemas/common.py` | **Refactored** |
@@ -366,17 +366,19 @@ Any Stage 5 database `CHECK` constraints for those duration columns belong to a 
 
 ### 10.2 SQLite Batch Migration Safety Assessment
 
-1. **Online-Only Execution & Historical Data Preflight (Matching Migration `0002`):**
+1. **Self-Contained Frozen Bound (No Runtime Constant Imports):**
+   - Migration `0003` must embed and freeze its own `2147483647` numeric bound directly inside the migration module (matching Migration `0002`'s self-contained constraint definitions) and must **not** import `app.core.constants.POSTGRES_INT32_MAX`. Keeping historical Alembic migrations independent of runtime application constants ensures past migrations remain deterministic even if application constants change later.
+2. **Online-Only Execution & Historical Data Preflight (Matching Migration `0002`):**
    - `upgrade()` must check `if context.is_offline_mode(): raise RuntimeError(...)` before `op.get_bind()` because it validates existing `reward_policies` rows before applying the `<= 2,147,483,647` (`<= 2147483647`) constraints.
    - Preflight queries `reward_policies` for any row exceeding `2,147,483,647` (or violating lower bounds) and aborts clearly without modifying or deleting historical rows.
-2. **Foreign-Key Safety During `batch_alter_table("reward_policies")`:**
+3. **Foreign-Key Safety During `batch_alter_table("reward_policies")`:**
    - `focus_sessions.policy_id` and `wallet_transactions.policy_id` reference `reward_policies(id)`.
    - `migrations/env.py` already disables `PRAGMA foreign_keys = OFF` outside the migration transaction via `driver_connection`, runs `batch_alter_table` inside `connection.begin()`, verifies `PRAGMA foreign_key_check` returns zero rows before commit, and restores/verifies `PRAGMA foreign_keys = ON` after commit/rollback.
    - In `upgrade()`, rebuild `reward_policies` **before** creating `focus_session_policy_audits`; in `downgrade()`, drop `focus_session_policy_audits` **before** rebuilding `reward_policies` to drop the 5 `_max` constraints.
-3. **Preserving `uq_reward_policies_single_active` Partial Unique Index:**
+4. **Preserving `uq_reward_policies_single_active` Partial Unique Index:**
    - `reward_policies` has `UNIQUE INDEX uq_reward_policies_single_active ON reward_policies (is_active) WHERE is_active = 1`.
    - Under SQLite `render_as_batch=True`, Alembic reflects `reward_policies` into `_alembic_tmp_reward_policies` and recreates reflected indexes. Because partial `WHERE` clauses on SQLite reflected indexes must never be silently dropped or altered during batch rebuilds, Migration `0003` implementation must explicitly verify (and explicitly preserve/recreate `uq_reward_policies_single_active` with `sqlite_where=sa.text("is_active = 1")` if reflection omits it) and assert the exact `WHERE is_active = 1` DDL in `sqlite_master` after both `upgrade` and `downgrade`.
-4. **Reversibility:**
+5. **Reversibility:**
    - `downgrade()` drops `focus_session_policy_audits` (and its `uq_focus_policy_audit_session_seq` constraint/index), then removes the 5 `_max` `CHECK` constraints from `reward_policies` while preserving all rows, lower-bound constraints, FKs, and `uq_reward_policies_single_active`.
 
 ---
@@ -448,7 +450,7 @@ Stage 4 implementation will be complete when:
 ## 14. Proposed Implementation Sequence (After Explicit Authorization)
 
 1. Create Stage 4 implementation branch (`feat/005-milestone2-stage4-reward-policy`) from latest `main`.
-2. Add the single shared `POSTGRES_INT32_MAX = 2_147_483_647` constant in `backend/app/core/constants.py`, import it in `backend/app/models/policy.py` (5 upper-bound `CheckConstraint`s), `schemas/policy.py`, `policy_service.py`, and `reward_service.py`, add `FocusSessionPolicyAudit` (`backend/app/models/focus.py`), and create Alembic Migration `0003_focus_policy_reassignment_audit.py`.
+2. Add the single shared runtime constant `POSTGRES_INT32_MAX = 2_147_483_647` in `backend/app/core/constants.py`, import it in `backend/app/models/policy.py` (5 upper-bound `CheckConstraint`s), `schemas/policy.py`, `policy_service.py`, and `reward_service.py`, add `FocusSessionPolicyAudit` (`backend/app/models/focus.py`), and create self-contained Alembic Migration `0003_focus_policy_reassignment_audit.py` with its own frozen `2147483647` bound (never importing `app.core.constants`).
 3. Add Migration `0003` tests to `backend/tests/test_database.py` and verify `alembic upgrade head`, `check`, `downgrade -1`, `upgrade head`, and offline guard.
 4. Extract shared `UtcDateTime` to `backend/app/schemas/common.py` (updating `schemas/wallet.py`).
 5. Implement `backend/app/services/reward_service.py` and `backend/tests/test_reward_engine.py`.
