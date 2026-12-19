@@ -845,8 +845,7 @@ class TestDatabaseInfrastructureAndMigrations:
         engine.dispose()
 
         # Upgrade to 0003 and verify schema, partial unique index, FKs, and rows.
-        command.upgrade(alembic_cfg, "head")
-        command.check(alembic_cfg)
+        command.upgrade(alembic_cfg, "0003_focus_policy_reassignment_audit")
 
         verify_engine = build_engine(db_url)
         with verify_engine.connect() as conn:
@@ -1024,9 +1023,8 @@ class TestDatabaseInfrastructureAndMigrations:
             assert conn.execute(text("SELECT COUNT(*) FROM reward_policies")).scalar_one() == 2
         downgraded_engine.dispose()
 
-        # Re-upgrade cleanly to 0003 head.
-        command.upgrade(alembic_cfg, "head")
-        command.check(alembic_cfg)
+        # Re-upgrade cleanly to 0003.
+        command.upgrade(alembic_cfg, "0003_focus_policy_reassignment_audit")
 
     def test_migration_0003_fails_clearly_on_invalid_historical_data_without_mutation(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1052,7 +1050,7 @@ class TestDatabaseInfrastructureAndMigrations:
         engine.dispose()
 
         with pytest.raises(RuntimeError, match="0003_focus_policy_reassignment_audit.*2147483647"):
-            command.upgrade(alembic_cfg, "head")
+            command.upgrade(alembic_cfg, "0003_focus_policy_reassignment_audit")
 
         check_engine = build_engine(db_url)
         with check_engine.connect() as conn:
@@ -1103,3 +1101,331 @@ class TestDatabaseInfrastructureAndMigrations:
         generated_sql = output_buf.getvalue()
         assert "focus_session_policy_audits" not in generated_sql
         assert "version_num='0003_focus_policy_reassignment_audit'" not in generated_sql
+
+    def test_migration_0004_populated_upgrade_downgrade_and_runtime_constraints(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_path = tmp_path / "populated_0004.db"
+        alembic_cfg, db_url = _make_alembic_config(db_path)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", db_url)
+
+        command.upgrade(alembic_cfg, "0003_focus_policy_reassignment_audit")
+        engine = build_engine(db_url)
+        now = utc_now()
+        policy_id = uuid4()
+        completed_focus_id = uuid4()
+        active_focus_id = uuid4()
+        closed_seg_id = uuid4()
+        open_seg_id = uuid4()
+        audit_id = uuid4()
+
+        with immediate_transaction(engine) as session:
+            session.add(RewardPolicy(id=policy_id, is_active=True, created_at=now))
+            session.flush()
+            session.add(
+                FocusSession(
+                    id=completed_focus_id,
+                    policy_id=policy_id,
+                    title="Completed Boundary",
+                    category="coding",
+                    session_mode="manual_online",
+                    status="completed",
+                    started_at=now - timedelta(hours=1),
+                    ended_at=now,
+                    total_active_seconds=POSTGRES_INT32_MAX,
+                    reward_seconds_granted=0,
+                )
+            )
+            session.flush()
+            session.add(
+                FocusSessionSegment(
+                    id=closed_seg_id,
+                    focus_session_id=completed_focus_id,
+                    segment_index=1,
+                    started_at=now - timedelta(hours=1),
+                    ended_at=now,
+                    duration_seconds=POSTGRES_INT32_MAX,
+                )
+            )
+            session.add(
+                FocusSessionReviewAudit(
+                    id=audit_id,
+                    focus_session_id=completed_focus_id,
+                    action="adjust_and_complete",
+                    previous_status="needs_review",
+                    raw_elapsed_seconds=POSTGRES_INT32_MAX,
+                    approved_active_seconds=POSTGRES_INT32_MAX,
+                    review_note="Exact int32 max boundary test",
+                    reviewed_at=now,
+                    created_at=now,
+                )
+            )
+            session.add(
+                FocusSession(
+                    id=active_focus_id,
+                    policy_id=policy_id,
+                    title="Open Null Segment",
+                    category="reading",
+                    session_mode="manual_online",
+                    status="active",
+                    started_at=now,
+                    total_active_seconds=0,
+                )
+            )
+            session.flush()
+            session.add(
+                FocusSessionSegment(
+                    id=open_seg_id,
+                    focus_session_id=active_focus_id,
+                    segment_index=1,
+                    started_at=now,
+                    ended_at=None,
+                    duration_seconds=None,
+                )
+            )
+        engine.dispose()
+
+        # Upgrade to 0004 and verify constraints, partial unique indexes, NULL preservation, and FKs.
+        command.upgrade(alembic_cfg, "head")
+        command.check(alembic_cfg)
+
+        verify_engine = build_engine(db_url)
+        with verify_engine.connect() as conn:
+            assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
+            assert conn.execute(text("PRAGMA foreign_key_check;")).fetchall() == []
+            assert (
+                MigrationContext.configure(conn).get_current_revision()
+                == "0004_focus_persisted_duration_bounds"
+            )
+
+            fs_ddl = conn.execute(
+                text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'focus_sessions'")
+            ).scalar_one()
+            seg_ddl = conn.execute(
+                text(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'focus_session_segments'"
+                )
+            ).scalar_one()
+            rev_ddl = conn.execute(
+                text(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'focus_session_review_audits'"
+                )
+            ).scalar_one()
+            assert "ck_focus_sessions_active_secs_max" in fs_ddl
+            assert "ck_focus_segments_duration_max" in seg_ddl
+            assert "ck_focus_review_audits_raw_max" in rev_ddl
+            assert "ck_focus_review_audits_approved_max" in rev_ddl
+
+            fs_indexes = dict(
+                conn.execute(
+                    text(
+                        "SELECT name, sql FROM sqlite_master "
+                        "WHERE type = 'index' AND tbl_name = 'focus_sessions' AND sql IS NOT NULL"
+                    )
+                ).fetchall()
+            )
+            seg_indexes = dict(
+                conn.execute(
+                    text(
+                        "SELECT name, sql FROM sqlite_master "
+                        "WHERE type = 'index' AND tbl_name = 'focus_session_segments' AND sql IS NOT NULL"
+                    )
+                ).fetchall()
+            )
+            assert "WHERE status IN ('active', 'paused', 'needs_review')" in fs_indexes["uq_focus_sessions_single_open"]
+            assert "WHERE ended_at IS NULL" in seg_indexes["uq_focus_segment_single_open"]
+
+            open_dur = conn.execute(
+                text("SELECT duration_seconds FROM focus_session_segments WHERE id = :sid"),
+                {"sid": open_seg_id.hex},
+            ).scalar_one()
+            assert open_dur is None
+
+        # Runtime IntegrityError checks for > POSTGRES_INT32_MAX across all 4 duration columns.
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(verify_engine) as session:
+                session.add(
+                    FocusSession(
+                        policy_id=policy_id,
+                        title="Too Big Total",
+                        category="coding",
+                        session_mode="manual_online",
+                        status="completed",
+                        total_active_seconds=POSTGRES_INT32_MAX + 1,
+                    )
+                )
+
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(verify_engine) as session:
+                session.add(
+                    FocusSessionSegment(
+                        focus_session_id=completed_focus_id,
+                        segment_index=2,
+                        started_at=now,
+                        ended_at=now,
+                        duration_seconds=POSTGRES_INT32_MAX + 1,
+                    )
+                )
+
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(verify_engine) as session:
+                session.add(
+                    FocusSessionReviewAudit(
+                        focus_session_id=completed_focus_id,
+                        action="adjust_and_complete",
+                        previous_status="needs_review",
+                        raw_elapsed_seconds=POSTGRES_INT32_MAX + 1,
+                        approved_active_seconds=100,
+                        review_note="Overflow raw",
+                    )
+                )
+
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(verify_engine) as session:
+                session.add(
+                    FocusSessionReviewAudit(
+                        focus_session_id=completed_focus_id,
+                        action="adjust_and_complete",
+                        previous_status="needs_review",
+                        raw_elapsed_seconds=100,
+                        approved_active_seconds=POSTGRES_INT32_MAX + 1,
+                        review_note="Overflow approved",
+                    )
+                )
+        verify_engine.dispose()
+
+        # Downgrade 0004 -> 0003 and verify upper constraints dropped while rows, NULL, and indexes survive.
+        command.downgrade(alembic_cfg, "-1")
+        downgraded_engine = build_engine(db_url)
+        with downgraded_engine.connect() as conn:
+            assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
+            assert conn.execute(text("PRAGMA foreign_key_check;")).fetchall() == []
+            assert (
+                MigrationContext.configure(conn).get_current_revision()
+                == "0003_focus_policy_reassignment_audit"
+            )
+            fs_ddl_down = conn.execute(
+                text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'focus_sessions'")
+            ).scalar_one()
+            seg_ddl_down = conn.execute(
+                text(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'focus_session_segments'"
+                )
+            ).scalar_one()
+            rev_ddl_down = conn.execute(
+                text(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'focus_session_review_audits'"
+                )
+            ).scalar_one()
+            assert "ck_focus_sessions_active_secs_max" not in fs_ddl_down
+            assert "ck_focus_segments_duration_max" not in seg_ddl_down
+            assert "ck_focus_review_audits_raw_max" not in rev_ddl_down
+            assert "ck_focus_review_audits_approved_max" not in rev_ddl_down
+            fs_indexes_down = dict(
+                conn.execute(
+                    text(
+                        "SELECT name, sql FROM sqlite_master "
+                        "WHERE type = 'index' AND tbl_name = 'focus_sessions' AND sql IS NOT NULL"
+                    )
+                ).fetchall()
+            )
+            seg_indexes_down = dict(
+                conn.execute(
+                    text(
+                        "SELECT name, sql FROM sqlite_master "
+                        "WHERE type = 'index' AND tbl_name = 'focus_session_segments' AND sql IS NOT NULL"
+                    )
+                ).fetchall()
+            )
+            assert "WHERE status IN ('active', 'paused', 'needs_review')" in fs_indexes_down["uq_focus_sessions_single_open"]
+            assert "WHERE ended_at IS NULL" in seg_indexes_down["uq_focus_segment_single_open"]
+            assert conn.execute(text("SELECT COUNT(*) FROM focus_sessions")).scalar_one() == 2
+        downgraded_engine.dispose()
+
+        # Re-upgrade cleanly to 0004 head.
+        command.upgrade(alembic_cfg, "head")
+        command.check(alembic_cfg)
+
+    def test_migration_0004_fails_clearly_on_invalid_historical_data_without_mutation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_path = tmp_path / "invalid_0004.db"
+        alembic_cfg, db_url = _make_alembic_config(db_path)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", db_url)
+
+        command.upgrade(alembic_cfg, "0003_focus_policy_reassignment_audit")
+        engine = build_engine(db_url)
+        now = utc_now()
+        policy_id = uuid4()
+        bad_focus_id = uuid4()
+        with immediate_transaction(engine) as session:
+            session.add(RewardPolicy(id=policy_id, is_active=True, created_at=now))
+            session.flush()
+            session.execute(
+                text(
+                    "INSERT INTO focus_sessions "
+                    "(id, policy_id, title, category, session_mode, is_self_reported, "
+                    "verification_status, status, started_at, total_active_seconds, "
+                    "created_at, updated_at) "
+                    "VALUES (:id, :pid, 'Corrupted Duration', 'coding', 'manual_online', 1, "
+                    "'self_reported', 'completed', :ts, :secs, :ts, :ts)"
+                ),
+                {
+                    "id": bad_focus_id.hex,
+                    "pid": policy_id.hex,
+                    "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+                    "secs": POSTGRES_INT32_MAX + 1,
+                },
+            )
+        engine.dispose()
+
+        with pytest.raises(RuntimeError, match="0004_focus_persisted_duration_bounds.*2147483647"):
+            command.upgrade(alembic_cfg, "head")
+
+        check_engine = build_engine(db_url)
+        with check_engine.connect() as conn:
+            assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
+            assert (
+                MigrationContext.configure(conn).get_current_revision()
+                == "0003_focus_policy_reassignment_audit"
+            )
+            tables = set(
+                conn.execute(
+                    text("SELECT name FROM sqlite_master WHERE type = 'table'")
+                ).scalars().all()
+            )
+            assert "_alembic_tmp_focus_sessions" not in tables
+            stored_secs = conn.execute(
+                text("SELECT total_active_seconds FROM focus_sessions WHERE id = :id"),
+                {"id": bad_focus_id.hex},
+            ).scalar_one()
+            assert stored_secs == POSTGRES_INT32_MAX + 1
+        check_engine.dispose()
+
+    def test_migration_0004_rejects_offline_sql_generation_clearly(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import io
+
+        db_path = tmp_path / "offline_0004.db"
+        alembic_cfg, db_url = _make_alembic_config(db_path)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", db_url)
+
+        command.upgrade(alembic_cfg, "0003_focus_policy_reassignment_audit")
+
+        output_buf = io.StringIO()
+        alembic_cfg.output_buffer = output_buf
+
+        with pytest.raises(
+            RuntimeError,
+            match="0004_focus_persisted_duration_bounds requires online execution.*validates existing focus_sessions",
+        ):
+            command.upgrade(
+                alembic_cfg,
+                "0003_focus_policy_reassignment_audit:0004_focus_persisted_duration_bounds",
+                sql=True,
+            )
+
+        generated_sql = output_buf.getvalue()
+        assert "ck_focus_sessions_active_secs_max" not in generated_sql
+        assert "version_num='0004_focus_persisted_duration_bounds'" not in generated_sql

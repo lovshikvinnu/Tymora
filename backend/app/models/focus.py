@@ -18,6 +18,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.constants import POSTGRES_INT32_MAX
 from app.core.ids import new_uuid
 from app.core.time import utc_now
 from app.models.base import Base
@@ -41,6 +42,10 @@ class FocusSession(Base):
             name="ck_focus_sessions_status",
         ),
         CheckConstraint("total_active_seconds >= 0", name="ck_focus_sessions_active_secs"),
+        CheckConstraint(
+            f"total_active_seconds <= {POSTGRES_INT32_MAX}",
+            name="ck_focus_sessions_active_secs_max",
+        ),
         CheckConstraint(
             "reward_seconds_granted IS NULL OR reward_seconds_granted >= 0",
             name="ck_focus_sessions_reward_secs",
@@ -112,6 +117,10 @@ class FocusSessionSegment(Base):
             "duration_seconds IS NULL OR duration_seconds >= 0",
             name="ck_focus_segments_duration",
         ),
+        CheckConstraint(
+            f"duration_seconds IS NULL OR duration_seconds <= {POSTGRES_INT32_MAX}",
+            name="ck_focus_segments_duration_max",
+        ),
         UniqueConstraint("focus_session_id", "segment_index", name="uq_focus_segment_order"),
         Index(
             "uq_focus_segment_single_open",
@@ -151,7 +160,15 @@ class FocusSessionReviewAudit(Base):
             name="ck_focus_review_audits_action",
         ),
         CheckConstraint("raw_elapsed_seconds >= 0", name="ck_focus_review_audits_raw"),
+        CheckConstraint(
+            f"raw_elapsed_seconds <= {POSTGRES_INT32_MAX}",
+            name="ck_focus_review_audits_raw_max",
+        ),
         CheckConstraint("approved_active_seconds >= 0", name="ck_focus_review_audits_approved"),
+        CheckConstraint(
+            f"approved_active_seconds <= {POSTGRES_INT32_MAX}",
+            name="ck_focus_review_audits_approved_max",
+        ),
         Index("ix_focus_review_audits_session", "focus_session_id", "created_at"),
     )
 
