@@ -15,7 +15,9 @@
 3. **Starlette `httpx` Deprecation Warning (`TEST-001`):**
    - `fastapi 0.168.3` / `starlette 1.11.1` emits `StarletteDeprecationWarning: Using httpx with starlette.testclient is deprecated; install httpx2 instead` when running `TestClient`. Tests run cleanly with `httpx==0.29.0`.
 4. **Domain Services & Dashboard Not Yet Implemented (`IMPL-001`):**
-   - Milestone 2 Stages 1–2 implement DB/migration hardening, FastAPI lifespan, `app.state` DB dependencies, startup default `RewardPolicy` initialization, and 7-day `idempotency_service` infrastructure only. Domain services/APIs (`FEAT-003`, `FEAT-004`, `FEAT-005` earn/expiry/reads + permanent ledger key check) remain pending in Milestone 2 Stages 3–6; FIFO spending (`FEAT-005`), `FEAT-006`, and `dashboard/` (`FEAT-007`) are deferred to Milestone 3+.
-5. **Git Repository Hash Format & Branch State (`GIT-001`):**
+   - Milestone 2 Stages 1–3 implement DB/migration hardening, FastAPI lifespan, `app.state` DB dependencies, startup default `RewardPolicy` initialization, 7-day `idempotency_service` infrastructure, wallet repositories, atomic earning (`earn_credits` / `earn_credits_in_tx` with permanent ledger key protection), write-path expiry materialization (`materialize_expired_lots`), and strictly read-only `GET /api/v1/wallet` & `GET /api/v1/wallet/transactions`. Remaining Stage 4–6 domain services/APIs (`FEAT-004` reward calculator & `/policy` routes, `FEAT-003` focus lifecycle/recovery/audit) remain pending; FIFO spending (`FEAT-005`), `FEAT-006`, and `dashboard/` (`FEAT-007`) are deferred to Milestone 3+.
+5. **Permanent Wallet Ledger Payload Fingerprint Scope (`IMPL-002`):**
+   - `wallet_transactions` permanently enforces one `earn` per `focus_session_id` and unique `(transaction_type, idempotency_key)` even after 7-day `idempotency_records` cache pruning, without storing a full earning request payload hash column (full request payload mismatch detection applies during the 7-day `idempotency_records` retention window).
+6. **Git Repository Hash Format & Branch State (`GIT-001`):**
    - The GitHub repository uses `object-format=sha256`.
-   - `origin/main` is the default branch (PR `#1` merged at `c91e71a`; PR `#2` merged at `3843e94`). Milestone 2 Stage 2 work is isolated on `feat/003-milestone2-stage2-app-lifecycle-idempotency`.
+   - `origin/main` is the default branch (PR `#1` merged at `c91e71a`; PR `#2` merged at `3843e94`; PR `#3` merged at `e14a5dc`). Milestone 2 Stage 3 work is isolated on `feat/004-milestone2-stage3-wallet-ledger`.

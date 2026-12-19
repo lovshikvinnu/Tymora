@@ -325,7 +325,7 @@ Immutable append-only ledger of all balance-affecting events.
 - `UNIQUE INDEX uq_wallet_tx_idempotency ON wallet_transactions (transaction_type, idempotency_key) WHERE idempotency_key IS NOT NULL`
 - `ix_wallet_transactions_created_at` on `(created_at DESC)`
 
-> **Database & Service Sign Invariant:** `ck_wallet_transactions_sign` is enforced at the database layer as of Migration `0002_wallet_tx_sign_invariant`. Corresponding service-layer validation and wallet earning/expiry services remain deferred to Milestone 2 Stages 2–4 (`FEAT-005` partial slice).
+> **Database & Service Sign Invariant:** `ck_wallet_transactions_sign` is enforced at both the database layer (Migration `0002_wallet_tx_sign_invariant`) and the Stage 3 wallet service layer (`wallet_service.py`: positive `earn`, negative `expire` with positive `WalletAllocation`, zero-credit earns omit ledger/lot inserts). FIFO `spend` allocation remains deferred to Milestone 3.
 
 ---
 
@@ -372,7 +372,9 @@ Audit bridge linking every `spend` or `expire` transaction to the `credit_lots` 
 Stores completed mutation results keyed by `(operation, idempotency_key)`. Replaying the same key with a matching `request_hash` returns the cached response; replaying with a different `request_hash` (changed payload or target resource) returns `HTTP 409 Conflict` (`IDEMPOTENCY_KEY_CONFLICT`).
 
 - **7-Day Cache Retention & Write-Path Pruning:** Records persist with `expires_at = now_utc + 7 days` and are pruned (`expires_at <= now_utc`) only inside write transactions—never during `GET` / read-only paths. Persistence shares the caller's `BEGIN IMMEDIATE` transaction so failed mutations roll back cached responses atomically.
-- **Permanent Ledger Key Protection (Stage 3):** Expiry of a 7-day `idempotency_records` cache entry does **not** free an earning key already recorded on `wallet_transactions.idempotency_key` (`uq_wallet_tx_idempotency`); Stage 3 wallet issuance will reject cross-session reuse with `409 IDEMPOTENCY_KEY_CONFLICT`.
+- **Permanent Ledger Key Protection vs. 7-Day Cache (Stage 3 Implemented):**
+  - `idempotency_records` (7-day cache) stores complete canonical request fingerprints (`operation`, `target_resource_id`, normalized payload) and cached HTTP responses while retained, and is prunable after 7 days.
+  - `wallet_transactions` permanently enforces one `earn` per `focus_session_id` (`uq_wallet_tx_focus_session`) and unique `(transaction_type, idempotency_key)` (`uq_wallet_tx_idempotency`). Even after 7-day `idempotency_records` pruning, `wallet_service.earn_credits` replays the existing earning and lot when `(focus_session_id, idempotency_key)` matches, raises `409 IDEMPOTENCY_KEY_CONFLICT` when the key is reused on another focus session, and raises `409 INVALID_STATE_TRANSITION` when another key is used on an already-credited focus session. *Limitation:* `wallet_transactions` does not permanently store the full earning request payload fingerprint beyond `(focus_session_id, policy_id, idempotency_key)`.
 
 | Column | SQLAlchemy Type | SQLite Type | Constraints | Notes |
 | --- | --- | --- | --- | --- |
@@ -400,9 +402,17 @@ $$\text{available\_balance\_seconds} = \sum_{\substack{\text{status='active'} \\
 
 ### 4.2 Expiry Materialization (Write Paths Only)
 
-At the start of any wallet-mutating write transaction inside `BEGIN IMMEDIATE`:
-1. Select `credit_lots` where `status = 'active'`, `expires_at <= now_utc`, and `remaining_seconds > 0`.
-2. For each overdue lot, append `wallet_transactions` (`expire`, `-lot.remaining_seconds`), append `wallet_allocations`, and set `lot.remaining_seconds = 0`, `lot.status = 'expired'`.
+At the start of wallet-mutating write transactions inside `BEGIN IMMEDIATE` (`wallet_service.materialize_expired_lots`):
+1. Select `credit_lots` where `status = 'active'` and `expires_at <= now_utc` (ordered deterministically by `expires_at ASC, created_at ASC, id ASC`).
+2. For each overdue lot with `remaining_seconds > 0`, append `wallet_transactions` (`expire`, `-lot.remaining_seconds`, `created_at = lot.expires_at`), append `wallet_allocations` (`seconds_deducted = lot.remaining_seconds`, `created_at = now_utc`), and set `lot.remaining_seconds = 0`, `lot.status = 'expired'`.
+3. For any zero-remaining active overdue lot (`remaining_seconds == 0`), mark `lot.status = 'expired'` without creating zero-value transactions or allocations.
+
+### 4.2.1 Accounting Reconciliation Identities
+
+- **Materialized Ledger Balance:** $\sum \text{wallet\_transactions.amount\_seconds}$
+- **Currently Available Balance:** $\sum \text{credit\_lots.remaining\_seconds}$ over `status = 'active' AND expires_at > now_utc AND remaining_seconds > 0`
+- **Pre-materialization gap:** $\text{ledger\_balance} - \text{available\_balance} = \text{overdue active remaining\_seconds}$
+- **Post-materialization:** $\text{ledger\_balance} - \text{available\_balance} = 0$, and across all lots (active, depleted, and expired) $\sum \text{wallet\_transactions.amount\_seconds} = \sum \text{credit\_lots.remaining\_seconds}$.
 
 ### 4.3 Focus Session Reward Calculation
 

@@ -1,9 +1,9 @@
 # Tymora API Specification (v0.1 Approved)
 
-> **Status:** Approved Contract Specification (Ready for Implementation Approval)  
+> **Status:** Approved Contract Specification (Milestone 1 + Milestone 2 Stages 1–3 Implemented)  
 > **Base URL:** `http://127.0.0.1:8000/api/v1`  
 > **Content Type:** `application/json; charset=utf-8`  
-> **Note:** Only `GET /api/v1/health` exists as an initialization stub. Domain endpoints below will be implemented after final approval.
+> **Note:** Currently implemented endpoints: `GET /api/v1/health`, `GET /api/v1/wallet`, and `GET /api/v1/wallet/transactions`. Remaining domain endpoints (`sessions`, `policy`, `entertainment-sessions`) will be implemented in subsequent stages after approval.
 
 ---
 
@@ -197,9 +197,9 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 
 ### 6.3 Wallet (Read-Only) & Policy
 
-- `GET /api/v1/wallet`: Strictly read-only; sums active lots with `expires_at > now_utc`.
-- `GET /api/v1/wallet/transactions`: Strictly read-only paginated ledger query (`earn`, `spend`, `expire`).
-- `GET /api/v1/policy` & `PUT /api/v1/policy`: View or create a new active reward policy version (`PUT` requires `X-Tymora-Request`).
+- **`GET /api/v1/wallet`** *(Implemented in Stage 3)*: Strictly read-only; never materializes expirations, mutates lots, or prunes `idempotency_records`. Reads active `RewardPolicy` (returns `500 INTERNAL_ERROR` and logs if missing/corrupted), sums active lots satisfying `status = 'active' AND expires_at > now_utc AND remaining_seconds > 0`, and returns `available_balance_seconds`, `max_balance_seconds`, `active_lots` (sorted `expires_at ASC, created_at ASC, id ASC`), and UTC `as_of`.
+- **`GET /api/v1/wallet/transactions`** *(Implemented in Stage 3)*: Strictly read-only paginated ledger query. Supports optional `transaction_type` (`earn` | `spend` | `expire`), `limit` (default `20`, `1..100`), `offset` (default `0`, `>= 0`). Ordered by `created_at DESC, id DESC`; returns `{ items, total, limit, offset }`. Never exposes `idempotency_key`.
+- `GET /api/v1/policy` & `PUT /api/v1/policy` *(Pending Stage 4)*: View or create a new active reward policy version (`PUT` requires `X-Tymora-Request`).
 
 ---
 

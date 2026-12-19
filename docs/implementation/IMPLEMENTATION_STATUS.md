@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-19  
 **Current Release Target:** Tymora v0.1 (`Unreleased`)  
-**Current Phase:** Milestone 2 Stage 2 (Lifespan, DB Dependencies, Policy Bootstrap & Idempotency Infrastructure) Complete on `feat/003-milestone2-stage2-app-lifecycle-idempotency` (Awaiting Stage 2 Review)
+**Current Phase:** Milestone 2 Stage 3 (Wallet Ledger, Earning, Expiry Materialization & Read-Only Wallet APIs) Complete on `feat/004-milestone2-stage3-wallet-ledger` (Awaiting Stage 3 Review)
 
 ---
 
@@ -23,7 +23,7 @@
 | Localhost Security & CSRF Middleware (`Host`, `Origin`, `Sec-Fetch-Site`, `X-Tymora-Request`, CORS, deny-by-default methods) | `FEAT-002` | Approved (`ADR-006`) | **Implemented** | **Tested** (22 API/security tests) | Unreleased | Browser vs non-browser local service separation; `405` on unsupported methods |
 | Focus Sessions, Segments & Audited Recovery Review | `FEAT-003` | Approved (`ADR-004`, `ADR-008`, `ADR-010`) | **Planned** *(ORM guard only)* | ORM FK/cascade tested | Unreleased | Services, repos & `/sessions*` APIs pending Milestone 2 Stage 5 |
 | Reward Calculation Engine & Policy Config | `FEAT-004` | Approved (`ADR-003`) | **Planned** *(startup default seed only)* | Startup seeding tested | Unreleased | `policy_repository`/`policy_service` startup seeding complete; reward math & `GET`/`PUT /policy` pending Stage 4 |
-| Ledger Wallet, Credit Lots, Idempotency & FIFO Expiry | `FEAT-005` | Approved (`ADR-003`) | **Partially Implemented** *(sign constraint `0002` + `idempotency_service`)* | DB constraint + 16 idempotency tests passed | Unreleased | `IdempotencyRecord` 7d cache & fingerprinting implemented; earn/expiry/reads in Stage 3; FIFO spend deferred to Milestone 3 |
+| Ledger Wallet, Credit Lots, Idempotency & FIFO Expiry | `FEAT-005` | Approved (`ADR-003`) | **Partially Implemented** *(Stage 1 sign constraint, Stage 2 `idempotency_service`, Stage 3 earn/expiry/read APIs)* | **Tested** (DB constraint + 16 idempotency + 21 wallet tests) | Unreleased | `wallet_repository`, `wallet_service` (`earn_credits`, `materialize_expired_lots`), `GET /api/v1/wallet`, and `GET /api/v1/wallet/transactions` implemented & tested; FIFO spending deferred to Milestone 3 |
 | Timed Entertainment Sessions & Overdraft Settlement | `FEAT-006` | Approved (`ADR-005`, `ADR-007`, `ADR-010`) | **Planned** | Not Run | Unreleased | Deferred to Milestone 3 alongside FIFO spending |
 | Basic Web Dashboard UI (`dashboard/`) | `FEAT-007` | Approved (`ADR-009`) | **Planned** | Not Run | Unreleased | `dashboard/` holds `.gitkeep` only |
 | Windows Agent / Extension / Android / Enforcement / Sync | `FEAT-101`–`105` | Deferred | **Deferred** | N/A | Post-v0.1 (`v0.2`–`v1.0`) | Explicitly excluded from v0.1 |

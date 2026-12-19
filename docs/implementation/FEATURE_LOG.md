@@ -4,6 +4,21 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 2 Stage 3 — Wallet Ledger, Earning, Expiry Materialization & Read-Only Wallet APIs (2026-12-19)
+
+- **Branch:** `feat/004-milestone2-stage3-wallet-ledger` (branched from `main` at `e14a5dc9f8a1d25c8edfeb63e776c30ea14ca957bcf822098604555cfc1bbf77`)
+- **Objective:** Implement wallet repositories, write-path overdue lot expiry materialization, atomic earning service with permanent ledger idempotency and policy provenance, and strictly read-only `GET /api/v1/wallet` and `GET /api/v1/wallet/transactions` endpoints without starting Stage 4+ work.
+- **What Was Implemented:**
+  - `backend/app/core/time.py`, `backend/app/core/exceptions.py`, `backend/app/repositories/policy_repository.py`, `backend/app/services/idempotency_service.py`: Added shared `coerce_utc`, `ValidationError` (`422`), `InternalError` (`500`), and `get_policy_by_id`.
+  - `backend/app/repositories/wallet_repository.py`: Implemented non-committing SQLAlchemy 2.x queries for `WalletTransaction`, `CreditLot`, and `WalletAllocation` (create/flush, lookup by focus session / `(transaction_type, idempotency_key)` / earn transaction, overdue vs available active lots, pagination with `created_at DESC, id DESC`, counts, ledger & available balance sums, and expiry updates).
+  - `backend/app/services/wallet_service.py`: Implemented `materialize_expired_lots(session, now_utc=...)` (inserting negative `expire` tx at `lot.expires_at` + positive `WalletAllocation` at materialization time, zeroing/expiring overdue lots, marking zero-remaining overdue lots expired without zero-value entries), `earn_credits_in_tx` / `earn_credits` (inside `BEGIN IMMEDIATE` validating non-negative non-boolean integers, verifying `focus_session.policy_id == policy_id`, checking permanent earning idempotency before expiry materialization, enforcing policy cap, omitting ledger/lot rows on zero-credit results, and selectively translating only `uq_wallet_tx_focus_session` / `uq_wallet_tx_idempotency` `IntegrityError`s), and strictly read-only `get_wallet_summary` (`500 INTERNAL_ERROR` if active policy missing/corrupted) and `list_wallet_transactions`.
+  - `backend/app/schemas/wallet.py`, `backend/app/api/v1/wallet.py`, `backend/app/api/v1/router.py`: Added UTC-serialized Pydantic schemas (omitting `idempotency_key`) and registered `GET /api/v1/wallet` and `GET /api/v1/wallet/transactions`.
+  - Tests: Added `backend/tests/test_wallet.py` (`21` tests covering earning, cap clamping, zero-credit omission, negative/bool rejection, policy provenance, permanent idempotency across 7-day cache pruning, `threading.Barrier(4)` concurrent earn & expiry tests, selective `IntegrityError` translation, expiry boundaries & partial/zero-remaining lots, accounting reconciliation, strictly read-only GET guarantees, `500 INTERNAL_ERROR` on missing active policy, and security middleware protection).
+- **Tests & Checks Executed:** `pytest -v` → **119 passed, 0 failed** (`97` expected deprecation/reflection warnings) in `5.55s`; `pip check` → `No broken requirements found.`; Alembic `upgrade head` + `check` → `No new upgrade operations detected.` (`exit 0`).
+- **Remaining Work:** Await Stage 3 PR review, then proceed to Stage 4 (reward calculation engine and `GET`/`PUT /api/v1/policy`).
+
+---
+
 ## Milestone 2 Stage 2 — Application Lifecycle, Database Dependencies, Policy Bootstrap & Idempotency Infrastructure (2026-12-19)
 
 - **Branch:** `feat/003-milestone2-stage2-app-lifecycle-idempotency` (branched from `main` at `3843e94088aa3591a1d0a719d9c923c96a6d4e096664eb4b31388de59032bf29`)
