@@ -1,7 +1,7 @@
 # Tymora Database Design Specification (v0.1 Approved)
 
-> **Status:** Approved Schema Design (Milestone 1 `0001` + Milestone 2 Stage 1 `0002` Implemented)  
-> **Engine:** SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`) via **synchronous SQLAlchemy 2.x** (`sqlite` / `sqlite+pysqlite` only in v0.1) and **Alembic** migrations. Designed for clean future portability to PostgreSQL.
+> **Status:** Approved Schema Design (Milestone 1 `0001`, Milestone 2 Stage 1 `0002`, and Milestone 2 Stage 4 `0003` Implemented)  
+> **Engine:** SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`) via **synchronous SQLAlchemy 2.x** (`sqlite` / `sqlite+pysqlite` only in v0.1) and **Alembic** migrations. Designed for clean future portability to PostgreSQL (`2,147,483,647` signed 32-bit upper bounds on policy rule integers).
 
 ---
 
@@ -13,7 +13,7 @@
    - `PRAGMA foreign_keys = ON;`
    - `PRAGMA busy_timeout = 5000;`
 3. **Migration Foreign-Key Rebuild Strategy (`migrations/env.py`):** During online SQLite schema migrations (`render_as_batch=True`), `env.py` temporarily disables `PRAGMA foreign_keys` outside any active transaction using `connection.connection.driver_connection`, runs migrations inside a single Alembic transaction, verifies `PRAGMA foreign_key_check` returns zero rows before commit, and restores/verifies `PRAGMA foreign_keys = ON` after commit/rollback (invalidating the connection and disposing the engine if restoration fails). Normal runtime application connections always retain `PRAGMA foreign_keys = ON`.
-   - **Online-Only Migration `0002` Scope:** Online Alembic execution (`alembic upgrade head`) is supported and tested. Migration `0002_wallet_tx_sign_invariant` explicitly requires online execution because its historical-data preflight queries existing `wallet_transactions` rows before applying `ck_wallet_transactions_sign`; full offline SQL generation (`alembic upgrade head --sql`) through Migration `0002` is intentionally unsupported and raises a clear `RuntimeError`. Migration `0001` (`89e152c6d99e`) remains untouched.
+   - **Online-Only Migrations `0002` & `0003` Scope:** Online Alembic execution (`alembic upgrade head`) is supported and tested. Both Migration `0002_wallet_tx_sign_invariant` and Migration `0003_focus_policy_reassignment_audit` explicitly require online execution because their historical-data preflights query existing rows (`wallet_transactions` in `0002`; `reward_policies` in `0003`) before applying batch constraints; full offline SQL generation (`alembic upgrade head --sql`) is intentionally unsupported and raises a clear `RuntimeError`. Migration `0003` embeds its own frozen `2147483647` numeric bound rather than importing runtime application constants. Migrations `0001` (`89e152c6d99e`) and `0002` (`0002_wallet_tx_sign_invariant`) remain untouched.
 4. **Atomic Transactions:** All wallet and session mutations execute inside explicit atomic transactions (`BEGIN IMMEDIATE` on SQLite write sessions).
 5. **UUID Primary Keys & UTC Timestamps:** All primary keys use UUIDv4 (`Uuid` / `CHAR(36)`), and all datetime columns store UTC timestamps (`DateTime(timezone=True)`).
 6. **Integer Seconds Everywhere:** All durations, balances, caps, overdrafts, and credit amounts are stored as `INTEGER` seconds.
@@ -26,8 +26,10 @@
 ```mermaid
 erDiagram
     REWARD_POLICIES ||--o{ FOCUS_SESSIONS : "governs"
+    REWARD_POLICIES ||--o{ FOCUS_SESSION_POLICY_AUDITS : "reassigned from/to"
     FOCUS_SESSIONS ||--|{ FOCUS_SESSION_SEGMENTS : "tracks active work"
     FOCUS_SESSIONS ||--o{ FOCUS_SESSION_REVIEW_AUDITS : "audited by"
+    FOCUS_SESSIONS ||--o{ FOCUS_SESSION_POLICY_AUDITS : "policy changes"
     FOCUS_SESSIONS ||--o| WALLET_TRANSACTIONS : "earns"
     ENTERTAINMENT_SESSIONS ||--|{ ENTERTAINMENT_SESSION_SEGMENTS : "tracks active spend"
     ENTERTAINMENT_SESSIONS ||--o| WALLET_TRANSACTIONS : "spends"
@@ -84,6 +86,17 @@ erDiagram
         int approved_active_seconds
         text review_note
         datetime reviewed_at
+        datetime created_at
+    }
+
+    FOCUS_SESSION_POLICY_AUDITS {
+        uuid id PK
+        uuid focus_session_id FK
+        int sequence_number
+        uuid previous_policy_id FK
+        uuid new_policy_id FK
+        string reason
+        datetime reassigned_at
         datetime created_at
     }
 
@@ -166,11 +179,11 @@ Versioned reward policies. Updating the policy creates a new active row and mark
 | Column | SQLAlchemy Type | SQLite Type | Constraints | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | `Uuid` | `CHAR(36)` | `PRIMARY KEY` | UUIDv4 |
-| `earn_ratio_numerator` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (earn_ratio_numerator >= 1)` | Default `2` |
-| `earn_ratio_denominator` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (earn_ratio_denominator >= 1)` | Default `1` (`1:2` work:entertainment) |
-| `max_balance_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (max_balance_seconds >= 60)` | Default `10800` (180 min) |
-| `credit_expiry_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (credit_expiry_seconds >= 60)` | Default `172800` (48 hours) |
-| `min_earning_interval_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (min_earning_interval_seconds >= 1)` | Default `60` |
+| `earn_ratio_numerator` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (earn_ratio_numerator >= 1 AND <= 2147483647)` | Default `2` |
+| `earn_ratio_denominator` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (earn_ratio_denominator >= 1 AND <= 2147483647)` | Default `1` (`1:2` work:entertainment) |
+| `max_balance_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (max_balance_seconds >= 60 AND <= 2147483647)` | Default `10800` (180 min) |
+| `credit_expiry_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (credit_expiry_seconds >= 60 AND <= 2147483647)` | Default `172800` (48 hours) |
+| `min_earning_interval_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (min_earning_interval_seconds >= 1 AND <= 2147483647)` | Default `60` *(cumulative active focus threshold in seconds)* |
 | `is_active` | `Boolean` | `BOOLEAN` | `NOT NULL` | Single active row enforced by partial unique index |
 | `created_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 
@@ -249,6 +262,29 @@ Application-level append-only audit log created whenever an interrupted (`needs_
 
 **Indexes:**
 - `ix_focus_review_audits_session` on `(focus_session_id, created_at DESC)`
+
+---
+
+### 3.4b `focus_session_policy_audits`
+
+Application-level append-only audit log recording every immediate policy reassignment performed by `PUT /api/v1/policy` (`Migration 0003_focus_policy_reassignment_audit`). Enforced via absence of update/delete repository or API methods, `cascade="save-update, merge"` on `FocusSession.policy_audits` (no `delete-orphan`), and database foreign-key restrictions preventing deletion of referenced `focus_sessions` or `reward_policies` rows (`PRAGMA foreign_keys = ON`). Chronological ordering relies strictly on monotonic per-session `sequence_number` (`ORDER BY sequence_number ASC`), never timestamps or UUIDv4 identifiers.
+
+| Column | SQLAlchemy Type | SQLite Type | Constraints | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | `Uuid` | `CHAR(36)` | `PRIMARY KEY` | UUIDv4 |
+| `focus_session_id` | `Uuid` | `CHAR(36)` | `NOT NULL`, `FOREIGN KEY -> focus_sessions(id)` | Reassigned non-terminal session |
+| `sequence_number` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (sequence_number >= 1)` | Per-session monotonic sequence starting at `1` |
+| `previous_policy_id` | `Uuid` | `CHAR(36)` | `NOT NULL`, `FOREIGN KEY -> reward_policies(id)` | Prior policy on the session (`!= new_policy_id`) |
+| `new_policy_id` | `Uuid` | `CHAR(36)` | `NOT NULL`, `FOREIGN KEY -> reward_policies(id)` | Newly activated policy (`!= previous_policy_id`) |
+| `reason` | `String(64)` | `VARCHAR(64)` | `NOT NULL`, `CHECK (length(trim(reason)) >= 1)` | e.g., `policy_updated_immediate_application` |
+| `reassigned_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC reassignment timestamp |
+| `created_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
+
+**Constraints:**
+- `UNIQUE (focus_session_id, sequence_number)` (`uq_focus_policy_audit_session_seq`)
+- `CHECK (previous_policy_id != new_policy_id)` (`ck_focus_policy_audits_distinct_policies`)
+- `CHECK (sequence_number >= 1)` (`ck_focus_policy_audits_sequence`)
+- `CHECK (length(trim(reason)) >= 1)` (`ck_focus_policy_audits_reason_nonempty`)
 
 ---
 
@@ -417,14 +453,19 @@ At the start of wallet-mutating write transactions inside `BEGIN IMMEDIATE` (`wa
 - **Pre-materialization gap:** $\text{ledger\_balance} - \text{available\_balance} = \text{overdue active remaining\_seconds}$
 - **Post-materialization:** $\text{ledger\_balance} - \text{available\_balance} = 0$, and across all lots (active, depleted, and expired) $\sum \text{wallet\_transactions.amount\_seconds} = \sum \text{credit\_lots.remaining\_seconds}$.
 
-### 4.3 Focus Session Reward Calculation
+### 4.3 Focus Session Reward Calculation & Policy Versioning
 
-1. If interrupted (server restart with open segment, or open segment `> 14,400s`), transition to `needs_review` and block `complete` until reviewed via `focus_session_review_audits`.
-2. On completion (or `adjust_and_complete`):
-   - `total_active_seconds < 60` → `raw_reward_seconds = 0`.
-   - `total_active_seconds >= 60` → `raw_reward_seconds = (total_active_seconds * earn_ratio_numerator) // earn_ratio_denominator` (exact integer seconds).
-3. Clamp to cap (`10,800`s): `credited_seconds = min(raw_reward_seconds, max(0, max_balance_seconds - current_balance))`; excess is forfeited at grant time.
-4. If `credited_seconds > 0`, insert `earn` transaction and `credit_lot` (`expires_at = now_utc + 172800s`).
+1. **Pure Reward Calculation (`reward_service.calculate_reward`):**
+   - Accepts arbitrary non-negative Python integers for `total_active_seconds` (persisted Stage 5 focus duration fields will enforce portable `0 <= value <= 2,147,483,647` bounds separately in Stage 5) and `RewardPolicyRules` (`1 .. 2,147,483,647`). Rejects booleans, non-integers, and negative durations.
+   - `total_active_seconds < min_earning_interval_seconds` (default `60`) → `raw_reward_seconds = 0`, `threshold_met = False`.
+   - `total_active_seconds >= min_earning_interval_seconds` → `raw_reward_seconds = (total_active_seconds * earn_ratio_numerator) // earn_ratio_denominator` (exact integer floor division).
+2. **Policy Versioning & Immediate Reassignment (`PUT /api/v1/policy`):**
+   - Identical policy submissions return `200 OK` with the existing active policy and execute zero DB writes.
+   - Changed submissions execute atomically inside `BEGIN IMMEDIATE`: deactivate the current active policy, insert and flush the new active policy, reassign all non-terminal focus sessions (`active`, `paused`, `needs_review`) to the new `policy_id`, and insert `focus_session_policy_audits` entries with `sequence_number = MAX(sequence_number) + 1` (or `1`).
+   - Terminal focus sessions (`completed`, `cancelled`), existing `wallet_transactions`, `credit_lots`, and lot `expires_at` values remain unchanged. Lowering `max_balance_seconds` below live balance is permitted without modifying existing lots; subsequent Stage 3 `earn_credits` calls clamp to available headroom.
+3. **Stage 5 Focus Session Completion Integration (Planned):**
+   - Interrupted recovery moves open-segment `active` sessions (`needs_review`) until audited via `focus_session_review_audits`.
+   - On completion (`complete` / `adjust_and_complete`), Stage 5 passes `calculate_reward(...)` output into `earn_credits_in_tx(...)` to enforce cap clamping (`min(raw_reward_seconds, max(0, max_balance_seconds - current_balance))`) and create `earn` transactions/lots (`expires_at = now_utc + policy.credit_expiry_seconds`).
 
 ### 4.4 Entertainment Session Settlement & Overdraft (`stop`)
 

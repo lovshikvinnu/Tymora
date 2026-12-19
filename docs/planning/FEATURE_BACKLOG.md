@@ -53,12 +53,12 @@ All features follow Tymora's permanent documentation rules.
 - **Functional Requirements:** `1:2` default ratio; `60s` cumulative minimum threshold; exact integer seconds above threshold; `10,800s` max wallet cap with excess forfeited at grant time; `GET`/`PUT /api/v1/policy`.
 - **Technical Design:** [DATABASE.md](../database/DATABASE.md), [API_SPEC.md](../api/API_SPEC.md), [ADR-003](../adr/ADR-003-ledger-credit-lots-and-fifo-expiry.md).
 - **Dependencies:** `FEAT-001`, `FEAT-003`.
-- **Implementation Tasks:** Policy model/repo/service, reward calculator service, `/api/v1/policy` routes.
-- **API & Database Changes:** `reward_policies`, `/api/v1/policy`.
-- **Testing Requirements:** Boundary tests (`59s`→`0`, `60s`→`120s`, `90s`→`180s`), cap clamping at `10,800s`, policy versioning tests.
-- **Acceptance Criteria:** Exact integer arithmetic; updating policy preserves historical sessions and existing lots.
-- **Implementation Status:** `Approved` *(not started)*
-- **Known Limitations:** None.
+- **Implementation Tasks:** `core/constants.py` (`POSTGRES_INT32_MAX`), `RewardPolicy` upper-bound `CheckConstraint`s + `FocusSessionPolicyAudit` model (`Migration 0003`), `reward_service.py` pure integer calculator, `policy_repository`/`policy_service` versioned replacement + immediate non-terminal reassignment (`focus_session_policy_audits`), `/api/v1/policy` (`GET`/`PUT`) routes.
+- **API & Database Changes:** `reward_policies` (`<= 2,147,483,647` constraints), `focus_session_policy_audits` (`Migration 0003`), `GET`/`PUT /api/v1/policy`.
+- **Testing Requirements:** Boundary tests (`59s`→`0`, `60s`→`120s`, `90s`→`180s`), floor division, large Python ints, strict non-boolean validation, `2,147,483,647` bounds, policy versioning, identical no-op, immediate non-terminal reassignment with monotonic `sequence_number` audit, rollback, concurrency, and Migration `0003` upgrade/downgrade tests.
+- **Acceptance Criteria:** Exact integer arithmetic; updating policy creates a new active policy row, immediately reassigns non-terminal focus sessions with monotonic audit sequence, and leaves terminal sessions, wallet transactions, balances, and existing credit-lot expiries unchanged.
+- **Implementation Status:** `Implemented & Tested (Awaiting PR Review — Milestone 2 Stage 4)`
+- **Known Limitations:** `reward_policies.min_earning_interval_seconds` retains its v0.1 column name for schema continuity while acting as the cumulative minimum active focus duration threshold; see [MILESTONE_2_STAGE_4_ARCHITECTURE.md](MILESTONE_2_STAGE_4_ARCHITECTURE.md).
 
 ### `FEAT-005`: Ledger Wallet, Credit Lots, Expiry & Transaction History
 - **Priority:** `P0`

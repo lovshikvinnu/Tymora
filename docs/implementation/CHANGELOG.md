@@ -6,6 +6,15 @@ All notable user-facing changes to **Tymora** will be documented in this file.
 
 ## [Unreleased] — v0.1 Development
 
+### Added & Hardened (Milestone 2 Stage 4 — Reward Engine, Policy APIs & Reassignment Audit)
+- Added shared runtime constant `POSTGRES_INT32_MAX = 2_147_483_647` in `backend/app/core/constants.py` and applied five portable upper-bound `CheckConstraint`s (`<= POSTGRES_INT32_MAX`) to `RewardPolicy` alongside the new `FocusSessionPolicyAudit` (`focus_session_policy_audits`) model in `backend/app/models/focus.py`.
+- Created self-contained, online-only Alembic migration `0003_focus_policy_reassignment_audit` (`_FROZEN_INT32_MAX = 2147483647`) adding `reward_policies` upper bounds (with historical preflight validation) and `focus_session_policy_audits` (with per-session `sequence_number >= 1` and `UNIQUE (focus_session_id, sequence_number)`), while preserving `uq_reward_policies_single_active` (`WHERE is_active = 1`) and keeping Migrations `0001`/`0002` untouched.
+- Implemented pure, SQLAlchemy-free deterministic reward calculation engine (`RewardPolicyRules`, `RewardCalculationResult`, `calculate_reward`) in `backend/app/services/reward_service.py` using integer-only floor arithmetic and strict non-boolean validation.
+- Extracted shared `UtcDateTime` into `backend/app/schemas/common.py` (reused by `schemas/wallet.py` and `schemas/policy.py`) and added `PolicyResponse` / `PolicyUpdateRequest` (`StrictInt`, `extra="forbid"`, `1`/`60 .. POSTGRES_INT32_MAX` bounds).
+- Extended `backend/app/repositories/policy_repository.py` and `backend/app/services/policy_service.py` with strictly read-only active policy retrieval and atomic `BEGIN IMMEDIATE` policy replacement implementing `Q1` immediate non-terminal focus session reassignment, `Q2` permitted wallet cap reduction without touching existing lots/transactions/balances, `Q3` identical-policy zero-write no-op, and `Q4` monotonic per-session audit sequencing.
+- Added `GET /api/v1/policy` and `PUT /api/v1/policy` in `backend/app/api/v1/policy.py` (registered in `backend/app/api/v1/router.py`), preserving existing localhost security and CSRF protections.
+- Expanded automated test suite to `207` passing tests (`40` in `test_reward_engine.py`, `34` in `test_policy.py`, `16` in `test_database.py`).
+
 ### Added & Hardened (Milestone 2 Stage 3 — Including PR #4 Review Corrections)
 - Added `parse_uuidv4()` in `backend/app/core/ids.py` (reused by `idempotency_service` and `wallet_service`) and enforced UUIDv4 validation on `focus_session_id` and `policy_id` in `earn_credits_in_tx()` prior to database access (`422 VALIDATION_ERROR`).
 - Updated permanent ledger-only replay contract on `EarnCreditsResult` so replays after 7-day cache expiry preserve `credited_seconds` from `wallet_transactions` while returning `requested_reward_seconds = None` and `forfeited_seconds = None`.
