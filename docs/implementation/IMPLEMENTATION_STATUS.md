@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-19  
 **Current Release Target:** Tymora v0.1 (`Unreleased`)  
-**Current Phase:** Milestone 2 Stage 4 Complete (`FEAT-004`: Reward Calculation Engine, Versioned Policy APIs, Immediate Non-Terminal Reassignment & `Migration 0003`) on `feat/005-milestone2-stage4-reward-policy` (Awaiting Stage 4 PR Review)
+**Current Phase:** Milestone 2 Stage 4 Merged on `main` (`b0b3912`, PR `#6`); Milestone 2 Stage 5 Architecture Proposal (`FEAT-003`) Under Review on `docs/006-milestone2-stage5-architecture` (Implementation Not Yet Authorized)
 
 ---
 

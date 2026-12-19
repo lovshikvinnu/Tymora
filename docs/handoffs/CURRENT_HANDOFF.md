@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-19  
-**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Stage 4 Implemented (`FEAT-004`: Reward Calculation Engine, Policy Configuration APIs, Immediate Non-Terminal Reassignment & `Migration 0003`) — PR Open & Awaiting Architecture Review**  
-**Base Verified `main` Commit:** `16a7a43dad0b7b017bbd9048682f2ec59a0d508f8ca114b1fb2fa8ef100deba2` (Stage 4 Architecture PR #5 merged)  
-**Active Implementation Branch:** `feat/005-milestone2-stage4-reward-policy`  
-**Stage 5 Authorization:** **Not Authorized** — Stage 4 PR awaits review and owner merge approval; Stage 5 must not start yet.
+**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Stage 4 Merged (`b0b3912`); Stage 5 Architecture Proposal Submitted for Review (Implementation Not Yet Authorized)**  
+**Latest Verified `main` Commit:** `b0b391235336fda78ff0d05a2827c1c33d757ccbbada7b934f9f45e4c85ba8a3` (Stage 4 PR `#6` merged)  
+**Active Proposal Branch:** `docs/006-milestone2-stage5-architecture` (documentation-only PR into `main`, open and unmerged)  
+**Stage 5 Implementation Authorization:** **Not Authorized** — Stage 5 architecture proposal (`FEAT-003`) requires owner decisions `Q1`–`Q6`, architecture review, and explicit implementation authorization before any code or migration changes begin.
 
 ---
 
@@ -20,38 +20,43 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 - **Milestone 2 Staged Implementation Sequence:**
   1. **Stage 1 (Merged at `3843e94`):** Synchronous SQLite driver hardening, `FocusSession.review_audits` `delete-orphan` removal, `env.py` SQLite FK migration lifecycle, and online-only Migration `0002_wallet_tx_sign_invariant`.
   2. **Stage 2 (Merged at `e14a5dc`):** FastAPI `lifespan`, `app.state` DB dependencies (`dependencies.py`), atomic default `RewardPolicy` startup bootstrap (`BEGIN IMMEDIATE`), and reusable transaction-scoped 7-day `IdempotencyRecord` infrastructure.
-  3. **Stage 3 (Merged at `788a98f` via PR #4):** Wallet repositories (`wallet_repository.py`), write-path overdue lot expiry materialization (`materialize_expired_lots`), atomic earning (`earn_credits` / `earn_credits_in_tx`), and strictly read-only `GET /api/v1/wallet` + `GET /api/v1/wallet/transactions`.
-  4. **Stage 4 (Implemented on `feat/005-milestone2-stage4-reward-policy`, awaiting PR review):**
-     - `backend/app/core/constants.py`: Shared runtime constant `POSTGRES_INT32_MAX = 2_147_483_647`.
-     - `backend/app/models/policy.py`, `backend/app/models/focus.py`, `backend/migrations/versions/0003_focus_policy_reassignment_audit.py`: `RewardPolicy` portable 32-bit upper-bound `CheckConstraint`s + `FocusSessionPolicyAudit` (`sequence_number >= 1`, `UNIQUE (focus_session_id, sequence_number)`, `previous_policy_id != new_policy_id`, `length(trim(reason)) >= 1`, FK parent-delete protection); online-only Migration `0003` freezing `_FROZEN_INT32_MAX = 2147483647` independently of runtime constants.
-     - `backend/app/services/reward_service.py`: Pure, ORM-independent `RewardPolicyRules`, `RewardCalculationResult`, and `calculate_reward(total_active_seconds, policy_rules)` using integer floor division above `min_earning_interval_seconds` (`total_active_seconds` accepts arbitrary non-negative Python `int`s; policy rules enforce `1..POSTGRES_INT32_MAX`; booleans rejected).
-     - `backend/app/schemas/common.py`, `schemas/wallet.py`, `schemas/policy.py`: Shared `UtcDateTime`, `PolicyResponse`, and `PolicyUpdateRequest` (`StrictInt`, `extra="forbid"`, `1`/`60 .. POSTGRES_INT32_MAX`).
-     - `backend/app/repositories/policy_repository.py`, `backend/app/services/policy_service.py`, `backend/app/api/v1/policy.py`, `backend/app/api/v1/router.py`: Strictly read-only `GET /api/v1/policy` (`500 INTERNAL_ERROR` if missing/corrupted) and atomic `BEGIN IMMEDIATE` `PUT /api/v1/policy` implementing owner decisions `Q1`–`Q4` (immediate reassignment of `active`/`paused`/`needs_review` sessions, cap reduction allowed without altering existing credits/expiries, identical zero-write no-op, and per-session `MAX(sequence_number) + 1` audit insertion).
-  5. **Stage 5 (Not yet authorized):** Focus lifecycle (`POST/GET /sessions*`, `pause`, `resume`, `complete`, `cancel`, `review`), `>14,400s` commit-before-409 `needs_review`, startup recovery, `ADR-010` mutual exclusion, terminal zero-credit completion protection, and `0..2,147,483,647` persisted focus-duration enforcement.
+  3. **Stage 3 (Merged at `788a98f` via PR `#4`):** Wallet repositories (`wallet_repository.py`), write-path overdue lot expiry materialization (`materialize_expired_lots`), atomic earning (`earn_credits` / `earn_credits_in_tx`), and strictly read-only `GET /api/v1/wallet` + `GET /api/v1/wallet/transactions`.
+  4. **Stage 4 (Merged at `b0b3912` via PR `#6`):** Pure reward calculation engine (`reward_service.py`), `GET`/`PUT /api/v1/policy` (`policy.py`, `policy_service.py`), immediate non-terminal policy reassignment (`Q1`), permitted cap reduction (`Q2`), identical zero-write no-op (`Q3`), append-only monotonic `focus_session_policy_audits` (`Q4`), shared `POSTGRES_INT32_MAX`, and online-only Migration `0003_focus_policy_reassignment_audit`.
+  5. **Stage 5 (Architecture Under Review — Implementation Not Authorized):** Focus session lifecycle (`POST/GET /api/v1/sessions*`, `pause`, `resume`, `complete`, `cancel`, `review`), lifespan startup recovery, `> 14,400s` Commit-Before-409 `needs_review`, `ADR-010` mutual exclusion inside `BEGIN IMMEDIATE`, atomic `reward_service` + `wallet_service` + 7-day idempotency integration closing zero-credit replay gaps, and Migration `0004_focus_persisted_duration_bounds` specified in [MILESTONE_2_STAGE_5_ARCHITECTURE.md](../planning/MILESTONE_2_STAGE_5_ARCHITECTURE.md) (open owner decisions `Q1`–`Q6`).
   6. **Stage 6 (Not yet authorized):** Final regression suite, security & migration checks, and complete Milestone 2 sign-off.
 
 ---
 
-## 3. Latest Stage 4 Verification Summary (Local Execution Only)
+## 3. Merged Stage 4 Verification Baseline (Local Execution on `main` @ `b0b3912`)
 
 - **Reward Engine (`tests/test_reward_engine.py`):** `40 passed, 0 failed` (`0.29s`).
 - **Policy API & Service (`tests/test_policy.py`):** `34 passed, 0 failed` (`69` expected warnings, `3.30s`).
 - **Database & Migration `0003` (`tests/test_database.py`):** `16 passed, 0 failed` (`36` expected warnings, `1.57s`).
-- **Full Backend Suite (`pytest -v`):** `207 passed, 0 failed` (`195` expected warnings) in `8.93s` (`test_core`: 36, `test_database`: 16, `test_idempotency`: 16, `test_lifespan_and_dependencies`: 11, `test_policy`: 34, `test_reward_engine`: 40, `test_security`: 22, `test_wallet`: 32). No GitHub Actions CI configured; all checks run locally.
+- **Full Backend Suite (`pytest -v`):** `207 passed, 0 failed` (`195` expected warnings) in `8.93s` (`test_core`: 36, `test_database`: 16, `test_idempotency`: 16, `test_lifespan_and_dependencies`: 11, `test_policy`: 34, `test_reward_engine`: 40, `test_security`: 22, `test_wallet`: 32). No GitHub Actions CI configured; all checks ran locally.
 - **Dependencies & Alembic:** `pip check` → `No broken requirements found.`; temporary-DB `alembic upgrade head` → `check` → `downgrade -1` → `upgrade head` → `check` → `No new upgrade operations detected.` (`exit 0`).
 
 ---
 
-## 4. Relevant File Paths
+## 4. Open Stage 5 Owner Decisions Requiring Explicit Approval (`docs/planning/MILESTONE_2_STAGE_5_ARCHITECTURE.md` §12)
 
-- Architecture Spec: [MILESTONE_2_STAGE_4_ARCHITECTURE.md](../planning/MILESTONE_2_STAGE_4_ARCHITECTURE.md)
-- New / Updated Stage 4 Code: [constants.py](../../backend/app/core/constants.py) · [policy.py](../../backend/app/models/policy.py) · [focus.py](../../backend/app/models/focus.py) · [0003_focus_policy_reassignment_audit.py](../../backend/migrations/versions/0003_focus_policy_reassignment_audit.py) · [reward_service.py](../../backend/app/services/reward_service.py) · [common.py](../../backend/app/schemas/common.py) · [policy.py](../../backend/app/schemas/policy.py) · [wallet.py](../../backend/app/schemas/wallet.py) · [policy_repository.py](../../backend/app/repositories/policy_repository.py) · [policy_service.py](../../backend/app/services/policy_service.py) · [policy.py](../../backend/app/api/v1/policy.py) · [router.py](../../backend/app/api/v1/router.py)
-- Stage 4 Tests: [test_reward_engine.py](../../backend/tests/test_reward_engine.py) · [test_policy.py](../../backend/tests/test_policy.py) · [test_database.py](../../backend/tests/test_database.py)
-- Docs: [API_SPEC.md](../api/API_SPEC.md) · [DATABASE.md](../database/DATABASE.md) · [FEATURE_BACKLOG.md](../planning/FEATURE_BACKLOG.md) · [FEATURE_LOG.md](../implementation/FEATURE_LOG.md) · [IMPLEMENTATION_STATUS.md](../implementation/IMPLEMENTATION_STATUS.md) · [CHANGELOG.md](../implementation/CHANGELOG.md) · [TEST_PLAN.md](../testing/TEST_PLAN.md) · [TEST_RESULTS.md](../testing/TEST_RESULTS.md) · [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md)
+1. **`Q1`:** Allow completing a `paused` session directly via `POST /sessions/{id}/complete` *(Recommended)* vs requiring `resume` first.
+2. **`Q2`:** Disallow `cancel` from `needs_review` so recovery must go through audited `POST /sessions/{id}/review` (`discard_session` + mandatory `review_note`) *(Recommended)* vs allowing raw `cancel`.
+3. **`Q3`:** Enforce the `> 14,400`s segment guard on both `complete` and `pause` *(Recommended; plugs the `pause -> resume -> complete` loophole while keeping `cancel` friction-free)* vs `complete`/`pause`/`cancel` vs `complete`-only.
+4. **`Q4`:** Return `200 OK` with `{"session": null, "as_of": "...Z"}` from `GET /sessions/current` when idle *(Recommended)* vs `404`.
+5. **`Q5`:** Default `session_mode` to `"manual_online"` while accepting `"manual_online" | "manual_offline"` *(Recommended)* vs requiring explicit `session_mode`.
+6. **`Q6`:** Honor and cache optional `Idempotency-Key` when provided on `POST /sessions` *(Recommended)* vs ignoring it.
 
 ---
 
-## 5. Known Issues & Next Step
+## 5. Relevant File Paths
 
-- `ENV-001` (`py -V:Astral/CPython3.12.13`), `DB-001` (expression-index reflection warnings; Migrations `0002` and `0003` online-only), `TEST-001` (`StarletteDeprecationWarning`), and `IMPL-002` (positive ledger replay null requested/forfeited fields after 7-day cache; zero-credit Stage 5 terminal session requirement) remain documented in [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md).
-- **Next Authorized Step:** **Review and approve the open Milestone 2 Stage 4 PR targeting `main`. Do not merge or start Stage 5 until explicitly authorized.**
+- Stage 5 Architecture Proposal: [MILESTONE_2_STAGE_5_ARCHITECTURE.md](../planning/MILESTONE_2_STAGE_5_ARCHITECTURE.md)
+- Existing Stage 4 / Core Code: [constants.py](../../backend/app/core/constants.py) · [focus.py](../../backend/app/models/focus.py) · [entertainment.py](../../backend/app/models/entertainment.py) · [reward_service.py](../../backend/app/services/reward_service.py) · [wallet_service.py](../../backend/app/services/wallet_service.py) · [idempotency_service.py](../../backend/app/services/idempotency_service.py) · [policy_service.py](../../backend/app/services/policy_service.py) · [main.py](../../backend/app/main.py) · [session.py](../../backend/app/database/session.py)
+- Accepted ADRs & Specs: [ADR-004](../adr/ADR-004-focus-session-segments-and-recovery-review.md) · [ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md) · [ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md) · [API_SPEC.md](../api/API_SPEC.md) · [DATABASE.md](../database/DATABASE.md) · [REQUIREMENTS.md](../planning/REQUIREMENTS.md) · [FEATURE_BACKLOG.md](../planning/FEATURE_BACKLOG.md) · [IMPLEMENTATION_STATUS.md](../implementation/IMPLEMENTATION_STATUS.md) · [TEST_RESULTS.md](../testing/TEST_RESULTS.md) · [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md)
+
+---
+
+## 6. Known Issues & Next Step
+
+- `ENV-001`, `DB-001`, `TEST-001`, `IMPL-001`, `IMPL-002`, and `GIT-001` are documented in [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md).
+- **Next Authorized Step:** **Review [MILESTONE_2_STAGE_5_ARCHITECTURE.md](../planning/MILESTONE_2_STAGE_5_ARCHITECTURE.md), decide `Q1`–`Q6`, approve the Stage 5 architecture PR, and wait for explicit Stage 5 implementation authorization.**
