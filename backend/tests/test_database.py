@@ -760,3 +760,24 @@ class TestDatabaseInfrastructureAndMigrations:
 
         assert state["invalidated"] is True
         assert state["disposed"] is True
+
+    def test_migration_0002_rejects_offline_sql_generation_clearly(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import io
+
+        db_path = tmp_path / "offline_0002.db"
+        alembic_cfg, db_url = _make_alembic_config(db_path)
+        output_buf = io.StringIO()
+        alembic_cfg.output_buffer = output_buf
+        monkeypatch.setenv("TYMORA_DATABASE_URL", db_url)
+
+        with pytest.raises(
+            RuntimeError,
+            match="0002_wallet_tx_sign_invariant requires online execution.*validates existing wallet_transactions",
+        ):
+            command.upgrade(alembic_cfg, "head", sql=True)
+
+        generated_sql = output_buf.getvalue()
+        assert "ck_wallet_transactions_sign" not in generated_sql
+        assert "version_num='0002_wallet_tx_sign_invariant'" not in generated_sql

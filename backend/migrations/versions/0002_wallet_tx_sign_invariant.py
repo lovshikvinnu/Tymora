@@ -8,7 +8,7 @@ Create Date: 2026-12-19 16:10:00.000000
 
 from typing import Sequence, Union
 
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 
 
@@ -27,6 +27,14 @@ _SIGN_CONSTRAINT_SQL = (
 
 def upgrade() -> None:
     """Enforce wallet_transactions sign invariant without altering historical rows."""
+    if context.is_offline_mode():
+        raise RuntimeError(
+            "Migration 0002_wallet_tx_sign_invariant requires online execution because it "
+            "validates existing wallet_transactions rows before applying the CHECK constraint. "
+            "Offline SQL generation cannot perform this validation. Run alembic upgrade head "
+            "against the target SQLite database."
+        )
+
     bind = op.get_bind()
     invalid_rows = bind.execute(
         sa.text(

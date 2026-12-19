@@ -27,6 +27,7 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
   - Runtime pragma verification (`WAL`, `PRAGMA foreign_keys = 1`, `PRAGMA busy_timeout`) and `BEGIN IMMEDIATE` serialization.
   - Migration `0002_wallet_tx_sign_invariant` populated upgrade/downgrade verification across `reward_policies`, `focus_sessions`, `entertainment_sessions`, `wallet_transactions` (`earn`/`spend`/`expire`), `credit_lots`, and `wallet_allocations`: preserving rows, `PRAGMA foreign_key_check` == `0`, all partial unique/standard indexes, FKs, `ck_wallet_transactions_nonzero`, and `ck_wallet_transactions_sign`.
   - Invalid historical `wallet_transactions` failure test ensuring clear error message, full rollback without modifying/deleting historical rows, and `PRAGMA foreign_keys` restoration (plus failure safeguard invalidating/disposing engine if FK restoration fails).
+  - Offline SQL generation (`alembic upgrade head --sql`) test verifying Migration `0002` explicitly refuses offline generation with an actionable `RuntimeError` explaining historical-data validation rather than skipping preflight or raising an opaque mock error.
   - Application-level append-only audit guard: verify `FocusSession.review_audits` excludes `delete-orphan`/`delete` cascades and SQLite FK blocks parent `FocusSession` deletion.
 - **Focus Sessions & Recovery (`FEAT-003`):**
   - `start` creates segment #1; `pause` closes segment; `resume` opens segment #2; `complete` grants reward.

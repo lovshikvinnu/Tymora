@@ -32,9 +32,9 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 - **Milestone 2 Stage 1 (`feat/002-milestone2-stage1-db-hardening`):**
   - Hardened [config.py](../../backend/app/core/config.py) & [session.py](../../backend/app/database/session.py) to accept only synchronous SQLite URLs (`sqlite`, `sqlite+pysqlite`), rejecting async drivers (`sqlite+aiosqlite`) and non-SQLite backends while keeping runtime `PRAGMA foreign_keys = ON`, `WAL`, `busy_timeout`, and `BEGIN IMMEDIATE`.
   - Removed `delete-orphan` from `FocusSession.review_audits` in [focus.py](../../backend/app/models/focus.py) (`cascade="save-update, merge"`).
-  - Added `ck_wallet_transactions_sign` to `WalletTransaction` ([wallet.py](../../backend/app/models/wallet.py)) and created Migration [0002_wallet_tx_sign_invariant.py](../../backend/migrations/versions/0002_wallet_tx_sign_invariant.py) (with pre-rebuild historical row check + reversible SQLite `batch_alter_table`).
+  - Added `ck_wallet_transactions_sign` to `WalletTransaction` ([wallet.py](../../backend/app/models/wallet.py)) and created Migration [0002_wallet_tx_sign_invariant.py](../../backend/migrations/versions/0002_wallet_tx_sign_invariant.py) (with explicit online-only check in `upgrade()` refusing `--sql` offline generation so historical row validation is never bypassed, pre-rebuild historical row check, and reversible SQLite `batch_alter_table`; Migration `0001` remains unchanged).
   - Implemented SQLite migration FK lifecycle in [env.py](../../backend/migrations/env.py) (`PRAGMA foreign_keys = OFF` outside transaction via `driver_connection`, `PRAGMA foreign_key_check` before commit, restoration/verification of `1` outside transaction, plus `connection.invalidate()` + `connectable.dispose()` failure protection).
-  - Added automated unit, runtime FK, audit relationship, populated/invalid-data migration, and FK-restore-failure tests (`70 passed, 0 failed` across `test_core.py`, `test_database.py`, `test_security.py`).
+  - Added automated unit, runtime FK, audit relationship, populated/invalid-data migration, FK-restore-failure, and offline-mode rejection tests (`71 passed, 0 failed` across `test_core.py`, `test_database.py`, `test_security.py`).
 
 ---
 
@@ -61,14 +61,15 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 # Activate Python 3.12 virtual environment
 .\.venv\Scripts\Activate.ps1
 
-# Run full automated test suite (70 tests)
+# Run full automated test suite (71 tests)
 cd backend
 ..\.venv\Scripts\pytest.exe -v
 
 # Verify dependency integrity
 ..\.venv\Scripts\pip.exe check
 
-# Run Alembic migration checks against temporary database
+# Run online Alembic migration checks against target SQLite database
+# Note: Migration 0002 requires online execution (--sql offline mode intentionally unsupported)
 $env:TYMORA_DATABASE_URL="sqlite:///./data/tymora.db"
 ..\.venv\Scripts\alembic.exe upgrade head
 ..\.venv\Scripts\alembic.exe check

@@ -4,6 +4,30 @@
 
 ---
 
+## Run #6 — PR #2 Offline-Mode Guard Regression Suite (`2026-12-19`)
+
+- **Branch / Interpreter:** `feat/002-milestone2-stage1-db-hardening` · Python `3.12.13` (`.venv`)
+- **Command Executed:**
+  ```powershell
+  cd backend
+  ..\.venv\Scripts\pytest.exe -v
+  ```
+- **Outcome:** **71 passed, 0 failed** (29 warnings) in `3.20s`
+  - `tests/test_core.py`: **36 passed**
+  - `tests/test_database.py`: **13 passed** (includes `test_migration_0002_rejects_offline_sql_generation_clearly` verifying `command.upgrade(..., "head", sql=True)` raises clear online-only `RuntimeError` without emitting `0002` DDL/version update, alongside all populated, invalid-data, FK-restore-failure, and runtime constraint tests)
+  - `tests/test_security.py`: **22 passed**
+- **Dependency, Online & Offline Migration CLI Verification:**
+  - `..\.venv\Scripts\pip.exe check` → `No broken requirements found.` (`exit 0`)
+  - Online sequence (`upgrade head`, `check`, `downgrade -1`, `upgrade head`, `downgrade base`, `upgrade head`, `check` on temporary SQLite DB, cleaned up afterward) → all exited `0` (`No new upgrade operations detected.`).
+  - Offline SQL generation (`..\.venv\Scripts\alembic.exe -x db_url=sqlite:///:memory: upgrade head --sql`) → exited `1` with explicit `RuntimeError: Migration 0002_wallet_tx_sign_invariant requires online execution because it validates existing wallet_transactions rows before applying the CHECK constraint. Offline SQL generation cannot perform this validation. Run alembic upgrade head against the target SQLite database.`
+- **Warnings (29 expected, non-blocking):**
+  - `1` × `StarletteDeprecationWarning` (`fastapi/testclient.py:1`): `httpx` vs `httpx2` notice from `starlette 1.11.1`.
+  - `20` × `SAWarning` (`contextlib.py:144`): `10` × `uq_entertainment_sessions_single_open` and `10` × `uq_focus_sessions_single_open` during SQLite `batch_alter_table` reflection across migration tests.
+  - `4` × `SAWarning` (`migrations/env.py:98`): reflection skips those two expression-based partial unique indexes during `alembic check`.
+  - `4` × `UserWarning` (`alembic/ddl/impl.py:859`): Alembic skips expression-index comparison during `alembic check`.
+
+---
+
 ## Run #5 — Milestone 2 Stage 1 Database & Migration Hardening Suite (`2026-12-19`)
 
 - **Branch / Interpreter:** `feat/002-milestone2-stage1-db-hardening` · Python `3.12.13` (`.venv`)

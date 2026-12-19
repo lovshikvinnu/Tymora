@@ -4,6 +4,17 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 2 Stage 1 — PR #2 Review Correction (Online-Only Migration `0002` Guard) (2026-12-19)
+
+- **Branch:** `feat/002-milestone2-stage1-db-hardening` (PR `#2` open into `main`)
+- **What Was Implemented:**
+  - Added `context.is_offline_mode()` check at the entry of `upgrade()` in `backend/migrations/versions/0002_wallet_tx_sign_invariant.py` raising an actionable `RuntimeError` before `op.get_bind()` so `--sql` offline SQL generation cannot bypass or crash opaquely on the historical `wallet_transactions` preflight query.
+  - Retained historical-data preflight, `ck_wallet_transactions_sign`, `downgrade()`, and Migration `0001` untouched.
+  - Added `test_migration_0002_rejects_offline_sql_generation_clearly` in `backend/tests/test_database.py` and documented the intentional online-only requirement for Migration `0002` in `DATABASE.md`, `DEVELOPMENT_SETUP.md`, `CHANGELOG.md`, `TEST_PLAN.md`, `TEST_RESULTS.md`, and `CURRENT_HANDOFF.md`.
+- **Tests & Checks Executed:** `pytest -v` → **71 passed, 0 failed** (29 expected reflection/deprecation warnings) in `3.20s`; `pip check` → `No broken requirements found.`; online Alembic `upgrade`/`check`/`downgrade`/`upgrade` sequence exited `0`; `alembic upgrade head --sql` exited `1` with explicit online-only `RuntimeError`.
+
+---
+
 ## Milestone 2 Stage 1 — Database & ORM Hardening and Migration `0002` (2026-12-19)
 
 - **Branch:** `feat/002-milestone2-stage1-db-hardening` (branched from `main` at `c91e71a`)
