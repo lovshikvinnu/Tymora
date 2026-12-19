@@ -22,16 +22,16 @@ All v0.1 decisions are recorded in [docs/adr/](../adr/README.md) (`ADR-001` thro
 - **[ADR-005](../adr/ADR-005-timed-entertainment-sessions.md) & [ADR-007](../adr/ADR-007-entertainment-overdraft-and-session-lifecycle.md):** Single non-terminal timed entertainment session (`active` or `paused`); `start`, `pause`, `resume`, `stop` via `entertainment_session_segments` (no `cancel` in v0.1); on `stop`, deduct available unexpired balance, close `completed`, record `overdraft_seconds`, never negative balance.
 - **[ADR-006](../adr/ADR-006-localhost-security-and-csrf-protection.md):** Loopback `127.0.0.1:8000`; `Host`, `Origin`, `Sec-Fetch-Site`, `X-Tymora-Request` header, strict CORS allowlist, `403` CSRF rejections; no embedded frontend secrets; browser vs trusted local service separation.
 - **[ADR-009](../adr/ADR-009-dependency-management-and-lockfiles.md):** Separated `backend/requirements.txt` and `backend/requirements-dev.txt` pinned under Python `3.12`; committed frontend `package-lock.json`.
-- **[ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md):** Mutual exclusion between `active` focus and `active` entertainment sessions enforced in the backend service layer (`HTTP 409`), while `paused` sessions may coexist until resumed.
+- **[ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md):** Mutual exclusion between `active` focus and `active` entertainment sessions enforced atomically inside `BEGIN IMMEDIATE` in the backend service layer for both `start` and `resume` (`HTTP 409`), while `paused` sessions may coexist until resumed.
 
 ---
 
-## 3. Completed Work (Milestone 1)
+## 3. Completed Work (Milestone 1 + Review Corrections)
 
 - **Python 3.12 Environment:** Created `.venv` via `py -V:Astral/CPython3.12.13 -m venv .venv` (`Python 3.12.13`), installed and verified all packages (`pip check`), and pinned exact versions in `backend/requirements.txt` and `backend/requirements-dev.txt`.
-- **Backend Core & Security (`backend/app/core/`, `api/v1/`, `main.py`):** Implemented typed `Settings`, UTC utilities, UUID utilities, UTC logging, JSON error handlers, FastAPI `create_app()` factory, `/api/v1/health`, and `LocalhostSecurityMiddleware` + `CORSMiddleware`.
+- **Backend Core & Security (`backend/app/core/`, `api/v1/`, `main.py`):** Implemented typed `Settings`, UTC utilities, UUID utilities, UTC logging, JSON error handlers, FastAPI `create_app()` factory, `GET`/`HEAD` `/api/v1/health`, and deny-by-default `LocalhostSecurityMiddleware` (`403` CSRF/Host/Origin/Sec-Fetch-Site, `405` unsupported methods) + `CORSMiddleware`.
 - **Database & Schema (`backend/app/database/`, `models/`, `migrations/`):** Implemented synchronous SQLAlchemy 2.x SQLite engine (`WAL`, `foreign_keys = ON`, `busy_timeout = 5000`, `BEGIN IMMEDIATE` via `immediate_transaction()`), all 10 v0.1 ORM models, and initial Alembic migration `89e152c6d99e_initial_v0_1_schema`.
-- **Tests:** Created `backend/tests/test_core.py`, `test_security.py`, `test_database.py` (38 passed, 0 failed) and verified live `uvicorn` `/api/v1/health` response (`200 OK`) and Alembic `upgrade`/`check`/`downgrade`.
+- **Tests:** Created `backend/tests/test_core.py`, `test_security.py`, `test_database.py` (**49 passed, 0 failed**), verified live `uvicorn` `/api/v1/health` response (`200 OK`), and verified Alembic `upgrade`/`check`/`downgrade`.
 
 ---
 
@@ -78,6 +78,7 @@ $env:TYMORA_DATABASE_URL="sqlite:///./data/tymora.db"
 
 ## 7. Known Issues
 
+- Git remote `origin` (`SHA-256`) currently has `feat/001-backend-foundation` pushed (`main` at `a3cc621` is local-only and awaiting approval to push and restore as GitHub default branch; `GIT-001`).
 - Host uses `py -V:Astral/CPython3.12.13` instead of `py -3.12` (`ENV-001`).
 - Alembic emits expression-index reflection warnings for `uq_focus_sessions_single_open` and `uq_entertainment_sessions_single_open` (`DB-001`, directly tested in `test_database.py`).
 - Starlette emits a deprecation warning for `httpx` vs `httpx2` in `TestClient` (`TEST-001`).

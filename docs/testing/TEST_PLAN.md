@@ -44,12 +44,12 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
 
 ---
 
-## 3. Security Testing Expectations (`backend/tests/api/test_security.py`)
+## 3. Security Testing Expectations (`backend/tests/test_security.py`)
 
-- Reject spoofed `Host` headers (`403`) to prevent DNS rebinding.
-- Reject disallowed `Origin` and `Sec-Fetch-Site: cross-site` headers (`403`) on state-changing requests.
-- Reject state-changing browser requests missing `X-Tymora-Request` (`403`).
-- Verify strict CORS allowlist headers and confirm no secrets exist in built frontend assets.
+- Verify every safe method (`GET`, `HEAD`, `OPTIONS`) succeeds with valid `Host`.
+- Reject spoofed `Host` headers (`403`) across safe and mutating methods to prevent DNS rebinding.
+- Deny-by-default method handling: verify `POST`, `PUT`, `PATCH`, `DELETE`, and unknown/custom HTTP methods all undergo Origin, `Sec-Fetch-Site`, and `X-Tymora-Request` checks (`403` on missing `Origin`, invalid `Origin`, `cross-site`/`none` `Sec-Fetch-Site`, or missing `X-Tymora-Request`), and reject unsupported methods with `405 Method Not Allowed` once security checks pass.
+- Verify strict CORS allowlist headers on allowed vs disallowed preflight (`OPTIONS`) and `GET` requests, and verify browser vs trusted local service separation (`TYMORA_ALLOW_TRUSTED_LOCAL_SERVICES`).
 
 ---
 

@@ -12,9 +12,10 @@ from starlette.responses import Response
 from app.core.config import Settings
 from app.core.exceptions import error_envelope
 
-_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-_STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-_ALLOWED_SEC_FETCH_SITES = {"same-origin", "same-site"}
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_ALLOWED_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_SUPPORTED_METHODS = _SAFE_METHODS | _ALLOWED_MUTATING_METHODS
+_ALLOWED_SEC_FETCH_SITES = frozenset({"same-origin", "same-site"})
 REQUIRED_CUSTOM_HEADER = "X-Tymora-Request"
 
 
@@ -50,8 +51,19 @@ def _forbidden(code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=403, content=error_envelope(code=code, message=message))
 
 
+def _method_not_allowed(method: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=405,
+        content=error_envelope(
+            code="METHOD_NOT_ALLOWED",
+            message=f"HTTP method {method!r} is not supported.",
+        ),
+        headers={"Allow": ", ".join(sorted(_SUPPORTED_METHODS))},
+    )
+
+
 class LocalhostSecurityMiddleware(BaseHTTPMiddleware):
-    """Enforce Host validation and browser CSRF defenses on localhost."""
+    """Enforce Host validation and deny-by-default CSRF defenses on localhost."""
 
     def __init__(self, app: FastAPI, settings: Settings) -> None:
         super().__init__(app)
@@ -69,46 +81,50 @@ class LocalhostSecurityMiddleware(BaseHTTPMiddleware):
                 f"Host header {host_header!r} is not allowed.",
             )
 
-        if request.method in _SAFE_METHODS:
+        method = request.method.upper()
+        if method in _SAFE_METHODS:
             return await call_next(request)
 
-        if request.method in _STATE_CHANGING_METHODS:
-            source_type = classify_request_origin(request)
-            if source_type == "browser":
-                origin = _extract_origin_from_headers(request)
-                if not origin or origin not in self._allowed_origins:
-                    return _forbidden(
-                        "ORIGIN_NOT_ALLOWED",
-                        f"Origin {origin!r} is not in the allowed local origins.",
-                    )
+        # Deny-by-default: apply origin, CSRF, or local-service protections to ALL non-safe methods.
+        source_type = classify_request_origin(request)
+        if source_type == "browser":
+            origin = _extract_origin_from_headers(request)
+            if not origin or origin not in self._allowed_origins:
+                return _forbidden(
+                    "ORIGIN_NOT_ALLOWED",
+                    f"Origin {origin!r} is not in the allowed local origins.",
+                )
 
-                sec_fetch_site = request.headers.get("sec-fetch-site")
-                if sec_fetch_site is not None:
-                    normalized_site = sec_fetch_site.strip().lower()
-                    if normalized_site not in _ALLOWED_SEC_FETCH_SITES:
-                        return _forbidden(
-                            "CSRF_FAILED",
-                            f"Sec-Fetch-Site {normalized_site!r} rejected.",
-                        )
-
-                custom_header = request.headers.get(REQUIRED_CUSTOM_HEADER, "").strip()
-                if not custom_header:
+            sec_fetch_site = request.headers.get("sec-fetch-site")
+            if sec_fetch_site is not None:
+                normalized_site = sec_fetch_site.strip().lower()
+                if normalized_site not in _ALLOWED_SEC_FETCH_SITES:
                     return _forbidden(
                         "CSRF_FAILED",
-                        f"Missing required {REQUIRED_CUSTOM_HEADER} header.",
+                        f"Sec-Fetch-Site {normalized_site!r} rejected.",
                     )
-            else:
-                if not self._allow_trusted_local_services:
-                    return _forbidden(
-                        "LOCAL_SERVICE_NOT_ENABLED",
-                        "Non-browser state-changing service requests are disabled in v0.1.",
-                    )
-                custom_header = request.headers.get(REQUIRED_CUSTOM_HEADER, "").strip()
-                if not custom_header:
-                    return _forbidden(
-                        "CSRF_FAILED",
-                        f"Missing required {REQUIRED_CUSTOM_HEADER} header.",
-                    )
+
+            custom_header = request.headers.get(REQUIRED_CUSTOM_HEADER, "").strip()
+            if not custom_header:
+                return _forbidden(
+                    "CSRF_FAILED",
+                    f"Missing required {REQUIRED_CUSTOM_HEADER} header.",
+                )
+        else:
+            if not self._allow_trusted_local_services:
+                return _forbidden(
+                    "LOCAL_SERVICE_NOT_ENABLED",
+                    "Non-browser state-changing service requests are disabled in v0.1.",
+                )
+            custom_header = request.headers.get(REQUIRED_CUSTOM_HEADER, "").strip()
+            if not custom_header:
+                return _forbidden(
+                    "CSRF_FAILED",
+                    f"Missing required {REQUIRED_CUSTOM_HEADER} header.",
+                )
+
+        if method not in _ALLOWED_MUTATING_METHODS:
+            return _method_not_allowed(method)
 
         return await call_next(request)
 

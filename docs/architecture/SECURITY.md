@@ -33,8 +33,11 @@ Tymora explicitly distinguishes two request classes:
    - Do **not** rely on CORS alone.
    - Restrict CORS strictly to explicit local dashboard origins (`TYMORA_CORS_ORIGINS`), never `*` with credentials.
    - Reject state-changing requests carrying a disallowed `Origin` (or `Referer` fallback).
-4. **Sec-Fetch-Site Validation:** When `Sec-Fetch-Site` is present on state-changing requests, reject `cross-site` (and unexpected `none` on non-navigation API calls), returning `403 Forbidden`.
-5. **Required Custom Header (`X-Tymora-Request`):** All state-changing browser requests (`POST`, `PUT`, `PATCH`, `DELETE`) must include `X-Tymora-Request` (e.g., `X-Tymora-Request: 1`), forcing CORS preflight for any cross-origin script and blocking HTML form submissions. Missing or invalid checks return `403 Forbidden` (`CSRF_FAILED`).
+4. **Sec-Fetch-Site Validation:** When `Sec-Fetch-Site` is present on non-safe requests, reject `cross-site` and `none`, returning `403 Forbidden`.
+5. **Deny-by-Default HTTP Method Handling & `X-Tymora-Request`:**
+   - Only `GET`, `HEAD`, and `OPTIONS` are treated as safe methods.
+   - **All** other HTTP methods undergo full browser-origin, `Sec-Fetch-Site`, and `X-Tymora-Request` CSRF checks (or explicit trusted-local-service checks when non-browser). Missing or invalid checks return `403 Forbidden` (`CSRF_FAILED` / `ORIGIN_NOT_ALLOWED` / `LOCAL_SERVICE_NOT_ENABLED`).
+   - Unsupported HTTP methods outside `{GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE}` are rejected with `405 Method Not Allowed` (`METHOD_NOT_ALLOWED`, with an `Allow` header) after passing security checks.
 6. **No Embedded Frontend Secrets:** Permanent API keys or secrets must never be placed in `dashboard/` code or `VITE_*` build variables.
 7. **Server Authority & Data Provenance:** Elapsed durations, reward calculations, credit expiry, and wallet deductions use server UTC time inside atomic DB transactions. Manual v0.1 focus sessions are always tagged `is_self_reported = true` and `verification_status = "self_reported"`.
 8. **Secrets & Database Hygiene:** `.env` and SQLite files (`*.db`, `*.db-wal`, `*.db-shm`) are gitignored and never committed.

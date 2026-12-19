@@ -4,6 +4,18 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 1 — Review Corrections (Security Hardening & ADR-010 Concurrency Spec) (2026-12-19)
+
+- **Branch:** `feat/001-backend-foundation`
+- **What Was Implemented:**
+  - Refactored `backend/app/core/security.py` to deny-by-default non-safe HTTP method handling (`_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}`; all non-safe methods undergo browser Origin/`Sec-Fetch-Site`/`X-Tymora-Request` or trusted-local-service validation first, then unsupported methods outside `POST`/`PUT`/`PATCH`/`DELETE` return `405 METHOD_NOT_ALLOWED` with an `Allow` header).
+  - Enabled `HEAD /api/v1/health` alongside `GET /api/v1/health` in `backend/app/api/v1/health.py`.
+  - Expanded `backend/tests/test_security.py` from 11 to 22 tests (covering `GET`/`HEAD`/`OPTIONS`, `POST`/`PUT`/`PATCH`/`DELETE`, `PROPFIND`/`CUSTOM`/`TRACE`, missing `Origin`, missing `X-Tymora-Request`, `cross-site`/`none` `Sec-Fetch-Site`, CORS preflight, and trusted local service mode).
+  - Updated `ADR-010`, `ARCHITECTURE.md`, `DATA_FLOW.md`, `SECURITY.md`, `TEST_PLAN.md`, `TEST_RESULTS.md`, `KNOWN_ISSUES.md`, `CHANGELOG.md`, and `CURRENT_HANDOFF.md` to explicitly specify `BEGIN IMMEDIATE` transaction atomicity for `start`/`resume` mutual exclusion and document the SHA-256 Git branch state.
+- **Tests Executed:** `pytest -v` → **49 passed, 0 failed** (5 warnings) in `2.27s`; Alembic `upgrade head`, `check`, `downgrade base`, and `upgrade head` all exited `0`.
+
+---
+
 ## Milestone 1 — Backend Foundation, Database Infrastructure & Initial Schema (`FEAT-001` + `FEAT-002`) (2026-12-19)
 
 - **Branch:** `feat/001-backend-foundation`

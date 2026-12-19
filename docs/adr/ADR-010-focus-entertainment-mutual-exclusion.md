@@ -27,12 +27,13 @@ Enforce **Focus and Entertainment Mutual Exclusion** in the **backend service la
 6. Resuming a `paused` session (either focus or entertainment) must check for an active conflicting session.
 7. A `paused` session of one type may coexist with a running session of the other type, but cannot resume until the conflict is resolved.
 8. Conflicting requests must return **`HTTP 409 Conflict`**.
+9. **Atomic Transaction Requirement (`BEGIN IMMEDIATE`):** Both `start` and `resume` operations for focus and entertainment sessions **must** perform the cross-session conflict query (`SELECT ... WHERE status = 'active'`) and the session/segment state transition within the **exact same** `BEGIN IMMEDIATE` transaction boundary (`immediate_transaction` in [session.py](../../backend/app/database/session.py)).
 
 ## Reasoning
 
 - Simultaneous focus and entertainment contradicts the core **Work → Earn → Enjoy** separation and creates ambiguous time accounting.
 - Allowing a `paused` session of one type to coexist with an `active` session of the other preserves realistic workflows (e.g., pausing a focus session, taking an entertainment break, stopping entertainment, then resuming focus).
-- Enforcing the invariant inside the backend service layer (within atomic `BEGIN IMMEDIATE` transactions) guarantees integrity across all current and future clients.
+- **Concurrency Race Prevented:** Without `BEGIN IMMEDIATE`, two simultaneous requests (e.g., `POST /sessions` and `POST /entertainment-sessions`, or concurrent `resume` calls) running in `DEFERRED` or separate transactions could both execute their conflict-check `SELECT`, observe no active opposing session before either commits, and then both transition to `active` simultaneously (a check-then-act / TOCTOU race). Acquiring SQLite's write lock upfront via `BEGIN IMMEDIATE` serializes writers so the second transaction only reads after the first has committed or rolled back.
 
 ## Consequences and Trade-Offs
 
