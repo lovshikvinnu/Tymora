@@ -32,6 +32,11 @@ class WalletTransaction(Base):
             name="ck_wallet_transactions_type",
         ),
         CheckConstraint("amount_seconds != 0", name="ck_wallet_transactions_nonzero"),
+        CheckConstraint(
+            "(transaction_type = 'earn' AND amount_seconds > 0) "
+            "OR (transaction_type IN ('spend', 'expire') AND amount_seconds < 0)",
+            name="ck_wallet_transactions_sign",
+        ),
         Index(
             "uq_wallet_tx_focus_session",
             "focus_session_id",

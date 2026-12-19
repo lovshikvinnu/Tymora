@@ -1,21 +1,23 @@
 # Tymora Database Design Specification (v0.1 Approved)
 
-> **Status:** Approved Schema Design (Ready for Implementation Approval)  
-> **Engine:** SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`) via **synchronous SQLAlchemy 2.x** and **Alembic** migrations. Designed for clean future portability to PostgreSQL.
+> **Status:** Approved Schema Design (Milestone 1 `0001` + Milestone 2 Stage 1 `0002` Implemented)  
+> **Engine:** SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`) via **synchronous SQLAlchemy 2.x** (`sqlite` / `sqlite+pysqlite` only in v0.1) and **Alembic** migrations. Designed for clean future portability to PostgreSQL.
 
 ---
 
 ## 1. Approved Database Foundations
 
-1. **Synchronous SQLAlchemy 2.x:** Uses Python's synchronous `sqlite3` DBAPI (`Session`, `sessionmaker`) rather than `aiosqlite` ([ADR-002](../adr/ADR-002-synchronous-sqlalchemy-sqlite-wal.md)).
-2. **SQLite Connection Pragmas (enforced on every connection):**
+1. **Synchronous SQLAlchemy 2.x:** Uses Python's synchronous `sqlite3` DBAPI (`Session`, `sessionmaker`); `Settings` and `build_engine()` explicitly reject async SQLite drivers (such as `sqlite+aiosqlite`) and non-SQLite URLs in v0.1 ([ADR-002](../adr/ADR-002-synchronous-sqlalchemy-sqlite-wal.md)).
+2. **SQLite Connection Pragmas (enforced on every runtime connection):**
    - `PRAGMA journal_mode = WAL;`
    - `PRAGMA foreign_keys = ON;`
    - `PRAGMA busy_timeout = 5000;`
-3. **Atomic Transactions:** All wallet and session mutations execute inside explicit atomic transactions (`BEGIN IMMEDIATE` on SQLite write sessions).
-4. **UUID Primary Keys & UTC Timestamps:** All primary keys use UUIDv4 (`Uuid` / `CHAR(36)`), and all datetime columns store UTC timestamps (`DateTime(timezone=True)`).
-5. **Integer Seconds Everywhere:** All durations, balances, caps, overdrafts, and credit amounts are stored as `INTEGER` seconds.
-6. **Non-Mutating GET Reads:** `GET` queries never insert `expire` ledger entries or update `credit_lots`. Live available balance during reads filters `expires_at > now_utc`.
+3. **Migration Foreign-Key Rebuild Strategy (`migrations/env.py`):** During online SQLite schema migrations (`render_as_batch=True`), `env.py` temporarily disables `PRAGMA foreign_keys` outside any active transaction using `connection.connection.driver_connection`, runs migrations inside a single Alembic transaction, verifies `PRAGMA foreign_key_check` returns zero rows before commit, and restores/verifies `PRAGMA foreign_keys = ON` after commit/rollback (invalidating the connection and disposing the engine if restoration fails). Normal runtime application connections always retain `PRAGMA foreign_keys = ON`.
+   - **Online-Only Migration `0002` Scope:** Online Alembic execution (`alembic upgrade head`) is supported and tested. Migration `0002_wallet_tx_sign_invariant` explicitly requires online execution because its historical-data preflight queries existing `wallet_transactions` rows before applying `ck_wallet_transactions_sign`; full offline SQL generation (`alembic upgrade head --sql`) through Migration `0002` is intentionally unsupported and raises a clear `RuntimeError`. Migration `0001` (`89e152c6d99e`) remains untouched.
+4. **Atomic Transactions:** All wallet and session mutations execute inside explicit atomic transactions (`BEGIN IMMEDIATE` on SQLite write sessions).
+5. **UUID Primary Keys & UTC Timestamps:** All primary keys use UUIDv4 (`Uuid` / `CHAR(36)`), and all datetime columns store UTC timestamps (`DateTime(timezone=True)`).
+6. **Integer Seconds Everywhere:** All durations, balances, caps, overdrafts, and credit amounts are stored as `INTEGER` seconds.
+7. **Non-Mutating GET Reads:** `GET` queries never insert `expire` ledger entries or update `credit_lots`. Live available balance during reads filters `expires_at > now_utc`.
 
 ---
 
@@ -231,7 +233,7 @@ Records each continuous active work interval for a `focus_sessions` row. Paused 
 
 ### 3.4 `focus_session_review_audits`
 
-Immutable audit log created whenever an interrupted (`needs_review`) focus session is reviewed ([ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md)).
+Application-level append-only audit log created whenever an interrupted (`needs_review`) focus session is reviewed ([ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md)). Enforced via absence of update/delete repository or API methods, removal of `delete-orphan` cascade on `FocusSession.review_audits` (`cascade="save-update, merge"`), and database-level `FOREIGN KEY -> focus_sessions(id)` restriction blocking deletion of referenced parent sessions (`PRAGMA foreign_keys = ON`). *(Note: no database update/delete triggers are installed on this table in v0.1.)*
 
 | Column | SQLAlchemy Type | SQLite Type | Constraints | Notes |
 | --- | --- | --- | --- | --- |
@@ -315,12 +317,15 @@ Immutable append-only ledger of all balance-affecting events.
 | `created_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 
 **Constraints & Indexes:**
+- `CHECK (transaction_type IN ('earn', 'spend', 'expire'))` (`ck_wallet_transactions_type`)
+- `CHECK (amount_seconds != 0)` (`ck_wallet_transactions_nonzero`)
+- `CHECK ((transaction_type = 'earn' AND amount_seconds > 0) OR (transaction_type IN ('spend', 'expire') AND amount_seconds < 0))` (`ck_wallet_transactions_sign`, added in Migration `0002_wallet_tx_sign_invariant`)
 - `UNIQUE INDEX uq_wallet_tx_focus_session ON wallet_transactions (focus_session_id) WHERE focus_session_id IS NOT NULL`
 - `UNIQUE INDEX uq_wallet_tx_entertainment_session ON wallet_transactions (entertainment_session_id) WHERE entertainment_session_id IS NOT NULL`
 - `UNIQUE INDEX uq_wallet_tx_idempotency ON wallet_transactions (transaction_type, idempotency_key) WHERE idempotency_key IS NOT NULL`
 - `ix_wallet_transactions_created_at` on `(created_at DESC)`
 
-> **Required `FEAT-005` Sign Invariant (Not Yet Enforced in Milestone 1 Migration):** The Milestone 1 initial migration enforces `amount_seconds != 0`. When implementing `FEAT-005`, enforce the sign invariant by `transaction_type` (`earn` → `amount_seconds > 0`; `spend` → `amount_seconds < 0`; `expire` → `amount_seconds < 0`) via **both** a database `CHECK` constraint (`(transaction_type = 'earn' AND amount_seconds > 0) OR (transaction_type IN ('spend', 'expire') AND amount_seconds < 0)`) in a `FEAT-005` Alembic migration and service-layer validation.
+> **Database & Service Sign Invariant:** `ck_wallet_transactions_sign` is enforced at the database layer as of Migration `0002_wallet_tx_sign_invariant`. Corresponding service-layer validation and wallet earning/expiry services remain deferred to Milestone 2 Stages 2–4 (`FEAT-005` partial slice).
 
 ---
 

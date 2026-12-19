@@ -1,7 +1,7 @@
 # Tymora Core Architecture
 
-> **Status:** Approved Architecture (v0.1 Design — Ready for Implementation Approval)  
-> **Sources of Truth:** [ADR Index](../adr/README.md) (`ADR-001` through `ADR-009`)
+> **Status:** Approved Architecture (v0.1 — Milestone 1 Merged; Milestone 2 Stage 1 DB Hardening In Progress)  
+> **Sources of Truth:** [ADR Index](../adr/README.md) (`ADR-001` through `ADR-010`)
 
 ---
 
@@ -36,7 +36,7 @@ api/v1/ + schemas/  →  services/  →  repositories/  →  models/ + database/
 1. **UTC Timestamps:** All persisted and serialized timestamps use timezone-aware UTC.
 2. **Integer Seconds:** All durations, balances, caps (`10,800`s), thresholds (`60`s), recovery thresholds (`14,400`s), and expiry windows (`172,800`s) use integer seconds.
 3. **UUIDv4 Identifiers:** Primary keys and `Idempotency-Key` headers use UUIDs.
-4. **Transactional Integrity:** Database operations and wallet mutations execute atomically (`BEGIN IMMEDIATE` on SQLite write transactions, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout`).
+4. **Transactional Integrity & Synchronous SQLite Enforcement:** `Settings` and `build_engine()` accept only synchronous SQLite drivers (`sqlite`, `sqlite+pysqlite`). Database operations and wallet mutations execute atomically (`BEGIN IMMEDIATE` on SQLite write transactions, `PRAGMA foreign_keys = ON` on every runtime connection, `PRAGMA busy_timeout`). During Alembic schema migrations only, `migrations/env.py` disables `PRAGMA foreign_keys` outside the migration transaction for SQLite `batch_alter_table` rebuilds, verifies `PRAGMA foreign_key_check` returns zero rows before commit, and restores/verifies `PRAGMA foreign_keys = ON` before releasing or closing resources.
 5. **Non-Mutating `GET` Endpoints:** `GET` queries never modify database state or materialize `expire` ledger entries.
 6. **Ledger-Derived Balance:** Wallet balance is always derived from `credit_lots` and reconciled `wallet_transactions` ([DATABASE.md](../database/DATABASE.md)), never negative (`>= 0`).
 7. **Server Authority & Self-Reported Provenance:** The server computes all durations, rewards, and balances. Manual v0.1 focus sessions are always recorded as `self_reported` and never represented as independently verified.

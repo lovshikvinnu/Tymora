@@ -11,6 +11,7 @@ from sqlalchemy.exc import ArgumentError
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _VALID_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+_ALLOWED_SQLITE_DRIVERS = {"sqlite", "sqlite+pysqlite"}
 
 
 def _parse_csv_list(value: str | list[str]) -> list[str]:
@@ -78,7 +79,15 @@ class Settings(BaseSettings):
 
         if not parsed.drivername:
             raise ValueError("TYMORA_DATABASE_URL must specify a database driver.")
-        if parsed.get_backend_name() == "sqlite" and not parsed.database:
+        if parsed.get_backend_name() != "sqlite":
+            raise ValueError(
+                f"TYMORA_DATABASE_URL must use SQLite in v0.1, got backend {parsed.get_backend_name()!r}."
+            )
+        if parsed.drivername.lower() not in _ALLOWED_SQLITE_DRIVERS:
+            raise ValueError(
+                f"TYMORA_DATABASE_URL must use a synchronous SQLite driver ({sorted(_ALLOWED_SQLITE_DRIVERS)}), got {parsed.drivername!r}."
+            )
+        if not parsed.database:
             raise ValueError(
                 "TYMORA_DATABASE_URL for SQLite must include a database path or ':memory:'."
             )

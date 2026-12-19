@@ -2,6 +2,7 @@
 
 import os
 from logging.config import fileConfig
+from typing import Any
 
 from alembic import context
 
@@ -15,6 +16,28 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
+
+
+def _set_sqlite_foreign_keys(driver_conn: Any, *, enabled: bool) -> int:
+    """Toggle SQLite PRAGMA foreign_keys outside any transaction and verify state."""
+    if getattr(driver_conn, "in_transaction", False):
+        raise RuntimeError(
+            "Cannot change SQLite PRAGMA foreign_keys while a DBAPI transaction is active."
+        )
+    mode = "ON" if enabled else "OFF"
+    expected = 1 if enabled else 0
+    cursor = driver_conn.cursor()
+    try:
+        cursor.execute(f"PRAGMA foreign_keys = {mode};")
+        row = cursor.execute("PRAGMA foreign_keys;").fetchone()
+    finally:
+        cursor.close()
+    actual = int(row[0]) if row is not None else -1
+    if actual != expected:
+        raise RuntimeError(
+            f"SQLite PRAGMA foreign_keys verification failed: expected {expected}, got {actual}."
+        )
+    return actual
 
 
 def _resolve_database_url() -> str:
@@ -52,16 +75,60 @@ def run_migrations_online() -> None:
     settings = get_settings()
     connectable = build_engine(url, busy_timeout_ms=settings.sqlite_busy_timeout_ms)
 
-    with connectable.connect() as connection:
-        context.configure(
-            connection=connection,
-            target_metadata=target_metadata,
-            render_as_batch=True,
-            compare_type=True,
-        )
+    try:
+        with connectable.connect() as connection:
+            driver_conn = connection.connection.driver_connection
+            if connection.in_transaction() or getattr(driver_conn, "in_transaction", False):
+                raise RuntimeError(
+                    "Migration connection unexpectedly started with an active transaction."
+                )
 
-        with context.begin_transaction():
-            context.run_migrations()
+            _set_sqlite_foreign_keys(driver_conn, enabled=False)
+            migration_error: BaseException | None = None
+            try:
+                with connection.begin():
+                    context.configure(
+                        connection=connection,
+                        target_metadata=target_metadata,
+                        render_as_batch=True,
+                        compare_type=True,
+                        transactional_ddl=True,
+                    )
+                    with context.begin_transaction():
+                        context.run_migrations()
+                    violations = connection.exec_driver_sql(
+                        "PRAGMA foreign_key_check;"
+                    ).fetchall()
+                    if violations:
+                        raise RuntimeError(
+                            f"SQLite PRAGMA foreign_key_check detected violations: {violations!r}"
+                        )
+            except BaseException as exc:
+                migration_error = exc
+                raise
+            finally:
+                try:
+                    if connection.in_transaction() or getattr(
+                        driver_conn, "in_transaction", False
+                    ):
+                        raise RuntimeError(
+                            "Cannot restore PRAGMA foreign_keys while a transaction is still active."
+                        )
+                    _set_sqlite_foreign_keys(driver_conn, enabled=True)
+                except BaseException as restore_exc:
+                    try:
+                        connection.invalidate()
+                    finally:
+                        connectable.dispose()
+                    if migration_error is not None:
+                        raise RuntimeError(
+                            f"Migration failed ({migration_error}) and foreign-key restoration failed ({restore_exc})."
+                        ) from restore_exc
+                    raise RuntimeError(
+                        f"Failed to restore SQLite PRAGMA foreign_keys=ON after migration: {restore_exc}"
+                    ) from restore_exc
+    finally:
+        connectable.dispose()
 
 
 if context.is_offline_mode():
