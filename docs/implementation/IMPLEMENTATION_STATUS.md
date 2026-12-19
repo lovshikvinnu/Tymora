@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-19  
 **Current Release Target:** Tymora v0.1 (`Unreleased`)  
-**Current Phase:** Milestone 2 Stage 4 Merged on `main` (`b0b3912`, PR `#6`); Milestone 2 Stage 5 Architecture Proposal (`FEAT-003`) Under Review on `docs/006-milestone2-stage5-architecture` (Implementation Not Yet Authorized)
+**Current Phase:** Milestone 2 Stage 4 Merged on `main` (`b0b3912`, PR `#6`); Stage 5 Decisions `Q1`–`Q6` Approved & Review Corrections Applied on `docs/006-milestone2-stage5-architecture` (PR `#7` Open — Implementation Not Yet Authorized)
 
 ---
 

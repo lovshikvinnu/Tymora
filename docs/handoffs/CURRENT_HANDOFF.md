@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-19  
-**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Stage 4 Merged (`b0b3912`); Stage 5 Architecture Proposal Submitted for Review (Implementation Not Yet Authorized)**  
+**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Stage 4 Merged (`b0b3912`); Stage 5 Owner Decisions `Q1`–`Q6` Approved & Review Corrections Applied in PR `#7` (Pending Final Clearance & Implementation Authorization)**  
 **Latest Verified `main` Commit:** `b0b391235336fda78ff0d05a2827c1c33d757ccbbada7b934f9f45e4c85ba8a3` (Stage 4 PR `#6` merged)  
-**Active Proposal Branch:** `docs/006-milestone2-stage5-architecture` (documentation-only PR into `main`, open and unmerged)  
-**Stage 5 Implementation Authorization:** **Not Authorized** — Stage 5 architecture proposal (`FEAT-003`) requires owner decisions `Q1`–`Q6`, architecture review, and explicit implementation authorization before any code or migration changes begin.
+**Active Proposal Branch:** `docs/006-milestone2-stage5-architecture` (**PR `#7`**, documentation-only PR into `main`, open and unmerged)  
+**Stage 5 Implementation Authorization:** **Not Authorized** — Revised Stage 5 architecture specification (`FEAT-003`) awaits final review clearance and explicit implementation authorization before any code or migration changes begin.
 
 ---
 
@@ -22,7 +22,7 @@ Tymora is a personal time-intelligence and productivity reward system built arou
   2. **Stage 2 (Merged at `e14a5dc`):** FastAPI `lifespan`, `app.state` DB dependencies (`dependencies.py`), atomic default `RewardPolicy` startup bootstrap (`BEGIN IMMEDIATE`), and reusable transaction-scoped 7-day `IdempotencyRecord` infrastructure.
   3. **Stage 3 (Merged at `788a98f` via PR `#4`):** Wallet repositories (`wallet_repository.py`), write-path overdue lot expiry materialization (`materialize_expired_lots`), atomic earning (`earn_credits` / `earn_credits_in_tx`), and strictly read-only `GET /api/v1/wallet` + `GET /api/v1/wallet/transactions`.
   4. **Stage 4 (Merged at `b0b3912` via PR `#6`):** Pure reward calculation engine (`reward_service.py`), `GET`/`PUT /api/v1/policy` (`policy.py`, `policy_service.py`), immediate non-terminal policy reassignment (`Q1`), permitted cap reduction (`Q2`), identical zero-write no-op (`Q3`), append-only monotonic `focus_session_policy_audits` (`Q4`), shared `POSTGRES_INT32_MAX`, and online-only Migration `0003_focus_policy_reassignment_audit`.
-  5. **Stage 5 (Architecture Under Review — Implementation Not Authorized):** Focus session lifecycle (`POST/GET /api/v1/sessions*`, `pause`, `resume`, `complete`, `cancel`, `review`), lifespan startup recovery, `> 14,400s` Commit-Before-409 `needs_review`, `ADR-010` mutual exclusion inside `BEGIN IMMEDIATE`, atomic `reward_service` + `wallet_service` + 7-day idempotency integration closing zero-credit replay gaps, and Migration `0004_focus_persisted_duration_bounds` specified in [MILESTONE_2_STAGE_5_ARCHITECTURE.md](../planning/MILESTONE_2_STAGE_5_ARCHITECTURE.md) (open owner decisions `Q1`–`Q6`).
+  5. **Stage 5 (Decisions `Q1`–`Q6` Approved & Review Corrections Applied in PR `#7` — Implementation Not Authorized):** Focus session lifecycle (`POST/GET /api/v1/sessions*`, `pause`, `resume`, `complete`, `cancel`, `review`), lifespan startup recovery (enforcing zero-open-segment invariant for `paused`/`needs_review`/terminal sessions), `> 14,400s` Commit-Before-409 `needs_review` across `pause`/`complete`/`cancel`, `ADR-010` mutual exclusion inside `BEGIN IMMEDIATE`, atomic `reward_service` + `wallet_service` + 7-day idempotency integration closing zero-credit replay gaps, bounded `POSTGRES_INT32_MAX` duration handling, and Migration `0004_focus_persisted_duration_bounds` specified in [MILESTONE_2_STAGE_5_ARCHITECTURE.md](../planning/MILESTONE_2_STAGE_5_ARCHITECTURE.md).
   6. **Stage 6 (Not yet authorized):** Final regression suite, security & migration checks, and complete Milestone 2 sign-off.
 
 ---
@@ -37,14 +37,15 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 ---
 
-## 4. Open Stage 5 Owner Decisions Requiring Explicit Approval (`docs/planning/MILESTONE_2_STAGE_5_ARCHITECTURE.md` §12)
+## 4. Approved Stage 5 Owner Decisions & Review Corrections ([MILESTONE_2_STAGE_5_ARCHITECTURE.md](../planning/MILESTONE_2_STAGE_5_ARCHITECTURE.md))
 
-1. **`Q1`:** Allow completing a `paused` session directly via `POST /sessions/{id}/complete` *(Recommended)* vs requiring `resume` first.
-2. **`Q2`:** Disallow `cancel` from `needs_review` so recovery must go through audited `POST /sessions/{id}/review` (`discard_session` + mandatory `review_note`) *(Recommended)* vs allowing raw `cancel`.
-3. **`Q3`:** Enforce the `> 14,400`s segment guard on both `complete` and `pause` *(Recommended; plugs the `pause -> resume -> complete` loophole while keeping `cancel` friction-free)* vs `complete`/`pause`/`cancel` vs `complete`-only.
-4. **`Q4`:** Return `200 OK` with `{"session": null, "as_of": "...Z"}` from `GET /sessions/current` when idle *(Recommended)* vs `404`.
-5. **`Q5`:** Default `session_mode` to `"manual_online"` while accepting `"manual_online" | "manual_offline"` *(Recommended)* vs requiring explicit `session_mode`.
-6. **`Q6`:** Honor and cache optional `Idempotency-Key` when provided on `POST /sessions` *(Recommended)* vs ignoring it.
+1. **`Q1` (`Option A` — OWNER APPROVED):** Allow completing a `paused` session directly via `POST /sessions/{id}/complete`.
+2. **`Q2` (`Option A` — OWNER APPROVED):** Disallow raw `cancel` from `needs_review`; recovery/discard must use audited `POST /sessions/{id}/review` (`discard_session` + mandatory `review_note`).
+3. **`Q3` (`Option B` — OWNER APPROVED):** Enforce the 4-hour (`> 14,400`s) open-segment guard uniformly across `complete`, `pause`, and `cancel` (preserving `ADR-008`).
+4. **`Q4` (`Option A` — OWNER APPROVED):** Idle `GET /sessions/current` returns `200 OK` with `{"session": null, "as_of": "...Z"}`.
+5. **`Q5` (`Option A` — OWNER APPROVED):** `session_mode` defaults to `"manual_online"` and accepts `"manual_online" | "manual_offline"` (mode label only, not offline sync).
+6. **`Q6` (`Option A` — OWNER APPROVED):** Honor optional `Idempotency-Key` on `POST /sessions` using the 7-day `idempotency_records` cache (no permanent start-key guarantee after expiry).
+7. **Review Corrections Incorporated:** Reconciled bounded persisted baseline (`POSTGRES_INT32_MAX`) vs exact measured elapsed time and segment-sum divergence rules; standardized exact `2,000`-character `notes` limit; specified deterministic startup integrity failure (`FocusRecoveryIntegrityError`) when `paused`/`needs_review`/terminal sessions have an open segment or `active` lacks one; specified atomic rollback + `422 VALIDATION_ERROR` when valid segment accumulation exceeds `POSTGRES_INT32_MAX`.
 
 ---
 
@@ -59,4 +60,4 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 ## 6. Known Issues & Next Step
 
 - `ENV-001`, `DB-001`, `TEST-001`, `IMPL-001`, `IMPL-002`, and `GIT-001` are documented in [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md).
-- **Next Authorized Step:** **Review [MILESTONE_2_STAGE_5_ARCHITECTURE.md](../planning/MILESTONE_2_STAGE_5_ARCHITECTURE.md), decide `Q1`–`Q6`, approve the Stage 5 architecture PR, and wait for explicit Stage 5 implementation authorization.**
+- **Next Authorized Step:** **Await final architecture review clearance of PR `#7` and explicit Stage 5 implementation authorization.**

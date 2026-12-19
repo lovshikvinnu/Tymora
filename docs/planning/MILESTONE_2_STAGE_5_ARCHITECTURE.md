@@ -1,6 +1,6 @@
 # Tymora — Milestone 2 Stage 5 Architecture Proposal (`FEAT-003`)
 
-> **Status:** Architecture Proposal (PR Pending Review & Owner Authorization — Implementation NOT Started)  
+> **Status:** Revised Architecture Specification (Owner Decisions `Q1`–`Q6` Approved; Review Corrections Applied — Pending Final Architecture Sign-Off & Separate Implementation Authorization)  
 > **Feature ID:** `FEAT-003` — Manual Focus Sessions, Segments & Audited Recovery Review  
 > **Base Branch / Verified Commit:** `main` @ `b0b391235336fda78ff0d05a2827c1c33d757ccbbada7b934f9f45e4c85ba8a3` (Stage 4 PR `#6` merged)  
 > **Prerequisite Stages Merged:** Milestone 1 (`FEAT-001`, `FEAT-002`), Milestone 2 Stage 1 (`0002`), Stage 2 (`lifespan`, policy seed, 7-day idempotency), Stage 3 (wallet ledger, expiry materialization, earning & read APIs), Stage 4 (`FEAT-004` reward calculator, versioned policy APIs, `0003` reassignment audit)
@@ -70,13 +70,13 @@ Existing DB `CHECK` constraint `ck_focus_sessions_status`:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> active : POST /sessions (create segment #1)
-    active --> paused : POST /pause (segment <= 14,400s, Q3 Opt A)
+    [*] --> active : POST /sessions (create segment #1; optional 7d Idempotency-Key)
+    active --> paused : POST /pause (segment <= 14,400s)
     paused --> active : POST /resume (no active entertainment, new segment #k)
     active --> completed : POST /complete (segment <= 14,400s, calc + earn + 7d cache)
-    paused --> completed : POST /complete (Q1 Opt A: 0 open segs, calc + earn + 7d cache)
-    active --> needs_review : Startup recovery OR >14,400s guard (commit + 409)
-    active --> cancelled : POST /cancel (close seg, reward=0; see Q3)
+    paused --> completed : POST /complete (Q1 Approved: 0 open segs, calc + earn + 7d cache)
+    active --> needs_review : Startup recovery OR >14,400s on pause/complete/cancel (Q3-B: commit + 409)
+    active --> cancelled : POST /cancel (segment <= 14,400s, reward=0)
     paused --> cancelled : POST /cancel (reward=0)
     needs_review --> completed : POST /review (adjust_and_complete + audit + earn + 7d cache)
     needs_review --> cancelled : POST /review (discard_session + audit, reward=0 + 7d cache)
@@ -88,27 +88,37 @@ stateDiagram-v2
 
 | Operation | From Status | To Status | Segment & Duration Behavior | Wallet / Audit / Idempotency | On Invalid Source Status |
 |---|---|---|---|---|---|
-| `POST /sessions` (`start`) | *(none open)* | `active` | Creates segment `#1` (`ended_at=NULL`, `duration_seconds=NULL`); `total_active_seconds=0`; `started_at=now_utc`; `policy_id=active_policy.id` | Fails `409 ACTIVE_SESSION_EXISTS` if any open focus session; `409 CONFLICTING_ACTIVE_SESSION` if active entertainment session; optional `Idempotency-Key` (Q6) | N/A |
-| `POST /sessions/{id}/pause` | `active` | `paused` | Finds open segment (`ended_at IS NULL`); computes `seg_elapsed`; **if `seg_elapsed > 14_400` (Q3 Opt A):** closes segment, adds to `total_active_seconds`, sets `needs_review`, commits & raises `409 SESSION_NEEDS_REVIEW`; else closes segment (`ended_at=now_utc`, `duration_seconds=seg_elapsed`), increments `total_active_seconds`, sets `paused_at=now_utc` | None | `paused` / `completed` / `cancelled` → `409 INVALID_STATE_TRANSITION`; `needs_review` → `409 SESSION_NEEDS_REVIEW` |
-| `POST /sessions/{id}/resume` | `paused` | `active` | Verifies no open segment exists; allocates `segment_index = MAX(segment_index) + 1`; inserts new open segment (`ended_at=NULL`, `duration_seconds=NULL`); clears `paused_at=NULL` | Checks `entertainment_sessions.status == 'active'` inside `BEGIN IMMEDIATE` → `409 CONFLICTING_ACTIVE_SESSION` | `active` / `completed` / `cancelled` → `409 INVALID_STATE_TRANSITION`; `needs_review` → `409 SESSION_NEEDS_REVIEW` |
-| `POST /sessions/{id}/complete` | `active` *(or `paused`, Q1 Opt A)* | `completed` | If `active`: closes open segment, checks `> 14,400s` (commits `needs_review` + raises `409` if exceeded), accumulates `total_active_seconds`. If `paused`: verifies zero open segments, clears `paused_at=NULL`. Sets `ended_at=now_utc` | Checks 7d cache first (`Idempotency-Key` required); evaluates `calculate_reward(total_active_seconds, session.policy)`; calls `earn_credits_in_tx`; sets `reward_seconds_granted`; caches `200 OK` | `needs_review` → `409 SESSION_NEEDS_REVIEW`; `cancelled` / `completed` (post-7d or diff key) → `409 INVALID_STATE_TRANSITION` |
-| `POST /sessions/{id}/cancel` | `active`, `paused` *(Q2 excludes `needs_review`)* | `cancelled` | If `active`: closes open segment (`ended_at=now_utc`, `duration_seconds=seg_elapsed`, increments `total_active_seconds`, subject to Q3 choice on >4h). Clears `paused_at=NULL`, sets `ended_at=now_utc`, `reward_seconds_granted=0` | No wallet tx, no credit lot, no review audit | `needs_review` → `409 SESSION_NEEDS_REVIEW` (Q2 Opt A); `completed` / `cancelled` → `409 INVALID_STATE_TRANSITION` |
-| `POST /sessions/{id}/review` (`adjust_and_complete`) | `needs_review` | `completed` | Verifies zero open segments; reads `raw_elapsed = session.total_active_seconds`; sets `session.total_active_seconds = approved_active_seconds`, `reviewed_at=now_utc`, `ended_at=now_utc` | Checks 7d cache first (`Idempotency-Key` required); writes `FocusSessionReviewAudit`; calls `calculate_reward(approved_active_seconds, session.policy)` + `earn_credits_in_tx`; sets `reward_seconds_granted`; caches `200 OK` | `active` / `paused` / `completed` / `cancelled` → `409 INVALID_STATE_TRANSITION` (post-7d or diff key) |
-| `POST /sessions/{id}/review` (`discard_session`) | `needs_review` | `cancelled` | Verifies zero open segments; reads `raw_elapsed = session.total_active_seconds`; sets `session.total_active_seconds = 0`, `reviewed_at=now_utc`, `ended_at=now_utc`, `reward_seconds_granted=0` | Checks 7d cache first (`Idempotency-Key` required); writes `FocusSessionReviewAudit(..., approved_active_seconds=0)`; no wallet call; caches `200 OK` | `active` / `paused` / `completed` / `cancelled` → `409 INVALID_STATE_TRANSITION` (post-7d or diff key) |
-| Lifespan Startup Recovery | `active` | `needs_review` | Closes open segment (`ended_at=now_utc`, `duration_seconds=min(seg_elapsed, POSTGRES_INT32_MAX)`); increments `total_active_seconds`; clears `paused_at=NULL`; sets `interruption_reason="server_restart_open_segment"` | Logs warning (`focus_session_id`, `raw_elapsed_seconds`); `paused` and existing `needs_review` remain unchanged | N/A |
+| `POST /sessions` (`start`) | *(none open)* | `active` | Creates segment `#1` (`ended_at=NULL`, `duration_seconds=NULL`); `total_active_seconds=0`; `started_at=now_utc`; `policy_id=active_policy.id` | Fails `409 ACTIVE_SESSION_EXISTS` if any open focus session; `409 CONFLICTING_ACTIVE_SESSION` if active entertainment session; honors optional `Idempotency-Key` via 7-day `idempotency_records` cache (`Q6` Approved) | N/A |
+| `POST /sessions/{id}/pause` | `active` | `paused` *(or `needs_review` if `> 14,400s`)* | Finds open segment (`ended_at IS NULL`); computes `measured_seg_elapsed`; **if `> 14,400s`:** closes segment, updates bounded `total_active_seconds`, sets `needs_review`, commits & raises `409 SESSION_NEEDS_REVIEW`; if `<= 14,400s`, checks `prior_total + measured_seg_elapsed <= POSTGRES_INT32_MAX` (`422 VALIDATION_ERROR` + rollback if exceeded), then closes segment, increments `total_active_seconds`, sets `paused_at=now_utc` | None | `paused` / `completed` / `cancelled` → `409 INVALID_STATE_TRANSITION`; `needs_review` → `409 SESSION_NEEDS_REVIEW` |
+| `POST /sessions/{id}/resume` | `paused` | `active` | Verifies zero open segments (`500 INTERNAL_ERROR` if corrupted); allocates `segment_index = MAX(segment_index) + 1`; inserts new open segment (`ended_at=NULL`, `duration_seconds=NULL`); clears `paused_at=NULL` | Checks `entertainment_sessions.status == 'active'` inside `BEGIN IMMEDIATE` → `409 CONFLICTING_ACTIVE_SESSION` | `active` / `completed` / `cancelled` → `409 INVALID_STATE_TRANSITION`; `needs_review` → `409 SESSION_NEEDS_REVIEW` |
+| `POST /sessions/{id}/complete` | `active` *(or `paused`, `Q1` Approved)* | `completed` *(or `needs_review` if `> 14,400s`)* | If `active`: closes open segment, checks `> 14,400s` (commits `needs_review` + raises `409` if exceeded), checks `prior_total + measured_seg_elapsed <= POSTGRES_INT32_MAX` (`422 VALIDATION_ERROR` + rollback if exceeded), accumulates `total_active_seconds`. If `paused`: verifies zero open segments, clears `paused_at=NULL`. Sets `ended_at=now_utc` | Checks 7d cache first (`Idempotency-Key` required); evaluates `calculate_reward(total_active_seconds, session.policy)`; calls `earn_credits_in_tx`; sets `reward_seconds_granted`; caches `200 OK` | `needs_review` → `409 SESSION_NEEDS_REVIEW`; `cancelled` / `completed` (post-7d or diff key) → `409 INVALID_STATE_TRANSITION` |
+| `POST /sessions/{id}/cancel` | `active`, `paused` *(`Q2` excludes `needs_review`)* | `cancelled` *(or `needs_review` if `active` segment `> 14,400s`, `Q3-B` Approved)* | If `active`: computes `measured_seg_elapsed`; **if `> 14,400s` (`Q3-B`):** closes segment, updates bounded `total_active_seconds`, sets `needs_review`, commits & raises `409 SESSION_NEEDS_REVIEW`; if `<= 14,400s`, checks `prior_total + measured_seg_elapsed <= POSTGRES_INT32_MAX` (`422 VALIDATION_ERROR` + rollback if exceeded), closes segment, updates `total_active_seconds`, enters `cancelled`. Clears `paused_at=NULL`, sets `ended_at=now_utc`, `reward_seconds_granted=0` | No wallet tx, no credit lot, no review audit (unless routed through `needs_review` -> `/review`) | `needs_review` → `409 SESSION_NEEDS_REVIEW` (`Q2` Approved); `completed` / `cancelled` → `409 INVALID_STATE_TRANSITION` |
+| `POST /sessions/{id}/review` (`adjust_and_complete`) | `needs_review` | `completed` | Verifies zero open segments; reads bounded persisted baseline `raw_elapsed_seconds = session.total_active_seconds`; sets `session.total_active_seconds = approved_active_seconds`, `reviewed_at=now_utc`, `ended_at=now_utc` | Checks 7d cache first (`Idempotency-Key` required); writes `FocusSessionReviewAudit`; calls `calculate_reward(approved_active_seconds, session.policy)` + `earn_credits_in_tx`; sets `reward_seconds_granted`; caches `200 OK` | `active` / `paused` / `completed` / `cancelled` → `409 INVALID_STATE_TRANSITION` (post-7d or diff key) |
+| `POST /sessions/{id}/review` (`discard_session`) | `needs_review` | `cancelled` | Verifies zero open segments; reads bounded persisted baseline `raw_elapsed_seconds = session.total_active_seconds`; sets `session.total_active_seconds = 0`, `reviewed_at=now_utc`, `ended_at=now_utc`, `reward_seconds_granted=0` | Checks 7d cache first (`Idempotency-Key` required); writes `FocusSessionReviewAudit(..., approved_active_seconds=0)`; no wallet call; caches `200 OK` | `active` / `paused` / `completed` / `cancelled` → `409 INVALID_STATE_TRANSITION` (post-7d or diff key) |
+| Lifespan Startup Recovery | `active` | `needs_review` | Enforces startup invariant (no open segments on non-`active` sessions; `active` has open segment); closes open segment (`ended_at=now_utc`, `duration_seconds=min(measured_seg_elapsed, POSTGRES_INT32_MAX)`); sets bounded `total_active_seconds=min(POSTGRES_INT32_MAX, prior_total + measured_seg_elapsed)`; clears `paused_at=NULL`; sets `interruption_reason="server_restart_open_segment"` | Logs warning (`focus_session_id`, `raw_elapsed_seconds`); `paused` and existing `needs_review` remain unchanged | Raises `FocusRecoveryIntegrityError` on invariant violation |
 
-### 3.4 Segment Duration & Timestamp Rules
-- Exact non-negative integer delta calculation (zero floating-point math):
+### 3.4 Segment Duration, Measured Elapsed vs Persisted Bounds & Overflow Semantics
+- **Measured Wall-Clock Segment Elapsed Calculation (zero floating-point math):**
   ```python
   delta = resolved_now - coerce_utc(segment.started_at)
-  raw_delta_seconds = (delta.days * 86_400) + delta.seconds
+  measured_seg_elapsed = (delta.days * 86_400) + delta.seconds
   ```
 - **Clock skew / non-monotonic `now_utc`:**
-  - During startup recovery (system clock): `max(0, raw_delta_seconds)` ensures NTP backward step never crashes application startup.
-  - During normal lifecycle operations: if explicit `resolved_now < coerce_utc(segment.started_at)`, raise `ValidationError` (`422 VALIDATION_ERROR`) when supplied by deterministic callers, or clamp `max(0, ...)` only for wall-clock recovery — recommended: reject `resolved_now < segment.started_at` on service operations unless running startup recovery (where `max(0, raw_delta_seconds)` safely protects boot).
-- **Duration overflow safety (`POSTGRES_INT32_MAX = 2_147_483_647`):**
-  - Normal segments above `14,400`s trigger `needs_review` before reaching int32 limits.
-  - During startup recovery or >4h `needs_review` transition, if an extreme multi-decade sleep/clock jump yields `raw_delta_seconds` or `total_active_seconds + raw_delta_seconds > POSTGRES_INT32_MAX`, clamp persisted `segment.duration_seconds` and `session.total_active_seconds` to `POSTGRES_INT32_MAX` so persisted duration constraints are never violated and `needs_review` still succeeds cleanly.
+  - During startup recovery (system clock): `measured_seg_elapsed = max(0, (delta.days * 86_400) + delta.seconds)` ensures an NTP backward step never crashes startup.
+  - During explicit lifecycle API/service operations (`pause`, `complete`, `cancel`): if `resolved_now < coerce_utc(segment.started_at)`, raise `ValidationError` (`422 VALIDATION_ERROR`) inside the validation/guard step (rolling back cleanly).
+- **Measured Wall-Clock Elapsed Time vs Bounded Persisted / Review Baseline:**
+  - **Measured elapsed time** (`measured_seg_elapsed` or `prior_total + measured_seg_elapsed`) is an unbounded non-negative Python integer derived from UTC timestamps.
+  - **Persisted durations and the review baseline** (`FocusSessionSegment.duration_seconds`, `FocusSession.total_active_seconds`, and `FocusSessionReviewAudit.raw_elapsed_seconds`) are constrained to `0..POSTGRES_INT32_MAX` (`2,147,483,647`) for PostgreSQL portability.
+  - Whenever `measured_seg_elapsed <= POSTGRES_INT32_MAX` and `prior_total + measured_seg_elapsed <= POSTGRES_INT32_MAX` (all normal sessions and standard `> 14,400`s interruptions), the persisted values match exact wall-clock integer seconds. Whenever an extreme interruption exceeds `POSTGRES_INT32_MAX`, the persisted value is a **stable, bounded review baseline** (`min(POSTGRES_INT32_MAX, ...)`), **not** the exact uncapped wall-clock elapsed time.
+- **Two Distinct Overflow Policies (Interruption vs Valid Segment Accumulation):**
+  1. **Interruption / Recovery Paths (`> 14,400`s guard on `pause`/`complete`/`cancel` or Lifespan Startup Recovery):**
+     - `persisted_seg_duration = min(measured_seg_elapsed, POSTGRES_INT32_MAX)`
+     - `bounded_session_total = min(POSTGRES_INT32_MAX, prior_total + measured_seg_elapsed)`
+     - **Segment-Sum vs Session-Total Rule:** While `prior_total + measured_seg_elapsed <= POSTGRES_INT32_MAX`, `session.total_active_seconds == SUM(segment.duration_seconds)`. **When clamping triggers (`prior_total + measured_seg_elapsed > POSTGRES_INT32_MAX`), the capped `session.total_active_seconds` (`2,147,483,647`) is NOT guaranteed to equal `SUM(persisted_segment.duration_seconds)`** (e.g., if `prior_total == 500` and `measured_seg_elapsed == 2_147_483_647`, the closed segment stores `2_147_483_647`, `session.total_active_seconds` stores `2_147_483_647`, and `SUM(segments) == 2_147_484_147`). After `/review`, `session.total_active_seconds` stores `approved_active_seconds` (`0` on discard), while `FocusSessionReviewAudit.raw_elapsed_seconds` permanently preserves the bounded pre-review baseline.
+  2. **Normal Valid Segment Accumulation (`measured_seg_elapsed <= 14,400`s on `pause`, `complete`, or `cancel`):**
+     - If adding a valid (`<= 14,400`s) segment causes `prior_total + measured_seg_elapsed > POSTGRES_INT32_MAX` (e.g., a synthetic session with `prior_total` near `2,147,483,647`), the service **must NOT silently clamp/truncate** valid accumulated time and **must NOT** let it fail as an unhandled `IntegrityError` (`500`).
+     - Instead, inside `immediate_transaction(engine)`, raise **`ValidationError`** (`422 VALIDATION_ERROR`, e.g., `"Accumulated session duration exceeds maximum persisted limit of 2147483647 seconds."`).
+     - **Transaction Outcome:** Because `ValidationError` is raised inside `immediate_transaction(engine)`, SQLite rolls back atomically: the open segment stays open, `session.total_active_seconds` retains its valid prior value (`<= 2_147_483_647`), and no wallet transaction or idempotency record is persisted.
 - **`paused_at` invariant:** Populated when entering `paused`; set back to `None` when leaving `paused` (`resume`, `complete`, `cancel`).
 - **Self-reported provenance (`FR-05`):** Every `FocusSession` created in v0.1 sets `is_self_reported = True` and `verification_status = "self_reported"` regardless of client input.
 
@@ -140,7 +150,7 @@ stateDiagram-v2
 ### 4.3 Endpoint Specifications
 
 #### 1. `POST /api/v1/sessions` — Start Focus Session (`201 Created`)
-- **Headers:** `X-Tymora-Request` (required for browser); `Idempotency-Key` (optional UUIDv4 <= 64 chars; see Decision Q6).
+- **Headers:** `X-Tymora-Request` (required for browser); `Idempotency-Key` (optional UUIDv4 `<= 64` chars; **Q6 Approved** — retained for **7 days** in `idempotency_records`; see §6.3 for post-expiry semantics).
 - **Request Schema (`FocusSessionStartRequest`, `extra="forbid"`):**
   ```json
   {
@@ -152,10 +162,10 @@ stateDiagram-v2
   ```
   - `title`: `StrictStr`, stripped, `1..120` non-whitespace chars.
   - `category`: `StrictStr`, stripped, `1..50` non-whitespace chars.
-  - `notes`: `StrictStr | None = None` (optional; trimmed or `None`, max `2000` chars or unconstrained `Text` <= `4000` chars to avoid unreasonable payloads).
-  - `session_mode`: `Literal["manual_online", "manual_offline"] = "manual_online"` *(see Decision Q5)*.
+  - `notes`: `StrictStr | None = None` — single exact limit of **`2,000` characters**; trimmed (`whitespace`-only strings normalized to `None`); values exceeding `2,000` characters rejected with `422 VALIDATION_ERROR`.
+  - `session_mode`: `Literal["manual_online", "manual_offline"] = "manual_online"` (**Q5 Approved**; records mode label only, with no offline-sync behavior in Stage 5).
 - **Response (`201 Created`):** `FocusSessionDetailResponse` containing segment `#1`.
-- **Errors:** `409 ACTIVE_SESSION_EXISTS` (existing `active`/`paused`/`needs_review` focus session), `409 CONFLICTING_ACTIVE_SESSION` (active entertainment session), `409 IDEMPOTENCY_KEY_CONFLICT` (if optional key reused with mismatch), `422 VALIDATION_ERROR` (bad payload or malformed optional key), `500 INTERNAL_ERROR` (active policy missing/corrupted).
+- **Errors:** `409 ACTIVE_SESSION_EXISTS` (existing `active`/`paused`/`needs_review` focus session), `409 CONFLICTING_ACTIVE_SESSION` (active entertainment session), `409 IDEMPOTENCY_KEY_CONFLICT` (if optional key reused with mismatched payload within 7-day retention), `422 VALIDATION_ERROR` (bad payload or malformed optional key), `500 INTERNAL_ERROR` (active policy missing/corrupted).
 
 #### 2. `GET /api/v1/sessions` — Paginated Focus History (`200 OK`)
 - **Query Params:**
@@ -168,14 +178,14 @@ stateDiagram-v2
 
 #### 3. `GET /api/v1/sessions/current` — Current Non-Terminal Session (`200 OK`)
 - **Behavior:** Read-only lookup for the single focus session with `status IN ('active', 'paused', 'needs_review')`.
-- **Response (`200 OK`, `CurrentFocusSessionResponse` — see Decision Q4):**
+- **Response (`200 OK`, `CurrentFocusSessionResponse` — `Q4` Approved):**
   ```json
   {
     "session": { "...FocusSessionDetailResponse..." },
     "as_of": "2026-12-19T15:00:00Z"
   }
   ```
-  When no non-terminal session exists, returns `{"session": null, "as_of": "2026-12-19T15:00:00Z"}` (see Q4 trade-offs).
+  When no non-terminal session exists, returns `200 OK` with `{"session": null, "as_of": "2026-12-19T15:00:00Z"}`.
 
 #### 4. `GET /api/v1/sessions/{session_id}` — Session Detail (`200 OK`)
 - **Path validation:** `session_id` validated via `parse_uuidv4()` (`422 VALIDATION_ERROR` on malformed/non-v4 UUID).
@@ -184,16 +194,17 @@ stateDiagram-v2
 
 #### 5. `POST /api/v1/sessions/{session_id}/pause` — Pause Active Session (`200 OK`)
 - **Headers:** `X-Tymora-Request` (browser); no `Idempotency-Key`. Empty/no body required.
-- **Behavior:** Closes open segment; triggers 4h guard (`> 14,400s` commits `needs_review` + returns `409 SESSION_NEEDS_REVIEW`, Q3 Opt A); otherwise enters `paused`.
+- **Behavior:** Closes open segment; triggers 4h guard (`> 14,400s` commits bounded `needs_review` state + raises `409 SESSION_NEEDS_REVIEW`, `Q3-B` Approved); if `<= 14,400s` and `prior_total + measured_seg_elapsed > POSTGRES_INT32_MAX`, raises `422 VALIDATION_ERROR` and rolls back; otherwise updates `total_active_seconds` and enters `paused`.
 - **Response (`200 OK`):** `FocusSessionDetailResponse`.
 
 #### 6. `POST /api/v1/sessions/{session_id}/resume` — Resume Paused Session (`200 OK`)
 - **Headers:** `X-Tymora-Request` (browser); no `Idempotency-Key`. Empty/no body required.
-- **Behavior:** Validates `status == 'paused'`; inside `BEGIN IMMEDIATE`, checks `entertainment_sessions.status == 'active'` (`409 CONFLICTING_ACTIVE_SESSION`); opens `segment_index = MAX + 1` (`started_at=now_utc`, `ended_at=NULL`, `duration_seconds=NULL`); transitions `paused -> active`.
+- **Behavior:** Validates `status == 'paused'`; inside `BEGIN IMMEDIATE`, checks `entertainment_sessions.status == 'active'` (`409 CONFLICTING_ACTIVE_SESSION`); verifies zero open segments (`500 INTERNAL_ERROR` if corrupted); opens `segment_index = MAX + 1` (`started_at=now_utc`, `ended_at=NULL`, `duration_seconds=NULL`); transitions `paused -> active`.
 - **Response (`200 OK`):** `FocusSessionDetailResponse`.
 
 #### 7. `POST /api/v1/sessions/{session_id}/complete` — Complete & Grant Reward (`200 OK`)
 - **Headers:** `Idempotency-Key` (**required**, UUIDv4 <= 64 chars; missing/blank → `400 MISSING_IDEMPOTENCY_KEY`; malformed/non-v4 → `422 VALIDATION_ERROR`) + `X-Tymora-Request`. Empty/no body required.
+- **Behavior (`Q1`, `Q3-B` Approved):** Allowed from both `active` and `paused`. If `active`, enforces `> 14,400s` Commit-Before-409 guard (`needs_review` + `409 SESSION_NEEDS_REVIEW`) and cumulative `<= POSTGRES_INT32_MAX` bound (`422 VALIDATION_ERROR` + rollback). Evaluates `reward_service.calculate_reward()` and `wallet_service.earn_credits_in_tx()`, sets terminal `completed`, and stores 7-day idempotency response atomically.
 - **Response (`200 OK`, `FocusSessionCompleteResponse`):**
   ```json
   {
@@ -216,7 +227,7 @@ stateDiagram-v2
 
 #### 8. `POST /api/v1/sessions/{session_id}/cancel` — Cancel Without Reward (`200 OK`)
 - **Headers:** `X-Tymora-Request` (browser); no `Idempotency-Key`. Empty/no body required.
-- **Behavior:** Valid from `active` or `paused` (rejected from `needs_review` with `409 SESSION_NEEDS_REVIEW` per Q2 Opt A); closes open segment if `active` (see Q3 sub-decision for `> 14,400s`), transitions to `cancelled` with `ended_at=now_utc`, `paused_at=NULL`, `reward_seconds_granted=0`.
+- **Behavior (`Q2`, `Q3-B` Approved):** Valid from `active` or `paused` (rejected from `needs_review` with `409 SESSION_NEEDS_REVIEW`). If `active`, enforces the 4-hour guard (`> 14,400s` closes segment, persists bounded `needs_review`, and raises `409 SESSION_NEEDS_REVIEW`); if `<= 14,400s` and `prior_total + measured_seg_elapsed > POSTGRES_INT32_MAX`, raises `422 VALIDATION_ERROR` and rolls back; otherwise closes open segment, transitions to `cancelled` with `ended_at=now_utc`, `paused_at=NULL`, `reward_seconds_granted=0`.
 - **Response (`200 OK`):** `FocusSessionDetailResponse`.
 
 #### 9. `POST /api/v1/sessions/{session_id}/review` — Recovery Review (`200 OK`)
@@ -231,7 +242,7 @@ stateDiagram-v2
 
 ## 5. Recovery Architecture & Commit-Before-409 Semantics
 
-### 5.1 Lifespan Startup Recovery (`backend/app/main.py`)
+### 5.1 Lifespan Startup Recovery & Integrity Invariant (`backend/app/main.py`)
 Tymora adds one synchronous startup hook in `_lifespan(application)` immediately **after** `initialize_default_policy(engine)` and before `yield`:
 
 ```python
@@ -239,24 +250,28 @@ default_policy_id = initialize_default_policy(engine)
 recover_interrupted_focus_sessions(engine)
 ```
 
+**Startup Segment/Status Invariant:**
+- Every `paused`, `needs_review`, `completed`, and `cancelled` focus session **must have zero open segments (`ended_at IS NULL`)**.
+- Every `active` focus session **must have exactly one open segment (`ended_at IS NULL`)**.
+
 Inside `recover_interrupted_focus_sessions(engine, now_utc=None)` (`with immediate_transaction(engine) as session:`):
-1. Query all `FocusSession` rows where `status == "active"` (ordered deterministically by `created_at ASC, id ASC`).
-2. For each `active` session:
-   - Query its open segment (`ended_at IS NULL`).
-   - If an open segment exists:
-     - `elapsed = max(0, (resolved_now - seg_started_at).days * 86_400 + (resolved_now - seg_started_at).seconds)`
-     - Clamp `persisted_seg_duration = min(elapsed, POSTGRES_INT32_MAX)`
-     - Close segment: `segment.ended_at = resolved_now`, `segment.duration_seconds = persisted_seg_duration`.
-     - Accumulate cleanly: `session.total_active_seconds = min(POSTGRES_INT32_MAX, session.total_active_seconds + persisted_seg_duration)`.
+1. **Verify Invariant First (Deterministic Integrity Failure):**
+   - Query any open segment (`ended_at IS NULL`) whose parent `FocusSession` has `status != "active"` (i.e., `paused`, `needs_review`, `completed`, `cancelled`). If any exist, log `ERROR` (`focus_session_id`, `status`, `segment_id`) and raise **`FocusRecoveryIntegrityError(RuntimeError)`** (mirroring Stage 2's `PolicyInitializationError`). `_lifespan` catches `BaseException`, clears `application.state`, disposes `engine`, and fails startup cleanly without mutating corrupted rows or leaving an undefined state.
+2. Query all `FocusSession` rows where `status == "active"` (ordered deterministically by `created_at ASC, id ASC`).
+3. For each `active` session:
+   - Query its open segment (`ended_at IS NULL`). If missing, log `ERROR` (`focus_session_id`) and raise **`FocusRecoveryIntegrityError(RuntimeError)`** (aborting startup cleanly).
+   - Compute `measured_seg_elapsed = max(0, (resolved_now - seg_started_at).days * 86_400 + (resolved_now - seg_started_at).seconds)`.
+   - Close segment: `segment.ended_at = resolved_now`, `segment.duration_seconds = min(measured_seg_elapsed, POSTGRES_INT32_MAX)`.
+   - Store bounded session baseline: `session.total_active_seconds = min(POSTGRES_INT32_MAX, session.total_active_seconds + measured_seg_elapsed)`.
    - Set `session.status = "needs_review"`, `session.interruption_reason = "server_restart_open_segment"`, `session.paused_at = None`, `session.updated_at = resolved_now`.
    - Flush and log `WARNING` with `focus_session_id` and `raw_elapsed_seconds = session.total_active_seconds`.
-3. `paused` sessions (which have no open segment) and sessions already in `needs_review` are untouched.
-4. No background worker or scheduled loop is created; recovery finishes cleanly before FastAPI begins serving requests.
+4. Clean `paused` sessions and clean `needs_review` sessions (with zero open segments) remain untouched.
+5. No background worker or scheduled loop is created; recovery completes cleanly before FastAPI serves requests.
 
 ### 5.2 Commit-Before-409 Pattern (Avoiding Accidental Rollback)
 In `backend/app/database/session.py`, `immediate_transaction(engine)` wraps `with conn.begin():` — **any Python exception raised inside the `with` block triggers an automatic SQLite `ROLLBACK`**.
 
-If `pause` or `complete` raises `ConflictError("SESSION_NEEDS_REVIEW")` *inside* `with immediate_transaction(engine):`, SQLite rolls back closing the segment and updating `status = 'needs_review'`, leaving the session broken in `active`!
+If `pause`, `complete`, or `cancel` (`Q3-B`) raises `ConflictError("SESSION_NEEDS_REVIEW")` *inside* `with immediate_transaction(engine):`, SQLite rolls back closing the segment and updating `status = 'needs_review'`, leaving the session broken in `active`!
 
 **Required Solution:**
 Use an internal transaction outcome wrapper so the context manager exits cleanly and **commits** before the HTTP `409` exception is raised:
@@ -291,10 +306,12 @@ sequenceDiagram
     API-->>Client: 409 SESSION_NEEDS_REVIEW (DB safely persisted needs_review!)
 ```
 
-### 5.3 Stable `raw_elapsed_seconds` & Bounded `approved_active_seconds`
-- Because **both** interruption paths (startup recovery and the `> 14,400`s guard) close the open segment at `resolved_now` and add its duration into `session.total_active_seconds`, a `needs_review` session has **zero open segments** and `session.total_active_seconds` holds the exact, frozen `raw_elapsed_seconds` baseline regardless of how long the user waits before submitting `/review`.
+### 5.3 Bounded Review Baseline (`raw_elapsed_seconds`) & `approved_active_seconds`
+- Because **both** interruption paths (startup recovery and the `> 14,400`s guard across `pause`/`complete`/`cancel`) close the open segment at `resolved_now` and update `session.total_active_seconds` as `min(POSTGRES_INT32_MAX, prior_total + measured_seg_elapsed)`, a `needs_review` session has **zero open segments** and `session.total_active_seconds` holds a **frozen, database-bounded persisted review baseline** (`<= POSTGRES_INT32_MAX`) regardless of how long the user waits before calling `/review`.
+  - When `prior_total + measured_seg_elapsed <= POSTGRES_INT32_MAX`, this baseline equals exact wall-clock integer elapsed seconds and `SUM(segment.duration_seconds)`.
+  - When clamped at `POSTGRES_INT32_MAX` after an extreme clock jump (`prior_total + measured_seg_elapsed > POSTGRES_INT32_MAX`), it represents the **bounded persisted baseline** (`2,147,483,647`), **not** exact wall-clock elapsed time, and is not guaranteed to equal `SUM(segment.duration_seconds)` when `prior_total > 0`.
 - When `/review` executes:
-  - `raw_elapsed_seconds = session.total_active_seconds` (immutable historical fact persisted on `FocusSessionReviewAudit.raw_elapsed_seconds`).
+  - `raw_elapsed_seconds = session.total_active_seconds` (persisted on `FocusSessionReviewAudit.raw_elapsed_seconds` as the immutable bounded pre-review baseline).
   - For `adjust_and_complete`: service validates `not isinstance(v, bool) and isinstance(v, int)` and `0 <= approved_active_seconds <= raw_elapsed_seconds` (`<= POSTGRES_INT32_MAX`), returning `422 VALIDATION_ERROR` otherwise. Sets `session.total_active_seconds = approved_active_seconds` (audit preserves `raw_elapsed_seconds`).
   - For `discard_session`: sets `approved_active_seconds = 0` on the `FocusSessionReviewAudit` row, sets `session.total_active_seconds = 0`, `session.reward_seconds_granted = 0`, and `session.status = "cancelled"`.
 - **Audit immutability:** `FocusSession.review_audits` retains `cascade="save-update, merge"` (already enforced in Stage 1), repository exposes `create_review_audit()` + read-only `list_review_audits()` only, and SQLite FK blocks deleting audited `focus_sessions`.
@@ -314,7 +331,7 @@ Inside `with immediate_transaction(engine) as session:`:
    - For `/complete`: `needs_review` → `409 SESSION_NEEDS_REVIEW`; `completed` or `cancelled` → `409 INVALID_STATE_TRANSITION`.
    - For `/review`: anything other than `needs_review` → `409 INVALID_STATE_TRANSITION`.
 3. **Segment Closure & Duration Accumulation:**
-   - For `/complete`: if `active`, compute open-segment `elapsed`; if `elapsed > 14_400`, transition to `needs_review` and commit via Commit-Before-409; otherwise close segment and accumulate `session.total_active_seconds`. If `paused` (Q1 Opt A), assert zero open segments and clear `paused_at = None`. Enforce `0 <= total_active_seconds <= POSTGRES_INT32_MAX`.
+   - For `/complete`: if `active`, compute open-segment `elapsed`; if `elapsed > 14_400`, transition to `needs_review` and commit via Commit-Before-409; if `<= 14_400` and `prior_total + measured_seg_elapsed > POSTGRES_INT32_MAX`, raise `422 VALIDATION_ERROR` (rolling back atomically); otherwise close segment and accumulate `session.total_active_seconds`. If `paused` (`Q1` Approved), assert zero open segments (`500 INTERNAL_ERROR` if corrupted) and clear `paused_at = None`. Enforce `0 <= total_active_seconds <= POSTGRES_INT32_MAX`.
    - For `/review (adjust_and_complete)`: assert zero open segments, verify `0 <= approved_active_seconds <= raw_elapsed_seconds`, insert `FocusSessionReviewAudit`, update `session.total_active_seconds = approved_active_seconds`, `reviewed_at = resolved_now`.
 4. **Pure Reward Calculation (Assigned Policy):**
    - Load `assigned_policy = policy_repository.get_policy_by_id(session, session.policy_id)` (`InternalError` if missing).
@@ -330,15 +347,21 @@ Inside `with immediate_transaction(engine) as session:`:
    - Exiting `immediate_transaction` commits steps 1–7 atomically; any failure rolls back segment closure, wallet transaction, credit lot, audit row, session completion, and cache record together.
 
 ### 6.2 Permanent Zero-Credit Protection & Post-7-Day Semantics
-| Scenario | Within 7-Day Cache | After 7-Day Cache Expiry (`expires_at <= now_utc`) |
+| Scenario | Within 7-Day Cache (`expires_at > now_utc`) | After 7-Day Cache Expiry (`expires_at <= now_utc`) |
 |---|---|---|
-| Retry `complete` / `review` with **same key + same payload** (positive or zero credit) | Replays cached `200 OK` JSON response verbatim | Cache row pruned/expired; sees `session.status IN ('completed', 'cancelled')` in Step 2 → rejects with **`409 INVALID_STATE_TRANSITION`**. **Never grants a second reward** (fixes Stage 3 zero-credit limitation cleanly!). |
+| Retry `complete` / `review` with **same key + same payload** (positive or zero credit) | Replays cached `200 OK` JSON response verbatim | Cache row pruned/expired; sees `session.status IN ('completed', 'cancelled')` in Step 2 → rejects with **`409 INVALID_STATE_TRANSITION`**. **Never grants a second reward** (closes Stage 3's zero-credit post-cache-expiry replay gap). |
 | Retry with **same key + different payload or different session** | `lookup_cached_response` raises **`409 IDEMPOTENCY_KEY_CONFLICT`** | If target session is already terminal → `409 INVALID_STATE_TRANSITION`; if another open session calls `earn_credits_in_tx` with an `idempotency_key` permanently recorded on a positive `earn` transaction in `wallet_transactions` → `wallet_service` raises **`409 IDEMPOTENCY_KEY_CONFLICT`**. |
 | Retry with **different key** on completed session | Cache miss for new key → Step 2 sees terminal `completed` → **`409 INVALID_STATE_TRANSITION`** | Cache miss → Step 2 sees terminal `completed` → **`409 INVALID_STATE_TRANSITION`**. |
 | Direct internal `earn_credits_in_tx()` replay after 7d cache pruning | N/A | Stage 3 permanent ledger replay returns `credited_seconds` with `requested_reward_seconds=None, forfeited_seconds=None`. |
 | Concurrent duplicate `POST /complete` requests | Serialized via `BEGIN IMMEDIATE`; winner completes Steps 1–7 & caches `200`; loser immediately reads cached `200 OK` in Step 1 | Serialized via `BEGIN IMMEDIATE`; winner completes & returns `200`; loser sees `completed` in Step 2 → `409 INVALID_STATE_TRANSITION` (zero double grant). |
 
-*(Note: Why cache only terminal `200 OK` / `201 Created` outcomes and NOT `409 SESSION_NEEDS_REVIEW`? Caching a `409` under `K1` isn't needed because `/review` uses a separate operation `"focus_session_review"`, and retrying `/complete` without resolving `/review` deterministically hits `status == 'needs_review'` in Step 2 and returns `409 SESSION_NEEDS_REVIEW` anyway.)*
+### 6.3 Start Idempotency (`POST /api/v1/sessions`) — 7-Day Retention & Post-Expiry Behavior (`Q6` Approved)
+- When `Idempotency-Key` is **omitted** on `POST /api/v1/sessions`, no `idempotency_records` row is checked or stored; the endpoint creates a new focus session (or fails with `409 ACTIVE_SESSION_EXISTS` / `409 CONFLICTING_ACTIVE_SESSION`).
+- When `Idempotency-Key` is **provided** on `POST /api/v1/sessions`:
+  - **Within 7 days (`expires_at > now_utc`):** `idempotency_service.lookup_cached_response(..., operation="focus_session_start", target_resource_id=None)` checks the canonical SHA-256 request hash (`title`, `category`, `notes`, `session_mode`). An identical retry replays the cached `201 Created` payload (preventing a false `409 ACTIVE_SESSION_EXISTS` on network-timeout retries); a mismatched payload raises `409 IDEMPOTENCY_KEY_CONFLICT`. On first success, `store_cached_response(..., response_status=201)` persists the record for `7` days inside the same `BEGIN IMMEDIATE` transaction.
+  - **After 7 days (`expires_at <= now_utc`):** There is **no permanent start-key table, column, or permanent start-key guarantee**. Once expired, `lookup_cached_response(..., prune_expired=True)` deletes the stale `idempotency_records` entry and processes the call as a **new start request**: if a non-terminal focus session exists, it returns `409 ACTIVE_SESSION_EXISTS`; if an entertainment session is active, it returns `409 CONFLICTING_ACTIVE_SESSION`; otherwise it starts a new focus session (`201 Created`) and records a fresh 7-day `idempotency_records` row.
+
+*(Note: Why cache only terminal `200 OK` completions/reviews and `201 Created` starts—not `409 SESSION_NEEDS_REVIEW`? Caching a `409` under `K1` isn't needed because `/review` uses a separate operation `"focus_session_review"`, and retrying `/complete` without resolving `/review` deterministically hits `status == 'needs_review'` in Step 2 and returns `409 SESSION_NEEDS_REVIEW` anyway.)*
 
 ---
 
@@ -407,11 +430,11 @@ Follows existing Stage 3/4 conventions:
 | `404` | `SESSION_NOT_FOUND` | Valid UUIDv4 `session_id` does not match any `focus_sessions` row |
 | `409` | `ACTIVE_SESSION_EXISTS` | `POST /sessions` when any `active`, `paused`, or `needs_review` focus session already exists |
 | `409` | `CONFLICTING_ACTIVE_SESSION` | `POST /sessions` or `POST /sessions/{id}/resume` when an `entertainment_sessions` row is `active` |
-| `409` | `SESSION_NEEDS_REVIEW` | `pause`, `resume`, `complete`, or `cancel` (Q2 Opt A) on a `needs_review` session — **or** open segment exceeding `14,400`s on `complete`/`pause` (after committing `needs_review`) |
+| `409` | `SESSION_NEEDS_REVIEW` | `pause`, `resume`, `complete`, or `cancel` (`Q2` Approved) on a `needs_review` session — **or** open segment exceeding `14,400`s on `complete`, `pause`, or `cancel` (`Q3-B` Approved, after committing `needs_review`) |
 | `409` | `INVALID_STATE_TRANSITION` | Any other illegal source state (e.g., pausing a `paused` session, completing `completed`/`cancelled` after 7d cache expiry or with a new key, reviewing non-`needs_review`) |
 | `409` | `IDEMPOTENCY_KEY_CONFLICT` | Reused `Idempotency-Key` with different payload/session within 7d cache, or across sessions in `wallet_transactions` permanently |
-| `422` | `VALIDATION_ERROR` | Malformed/non-v4 `session_id` or `Idempotency-Key`, blank `title`/`category`/`review_note`, booleans/floats/strings for integer fields, `approved_active_seconds < 0` or `> raw_elapsed_seconds`, `approved_active_seconds` on `discard_session`, extra unknown JSON keys, bad `status`/`limit`/`offset` |
-| `500` | `INTERNAL_ERROR` | Zero or multiple active reward policies during `start`/`complete`/`review` reward lookup |
+| `422` | `VALIDATION_ERROR` | Malformed/non-v4 `session_id` or `Idempotency-Key`, blank `title`/`category`/`review_note`, `notes > 2,000` chars, booleans/floats/strings for integer fields, `approved_active_seconds < 0` or `> raw_elapsed_seconds`, valid-segment accumulation exceeding `POSTGRES_INT32_MAX`, non-monotonic `now_utc < segment.started_at`, `approved_active_seconds` on `discard_session`, extra unknown JSON keys, bad `status`/`limit`/`offset` |
+| `500` | `INTERNAL_ERROR` | Zero or multiple active reward policies during `start`/`complete`/`review` reward lookup; corrupted `paused` or `needs_review` open-segment invariant detected during runtime transitions |
 
 *(Selective `IntegrityError` handling in `focus_service`: translate only recognized `uq_focus_sessions_single_open` → `409 ACTIVE_SESSION_EXISTS` and `uq_idempotency_op_key` → `409 IDEMPOTENCY_KEY_CONFLICT`; propagate unexpected constraint failures and roll back.)*
 
@@ -421,20 +444,25 @@ Follows existing Stage 3/4 conventions:
 
 Using real temporary SQLite databases via `build_engine()` and Alembic `upgrade head`:
 
-1. **Lifecycle & State Machine Transitions:**
-   - Every valid path (`start`, `pause`, `resume`, `complete` from `active` and `paused`, `cancel`, `review/adjust_and_complete`, `review/discard_session`) and every invalid path (`pause` from `paused`/`needs_review`/`completed`/`cancelled`, `resume` from `active`/`needs_review`/`completed`/`cancelled`, `complete` from `needs_review`/`completed`/`cancelled`, `cancel` from `needs_review`/`completed`/`cancelled`, `review` from `active`/`paused`/`completed`/`cancelled`).
-2. **Segment Arithmetic & Paused-Time Exclusion:**
+1. **Lifecycle, Input Limits & State Machine Transitions:**
+   - Every valid path (`start`, `pause`, `resume`, `complete` from `active` and `paused` [`Q1`], `cancel` from `active`/`paused`, `review/adjust_and_complete`, `review/discard_session`) and every invalid path (`pause` from `paused`/`needs_review`/`completed`/`cancelled`, `resume` from `active`/`needs_review`/`completed`/`cancelled`, `complete` from `needs_review`/`completed`/`cancelled`, `cancel` from `needs_review` [`409 SESSION_NEEDS_REVIEW`, `Q2`]/`completed`/`cancelled`, `review` from `active`/`paused`/`completed`/`cancelled`).
+   - Start `notes` boundary: `2,000` chars accepted, `2,001` chars rejected (`422 VALIDATION_ERROR`), whitespace-only normalized to `None`; `session_mode` defaults to `"manual_online"` (`"manual_offline"` accepted, invalid modes rejected `422`).
+2. **Segment Arithmetic, Paused-Time Exclusion & Duration Overflow:**
    - Multi-segment session (`active` 40s → `paused` 600s → `active` 50s → `complete`) verifies `total_active_seconds == 90` (`600s` paused completely excluded) and `reward_seconds_granted == 180` (2:1 default policy).
    - `paused_at` lifecycle, monotonic `segment_index` (`1, 2, 3...`), and single open segment invariant.
-3. **Single Open Focus Session & Concurrency (`threading.Barrier(4)` + independent engines):**
+   - Cumulative overflow on valid segment (`<= 14,400`s) where `prior_total + measured_seg_elapsed > POSTGRES_INT32_MAX` (tested across `pause`, `complete`, `cancel`): returns `422 VALIDATION_ERROR`, leaves open segment untouched, and rolls back atomically.
+3. **Single Open Focus Session, Start 7-Day Idempotency (`Q6`) & Concurrency (`threading.Barrier(4)` + independent engines):**
    - Second `POST /sessions` while `active`, `paused`, or `needs_review` returns `409 ACTIVE_SESSION_EXISTS`.
+   - Optional `Idempotency-Key` on `POST /sessions`: same key + payload within 7 days replays `201`; mismatch raises `409 IDEMPOTENCY_KEY_CONFLICT`; after 7-day expiry/pruning, same key is pruned and treated as a new start (`409 ACTIVE_SESSION_EXISTS` if open session exists, else `201` new session).
    - 4 concurrent `POST /sessions` calls: exactly 1 succeeds (`201`), 3 fail (`409 ACTIVE_SESSION_EXISTS`).
    - 4 concurrent `POST /sessions/{id}/complete` calls with same `Idempotency-Key` (and separately after 7-day cache pruning): at most 1 earn transaction and 1 credit lot created.
    - Concurrent `PUT /api/v1/policy` + `POST /sessions/{id}/complete` serialize cleanly (`complete` uses the policy assigned at commit time cleanly via `BEGIN IMMEDIATE`).
-4. **Recovery, Four-Hour Boundary & Audit Immutability:**
-   - `14,400s` exact boundary succeeds (`pause` and `complete` succeed normally).
-   - `14,401s` open segment triggers `needs_review` on `complete` (and `pause`), returns `409 SESSION_NEEDS_REVIEW`, and **persists `needs_review` + closed segment + `raw_elapsed_seconds` in DB despite returning 409**.
-   - Server lifespan startup (`create_app` + `TestClient` context enter): `active` session with open segment transitions to `needs_review` (`server_restart_open_segment`, open segment closed cleanly, stable `raw_elapsed_seconds` captured); `paused` session remains `paused`; `needs_review` remains `needs_review`.
+4. **Recovery, Four-Hour Boundary (`Q3-B`), Clamped Review Baselines & Startup Invariants:**
+   - `14,400s` exact boundary succeeds across `pause`, `complete`, and `cancel`.
+   - `14,401s` open segment triggers `needs_review` across `pause`, `complete`, AND `cancel` (`Q3-B`), returns `409 SESSION_NEEDS_REVIEW`, and **persists `needs_review` + closed segment + bounded `raw_elapsed_seconds` baseline in DB despite returning 409**.
+   - Extreme clock jump (`prior_total > 0` + `measured_seg_elapsed > POSTGRES_INT32_MAX` on recovery or >4h trigger): persists bounded `POSTGRES_INT32_MAX` baseline cleanly without `IntegrityError`; review operates against that bounded `raw_elapsed_seconds` baseline.
+   - Server lifespan startup (`create_app` + `TestClient` context enter): `active` session with open segment transitions to `needs_review` (`server_restart_open_segment`, open segment closed cleanly, bounded `raw_elapsed_seconds` captured); clean `paused` session remains `paused`; clean `needs_review` remains `needs_review`.
+   - Startup integrity violation tests: `paused` session with open segment, `needs_review` session with open segment, or `active` session with zero open segments fails startup deterministically with `FocusRecoveryIntegrityError` and disposes the engine without mutating rows.
    - Review validation: empty/whitespace `review_note` rejected (`422`), `approved_active_seconds < 0` or `> raw_elapsed_seconds` or `bool` rejected (`422`), `approved_active_seconds` on `discard_session` rejected (`422`); immutable `focus_session_review_audits` written for both actions (`approved_active_seconds=0` on discard, FK blocks deleting parent session, `cascade="save-update, merge"`).
 5. **Reward Integration, Wallet Clamping & Zero-Credit Idempotency After 7d Pruning:**
    - Policy provenance honored (including Stage 4 mid-session `PUT /api/v1/policy` reassignment `P1 → P2`, proving `complete` rewards under `P2`).
@@ -454,41 +482,20 @@ Using real temporary SQLite databases via `build_engine()` and Alembic `upgrade 
 
 ---
 
-## 12. Owner Decisions Required Before Stage 5 Implementation (§10)
+## 12. Owner Decisions — Approved (`Q1`–`Q6`)
 
-The following **six design decisions** are **not yet resolved in existing accepted ADRs** and require explicit owner selection before Stage 5 authorization:
+All six Stage 5 design decisions have been explicitly approved by the repository owner:
 
-### Decision Q1 — Completing a `paused` session directly (`POST /sessions/{id}/complete`)
-- **Option Q1-A *(Recommended)*:** Allow `POST /sessions/{id}/complete` from both `active` and `paused`. When `paused`, validate zero open segments, clear `paused_at`, preserve exact closed `total_active_seconds`, and run reward/wallet settlement cleanly.
-  - *Trade-off:* Eliminates an awkward `resume` → `complete` round-trip when a user finishes while paused; preserves strict paused-time exclusion (`0s` added while paused).
-- **Option Q1-B:** Reject `complete` from `paused` (`409 INVALID_STATE_TRANSITION`), requiring explicit `resume` first.
+| Question | Decision | Binding Contract |
+|---|---|---|
+| **Q1** | **Option A (OWNER APPROVED)** | Allow `POST /api/v1/sessions/{session_id}/complete` directly from both `active` and `paused`. When `paused`, verify zero open segments, clear `paused_at = None`, preserve closed `total_active_seconds`, and execute reward/wallet settlement cleanly. |
+| **Q2** | **Option A (OWNER APPROVED)** | Disallow raw `POST /api/v1/sessions/{session_id}/cancel` when `status == 'needs_review'` (return `409 SESSION_NEEDS_REVIEW`). Discard/recovery of interrupted sessions must go through `POST /api/v1/sessions/{session_id}/review` with `action="discard_session"` and a mandatory `review_note` (`focus_session_review_audits`). |
+| **Q3** | **Option B (OWNER APPROVED)** | Enforce the 4-hour (`> 14,400`s) open-segment interruption guard uniformly across **`complete`, `pause`, AND `cancel`**, preserving the literal `ADR-008` trigger without narrowing it to `pause`/`complete` only. |
+| **Q4** | **Option A (OWNER APPROVED)** | Idle `GET /api/v1/sessions/current` returns `200 OK` with `{"session": null, "as_of": "<UTC ISO-8601 Z>"}`. |
+| **Q5** | **Option A (OWNER APPROVED)** | `session_mode` on `POST /api/v1/sessions` is optional and defaults to `"manual_online"`, accepting `Literal["manual_online", "manual_offline"]`. This records the mode label only and implies no offline-sync behavior (`FEAT-105` remains post-v0.1). |
+| **Q6** | **Option A (OWNER APPROVED)** | Honor an optional `Idempotency-Key` header on `POST /api/v1/sessions` using the existing **7-day** `idempotency_records` cache (`lookup_cached_response` / `store_cached_response`) inside the same `BEGIN IMMEDIATE` transaction. Records expire after `7` days; no permanent start-key guarantee is implied. |
 
-### Decision Q2 — Allowing `cancel` from `needs_review` vs Audited Recovery Only
-- **Option Q2-A *(Recommended)*:** Disallow `POST /sessions/{id}/cancel` when `status == 'needs_review'` (return `409 SESSION_NEEDS_REVIEW`), requiring recovery resolution through `POST /sessions/{id}/review` with `action="discard_session"` and a mandatory `review_note` (`focus_session_review_audits`).
-  - *Trade-off:* Closes an audit bypass where `/cancel` could discard an interrupted session without a `focus_session_review_audits` trail (`ADR-008`).
-- **Option Q2-B:** Allow `cancel` directly from `needs_review` without a `review_note` or `focus_session_review_audits` record.
-
-### Decision Q3 — When the 4-Hour (`14,400`s) Active-Segment Guard Runs
-- **Background:** Checking `> 14,400`s **only** on `complete` would let a forgotten/slept 6-hour open segment be silently closed via `pause`, then resumed and completed to bypass `ADR-008`!
-- **Option Q3-A *(Recommended)*:** Run the `> 14,400`s guard on **`complete` AND `pause`** (both transitions that finalize active earnable time), while allowing `cancel` to close/discard directly without credits (since `cancel` never earns rewards).
-  - *Trade-off:* Completely plugs the `pause` → `resume` → `complete` loophole while keeping intentional `cancel` friction-free.
-- **Option Q3-B:** Run the `> 14,400`s guard on **`complete`, `pause`, AND `cancel`** uniformly (forces audited `discard_session` note even on explicit `/cancel` after 4 hours).
-- **Option Q3-C *(Not recommended)*:** Run the guard on `complete` only (vulnerable to `pause` bypass unless segment durations `> 14,400`s are separately tracked).
-
-### Decision Q4 — `GET /api/v1/sessions/current` Empty Response Shape
-- **Option Q4-A *(Recommended)*:** Return `200 OK` with `{"session": null, "as_of": "<UTC ISO-8601 Z>"}` (and `{"session": <FocusSessionDetailResponse>, "as_of": "..."}` when non-terminal session exists).
-  - *Trade-off:* Avoids expected `404` console noise when the Milestone 4 dashboard polls `/sessions/current` while idle, stays consistent with object-shaped JSON responses across `/wallet` and `/policy`, and provides server UTC `as_of` for client timer sync.
-- **Option Q4-B:** Return `404 Not Found` (`SESSION_NOT_FOUND`) when no non-terminal session exists.
-
-### Decision Q5 — `session_mode` on `POST /api/v1/sessions`
-- **Option Q5-A *(Recommended)*:** Make `session_mode` optional with default `"manual_online"`, accepting `Literal["manual_online", "manual_offline"]` (matching the existing `ck_focus_sessions_mode` DB check).
-  - *Trade-off:* Simplifies standard UI requests without blocking explicit `"manual_offline"` labeling, while `is_self_reported=True` / `verification_status="self_reported"` are always enforced server-side.
-- **Option Q5-B:** Require `session_mode` explicitly on every `POST /api/v1/sessions` request (or restrict Stage 5 to `"manual_online"` only until post-v0.1 offline sync).
-
-### Decision Q6 — Honoring Optional `Idempotency-Key` on `POST /api/v1/sessions`
-- **Option Q6-A *(Recommended)*:** When `Idempotency-Key` is omitted on `POST /sessions`, create the session without storing an idempotency cache record. When `Idempotency-Key` **is** sent, validate UUIDv4 (`422` if invalid), hash `(operation="focus_session_start", target_resource_id=None, payload=...)`, check/replay `201 Created` (or raise `409 IDEMPOTENCY_KEY_CONFLICT`), and persist in `idempotency_records` inside the same `BEGIN IMMEDIATE` transaction.
-  - *Trade-off:* Matches `Optional` in [API_SPEC.md](../api/API_SPEC.md) §5 and prevents false `409 ACTIVE_SESSION_EXISTS` failures if a client safely retries a timed-out `start` request using an `Idempotency-Key`.
-- **Option Q6-B:** Ignore the `Idempotency-Key` header on `POST /sessions` even if supplied.
+*No unresolved architectural questions remain in Stage 5; implementation requires separate explicit owner authorization following review of this revised specification.*
 
 ---
 
