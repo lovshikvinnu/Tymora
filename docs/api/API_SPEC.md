@@ -13,7 +13,7 @@
 - Breaking changes after v1 stabilization require `/api/v2`.
 - OpenAPI docs are served locally at `/api/v1/docs` and `/api/v1/openapi.json`.
 - **Read-Only GET Guarantee:** `GET` endpoints **never** mutate wallet state or write `expire` ledger entries.
-- **Eventual Sync Readiness:** Responses return server UTC timestamps, UUIDs, and policy timestamps/IDs; mutating endpoints use `Idempotency-Key` so future clients can cache policies and recover safely from temporary disconnections.
+- **Eventual Sync Readiness:** Responses return server UTC timestamps, UUIDs, and policy timestamps/IDs so future clients can cache policies and recover safely from temporary disconnections; `Idempotency-Key` applies only to mutating endpoints explicitly listed in §3 and their individual endpoint contracts (explicitly excluding `PUT /api/v1/policy`, which does not require `Idempotency-Key` and uses identical-policy detection to return the existing active policy with zero database writes, no new policy row, no session reassignment, and no audit records when all five fields are unchanged).
 
 ---
 
