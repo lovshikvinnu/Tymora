@@ -12,7 +12,7 @@
 Stage 4 implements **`FEAT-004` (Reward Calculation Engine & Policy Configuration)** on top of the merged Stage 1–3 foundations, incorporating all four **OWNER APPROVED** architecture decisions (**Q1–Q4**) and portable signed 32-bit integer bounds (`<= 2,147,483,647`):
 
 - **In Scope (Stage 4 Only):**
-  1. A **pure, deterministic, side-effect-free reward calculation engine** (`reward_service.py`) converting integer active focus seconds into raw integer reward seconds using `RewardPolicyRules`, enforcing strict non-boolean integer validation and portable bounds (`1..2,147,483,647`), with zero database, SQLAlchemy, or wallet-accounting dependencies.
+  1. A **pure, deterministic, side-effect-free reward calculation engine** (`reward_service.py`) converting arbitrary non-negative integer `total_active_seconds` (`>= 0`) into raw integer reward seconds using `RewardPolicyRules`, enforcing strict non-boolean integer validation and portable bounds (`1..2,147,483,647`) on the policy-rule integer fields (`earn_ratio_numerator`, `earn_ratio_denominator`, `min_earning_interval_seconds`), with zero database, SQLAlchemy, or wallet-accounting dependencies (persisted focus durations are bounded separately in Stage 5).
   2. **`GET /api/v1/policy`**: Strictly read-only endpoint returning the single active `RewardPolicy` (logging `ERROR` and returning `500 INTERNAL_ERROR` if zero or multiple active policies exist).
   3. **`PUT /api/v1/policy`**: Atomic, localhost-secured full-replacement policy endpoint inside `BEGIN IMMEDIATE` that:
      - validates all five policy integer fields (`StrictInt`, lower bounds + upper bound `2,147,483,647`) prior to opening a DB transaction,
@@ -75,7 +75,7 @@ Inspection of `main` (`788a98f162719931a8bfe61305050bc14f6252c75e9f84eb7e7724036
 
 | File | Role in Stage 4 Implementation | Status |
 | --- | --- | --- |
-| `backend/app/core/constants.py` *(or `policy_service.py` / `schemas/common.py`)* | Shared `POSTGRES_INT32_MAX = 2_147_483_647` (single source of truth for upper bound across models, schemas, and services) | **New / Shared** |
+| `backend/app/core/constants.py` | Shared `POSTGRES_INT32_MAX = 2_147_483_647` (single source of truth for upper bound across ORM models, schemas, `reward_service`, `policy_service`, and migrations) | **New** |
 | `backend/app/models/policy.py` | Add 5 upper-bound `CheckConstraint`s (`<= 2,147,483,647`) alongside existing lower-bound constraints | **Extended** |
 | `backend/app/models/focus.py` | Add `FocusSessionPolicyAudit` ORM model and `FocusSession.policy_audits` (`cascade="save-update, merge"`) | **Extended** |
 | `backend/migrations/versions/0003_focus_policy_reassignment_audit.py` | Add `reward_policies` upper-bound `CHECK`s (with preflight & online-only guard) + create `focus_session_policy_audits` | **New** |
@@ -100,7 +100,7 @@ Migrations `89e152c6d99e_initial_v0_1_schema.py` (`0001`) and `0002_wallet_tx_si
 ### 5.1 Pure Value Object (ORM-Independent)
 
 ```python
-MAX_POLICY_INT32 = 2_147_483_647
+from app.core.constants import POSTGRES_INT32_MAX
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +112,7 @@ class RewardPolicyRules:
     min_earning_interval_seconds: int  # Minimum cumulative active focus threshold
 ```
 
-`RewardPolicyRules` keeps `reward_service.py` independent of SQLAlchemy sessions and detached ORM instances, and keeps cap clamping (`max_balance_seconds`) and expiry (`credit_expiry_seconds`) inside Stage 3's `wallet_service`.
+`RewardPolicyRules` imports the single shared `POSTGRES_INT32_MAX` constant (no duplicate bound definition), keeps `reward_service.py` independent of SQLAlchemy sessions and detached ORM instances, and keeps cap clamping (`max_balance_seconds`) and expiry (`credit_expiry_seconds`) inside Stage 3's `wallet_service`.
 
 ### 5.2 Calculation Result & Signature
 
@@ -326,10 +326,10 @@ Executed in `policy_service.update_active_policy(engine, payload)` (with `now_ut
 While `reward_service.calculate_reward()` accepts arbitrary non-negative Python integers as a pure mathematical function (and `raw_reward_seconds` can mathematically exceed `2,147,483,647` before wallet cap clamping), **all persisted database duration columns must remain within the database-portable signed 32-bit range `0 <= value <= 2,147,483,647`** for PostgreSQL `INTEGER` (`int4`) compatibility.
 
 Stage 5 (`FEAT-003`) is responsible for enforcing `0 <= value <= 2,147,483,647` at Stage 5 service/domain boundaries and via corresponding database `CHECK` constraints across:
-- `FocusSession.total_active_seconds`
-- `FocusSessionSegment.duration_seconds`
-- `FocusSessionReviewAudit.raw_elapsed_seconds`
-- `FocusSessionReviewAudit.approved_active_seconds`
+- `FocusSession.total_active_seconds` (`>= 0 AND <= 2147483647`)
+- `FocusSessionSegment.duration_seconds` — **remains nullable (`NULL`) for open segments** (`ended_at IS NULL`); Stage 5 must preserve `NULL` and enforce `0..2,147,483,647` only for non-`NULL` values (`duration_seconds IS NULL OR (duration_seconds >= 0 AND duration_seconds <= 2147483647)`)
+- `FocusSessionReviewAudit.raw_elapsed_seconds` (`>= 0 AND <= 2147483647`)
+- `FocusSessionReviewAudit.approved_active_seconds` (`>= 0 AND <= 2147483647`)
 
 Any Stage 5 database `CHECK` constraints for those duration columns belong to a **separately reviewed Stage 5 migration**—they are **not** part of Stage 4's Migration `0003`. Persisted wallet rewards (`WalletTransaction.amount_seconds`, `CreditLot.initial_seconds`, `FocusSession.reward_seconds_granted`) remain bounded by `policy.max_balance_seconds <= 2,147,483,647` via Stage 3's `wallet_service.earn_credits_in_tx()`.
 
@@ -448,7 +448,7 @@ Stage 4 implementation will be complete when:
 ## 14. Proposed Implementation Sequence (After Explicit Authorization)
 
 1. Create Stage 4 implementation branch (`feat/005-milestone2-stage4-reward-policy`) from latest `main`.
-2. Add shared `MAX_POLICY_INT32 = 2_147_483_647` constant, update `RewardPolicy` (`backend/app/models/policy.py`) with 5 upper-bound `CheckConstraint`s, add `FocusSessionPolicyAudit` (`backend/app/models/focus.py`), and create Alembic Migration `0003_focus_policy_reassignment_audit.py`.
+2. Add the single shared `POSTGRES_INT32_MAX = 2_147_483_647` constant in `backend/app/core/constants.py`, import it in `backend/app/models/policy.py` (5 upper-bound `CheckConstraint`s), `schemas/policy.py`, `policy_service.py`, and `reward_service.py`, add `FocusSessionPolicyAudit` (`backend/app/models/focus.py`), and create Alembic Migration `0003_focus_policy_reassignment_audit.py`.
 3. Add Migration `0003` tests to `backend/tests/test_database.py` and verify `alembic upgrade head`, `check`, `downgrade -1`, `upgrade head`, and offline guard.
 4. Extract shared `UtcDateTime` to `backend/app/schemas/common.py` (updating `schemas/wallet.py`).
 5. Implement `backend/app/services/reward_service.py` and `backend/tests/test_reward_engine.py`.
