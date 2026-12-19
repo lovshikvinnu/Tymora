@@ -1,0 +1,12 @@
+# Core approved backend dependencies (Tymora v0.1 initialization)
+# Note: Splitting runtime vs dev/test dependencies and pinning exact versions
+# is listed under Pending Architecture Decisions.
+fastapi
+uvicorn[standard]
+sqlalchemy>=2.0,<3.0
+alembic
+pydantic-settings
+
+# Test tooling
+pytest
+httpx
