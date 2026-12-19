@@ -4,6 +4,29 @@
 
 ---
 
+## Run #5 — Milestone 2 Stage 1 Database & Migration Hardening Suite (`2026-12-19`)
+
+- **Branch / Interpreter:** `feat/002-milestone2-stage1-db-hardening` · Python `3.12.13` (`.venv`)
+- **Command Executed:**
+  ```powershell
+  cd backend
+  ..\.venv\Scripts\pytest.exe -v
+  ```
+- **Outcome:** **70 passed, 0 failed** (29 warnings) in `6.00s`
+  - `tests/test_core.py`: **36 passed** (adds `sqlite+pysqlite:///` acceptance plus rejection of `sqlite+aiosqlite:///...`, `postgresql://...`, `postgresql+psycopg://...`, and `mysql+pymysql://...` alongside existing settings/UTC/UUID tests)
+  - `tests/test_database.py`: **12 passed** (runtime `build_engine()` async/non-SQLite guard; `ck_wallet_transactions_sign` runtime enforcement; `FocusSession.review_audits` `delete-orphan` removal + FK parent delete block; populated Migration `0002` `upgrade`/`check`/`downgrade`/`upgrade` verifying row survival, `PRAGMA foreign_key_check == []`, `PRAGMA foreign_keys == 1`, all 4 `wallet_transactions` indexes including partial `WHERE` clauses, and all FKs/`CHECK`s; invalid historical `wallet_transactions` failure/rollback without mutation; `env.py` FK-restoration-failure invalidation & engine disposal test; plus existing Milestone 1 pragma/concurrency tests)
+  - `tests/test_security.py`: **22 passed** (existing safe/mutating/unknown HTTP method, CSRF, CORS, and trusted-local-service checks)
+- **Dependency & Migration Verification:**
+  - `..\.venv\Scripts\pip.exe check` → `No broken requirements found.` (`exit 0`)
+  - `alembic upgrade head`, `alembic check` (`No new upgrade operations detected.`), `alembic downgrade -1`, `alembic upgrade head`, `alembic downgrade base`, `alembic upgrade head`, `alembic check` against temporary SQLite DB (`backend/data/tymora_stage1_verify.db`, cleaned up afterward) all exited with code `0`.
+- **Warnings (29 expected, non-blocking):**
+  - `1` × `StarletteDeprecationWarning` (`fastapi/testclient.py:1`): `httpx` vs `httpx2` notice from `starlette 1.11.1`.
+  - `20` × `SAWarning` (`contextlib.py:144`): `10` × `uq_entertainment_sessions_single_open` and `10` × `uq_focus_sessions_single_open` during SQLite `batch_alter_table` reflection across migration tests.
+  - `4` × `SAWarning` (`migrations/env.py:98`): reflection skips those two expression-based partial unique indexes during `alembic check`.
+  - `4` × `UserWarning` (`alembic/ddl/impl.py:859`): Alembic skips expression-index comparison during `alembic check`.
+
+---
+
 ## Run #4 — PR #1 Review Corrections Suite (`2026-12-19`)
 
 - **Branch / Interpreter:** `feat/001-backend-foundation` · Python `3.12.13` (`.venv`)

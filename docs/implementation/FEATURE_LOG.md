@@ -4,6 +4,21 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 2 Stage 1 — Database & ORM Hardening and Migration `0002` (2026-12-19)
+
+- **Branch:** `feat/002-milestone2-stage1-db-hardening` (branched from `main` at `c91e71a`)
+- **Objective:** Prepare the database, ORM, and Alembic migration foundation for Milestone 2 (Option B: Focus-to-Earn) without implementing Stage 2+ services or endpoints yet.
+- **What Was Implemented:**
+  - Restricted `backend/app/core/config.py` (`Settings.validate_database_url`) and `backend/app/database/session.py` (`build_engine`) to synchronous SQLite drivers (`sqlite`, `sqlite+pysqlite`), rejecting async SQLite drivers and non-SQLite backends while keeping `WAL`, `PRAGMA foreign_keys = ON`, `busy_timeout`, and `BEGIN IMMEDIATE` unchanged.
+  - Removed `delete-orphan` from `FocusSession.review_audits` in `backend/app/models/focus.py` (`cascade="save-update, merge"`).
+  - Added named constraint `ck_wallet_transactions_sign` to `WalletTransaction` (`backend/app/models/wallet.py`) and created Alembic migration `backend/migrations/versions/0002_wallet_tx_sign_invariant.py` (with historical-row pre-validation and reversible batch rebuild; Migration `0001` untouched).
+  - Implemented SQLite migration foreign-key lifecycle in `backend/migrations/env.py` (`PRAGMA foreign_keys = OFF` via `driver_connection` outside any transaction, `PRAGMA foreign_key_check` before commit, restoration/verification of `PRAGMA foreign_keys = ON` outside transaction, plus `connection.invalidate()` + `connectable.dispose()` failure guard).
+  - Added `6` unit URL-driver tests in `backend/tests/test_core.py` and `7` DB/migration/audit/FK-lifecycle tests in `backend/tests/test_database.py`.
+- **Tests & Checks Executed:** `pytest -v` → **70 passed, 0 failed** (29 expected reflection/deprecation warnings) in `6.00s`; `pip check` → `No broken requirements found.`; Alembic `upgrade head`, `check`, `downgrade -1`, `upgrade head`, `downgrade base`, `upgrade head`, and `check` all exited `0`.
+- **Remaining Work:** Await Stage 1 PR review, then implement Milestone 2 Stages 2–6 (`FEAT-003`, `FEAT-004`, and `FEAT-005` earn/expiry/read slice).
+
+---
+
 ## Milestone 1 — PR #1 Review Corrections (URL Validation, Sign Invariant Spec & Repo Status) (2026-12-19)
 
 - **Branch:** `feat/001-backend-foundation` (PR `#1` open into `main`)

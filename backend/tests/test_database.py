@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
 from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
@@ -29,12 +30,17 @@ from app.models import (
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
-def _run_migrations(db_path: Path) -> str:
+def _make_alembic_config(db_path: Path) -> tuple[Config, str]:
     db_url = f"sqlite:///{db_path.as_posix()}"
     alembic_cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     alembic_cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     alembic_cfg.set_main_option("sqlalchemy.url", db_url)
-    command.upgrade(alembic_cfg, "head")
+    return alembic_cfg, db_url
+
+
+def _run_migrations(db_path: Path, target_revision: str = "head") -> str:
+    alembic_cfg, db_url = _make_alembic_config(db_path)
+    command.upgrade(alembic_cfg, target_revision)
     return db_url
 
 
@@ -346,3 +352,411 @@ class TestDatabaseInfrastructureAndMigrations:
                 )
 
         engine.dispose()
+
+    def test_build_engine_rejects_async_and_non_sqlite_urls(self) -> None:
+        with pytest.raises(ValueError, match="synchronous SQLite"):
+            build_engine("postgresql://user:pass@localhost:5432/tymora")
+        with pytest.raises(ValueError, match="synchronous drivers"):
+            build_engine("sqlite+aiosqlite:///./data/ignored.db")
+
+    def test_wallet_transaction_sign_invariant_enforced_at_runtime(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_path = tmp_path / "sign_runtime.db"
+        monkeypatch.setenv("TYMORA_DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
+        db_url = _run_migrations(db_path)
+        engine = build_engine(db_url)
+
+        with immediate_transaction(engine) as session:
+            session.add(WalletTransaction(transaction_type="earn", amount_seconds=60))
+            session.add(WalletTransaction(transaction_type="spend", amount_seconds=-30))
+            session.add(WalletTransaction(transaction_type="expire", amount_seconds=-10))
+
+        for bad_type, bad_amount in [("earn", -1), ("spend", 1), ("expire", 1), ("earn", 0)]:
+            with pytest.raises(IntegrityError):
+                with immediate_transaction(engine) as session:
+                    session.add(
+                        WalletTransaction(
+                            transaction_type=bad_type,
+                            amount_seconds=bad_amount,
+                        )
+                    )
+
+        engine.dispose()
+
+    def test_review_audit_relationship_has_no_delete_orphan_and_fk_blocks_parent_delete(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert "delete-orphan" not in FocusSession.review_audits.property.cascade
+        assert "delete" not in FocusSession.review_audits.property.cascade
+
+        db_path = tmp_path / "audit_fk.db"
+        monkeypatch.setenv("TYMORA_DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
+        db_url = _run_migrations(db_path)
+        engine = build_engine(db_url)
+        session_factory = create_session_factory(engine)
+
+        policy_id = uuid4()
+        focus_id = uuid4()
+        audit_id = uuid4()
+        now = utc_now()
+
+        with immediate_transaction(engine) as session:
+            session.add(RewardPolicy(id=policy_id, is_active=True))
+            session.flush()
+            session.add(
+                FocusSession(
+                    id=focus_id,
+                    policy_id=policy_id,
+                    title="Audited session",
+                    category="coding",
+                    session_mode="manual_online",
+                    status="cancelled",
+                )
+            )
+            session.flush()
+            session.add(
+                FocusSessionReviewAudit(
+                    id=audit_id,
+                    focus_session_id=focus_id,
+                    action="discard_session",
+                    previous_status="needs_review",
+                    raw_elapsed_seconds=15000,
+                    approved_active_seconds=0,
+                    review_note="Interrupted overnight.",
+                    reviewed_at=now,
+                )
+            )
+
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(engine) as session:
+                parent = session.get(FocusSession, focus_id)
+                assert parent is not None
+                session.delete(parent)
+
+        with session_factory() as session:
+            assert session.get(FocusSession, focus_id) is not None
+            assert session.get(FocusSessionReviewAudit, audit_id) is not None
+
+        engine.dispose()
+
+    def test_migration_0002_populated_upgrade_and_downgrade_preserves_data_and_schema(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_path = tmp_path / "populated_0002.db"
+        alembic_cfg, db_url = _make_alembic_config(db_path)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", db_url)
+
+        # Start at Migration 0001 and populate linked parent/child records.
+        command.upgrade(alembic_cfg, "89e152c6d99e")
+        engine = build_engine(db_url)
+        now = utc_now()
+
+        policy_id = uuid4()
+        focus_id = uuid4()
+        ent_id = uuid4()
+        earn_tx_id = uuid4()
+        spend_tx_id = uuid4()
+        expire_tx_id = uuid4()
+        lot_id = uuid4()
+        spend_alloc_id = uuid4()
+        expire_alloc_id = uuid4()
+
+        with immediate_transaction(engine) as session:
+            session.add(RewardPolicy(id=policy_id, is_active=True))
+            session.flush()
+            session.add(
+                FocusSession(
+                    id=focus_id,
+                    policy_id=policy_id,
+                    title="Deep Focus",
+                    category="engineering",
+                    session_mode="manual_online",
+                    status="completed",
+                    total_active_seconds=600,
+                    reward_seconds_granted=1200,
+                )
+            )
+            session.add(
+                EntertainmentSession(
+                    id=ent_id,
+                    activity_label="Podcast",
+                    status="completed",
+                    total_active_seconds=300,
+                    credits_deducted_seconds=300,
+                    overdraft_seconds=0,
+                )
+            )
+            session.flush()
+            session.add(
+                WalletTransaction(
+                    id=earn_tx_id,
+                    focus_session_id=focus_id,
+                    policy_id=policy_id,
+                    transaction_type="earn",
+                    amount_seconds=1200,
+                    idempotency_key="11111111-1111-4111-8111-111111111111",
+                    created_at=now,
+                )
+            )
+            session.flush()
+            session.add(
+                CreditLot(
+                    id=lot_id,
+                    earn_transaction_id=earn_tx_id,
+                    initial_seconds=1200,
+                    remaining_seconds=0,
+                    expires_at=now + timedelta(hours=48),
+                    status="expired",
+                    created_at=now,
+                )
+            )
+            session.add(
+                WalletTransaction(
+                    id=spend_tx_id,
+                    entertainment_session_id=ent_id,
+                    transaction_type="spend",
+                    amount_seconds=-300,
+                    idempotency_key="22222222-2222-4222-8222-222222222222",
+                    created_at=now + timedelta(minutes=5),
+                )
+            )
+            session.add(
+                WalletTransaction(
+                    id=expire_tx_id,
+                    transaction_type="expire",
+                    amount_seconds=-900,
+                    created_at=now + timedelta(hours=48),
+                )
+            )
+            session.flush()
+            session.add(
+                WalletAllocation(
+                    id=spend_alloc_id,
+                    transaction_id=spend_tx_id,
+                    credit_lot_id=lot_id,
+                    seconds_deducted=300,
+                )
+            )
+            session.add(
+                WalletAllocation(
+                    id=expire_alloc_id,
+                    transaction_id=expire_tx_id,
+                    credit_lot_id=lot_id,
+                    seconds_deducted=900,
+                )
+            )
+        engine.dispose()
+
+        # Upgrade to 0002 and verify schema, indexes, FKs, and seeded records.
+        command.upgrade(alembic_cfg, "head")
+        command.check(alembic_cfg)
+
+        verify_engine = build_engine(db_url)
+        with verify_engine.connect() as conn:
+            assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
+            assert conn.execute(text("PRAGMA foreign_key_check;")).fetchall() == []
+            rev = MigrationContext.configure(conn).get_current_revision()
+            assert rev == "0002_wallet_tx_sign_invariant"
+
+            wt_ddl = conn.execute(
+                text(
+                    "SELECT sql FROM sqlite_master "
+                    "WHERE type = 'table' AND name = 'wallet_transactions'"
+                )
+            ).scalar_one()
+            assert "ck_wallet_transactions_nonzero" in wt_ddl
+            assert "ck_wallet_transactions_sign" in wt_ddl
+
+            wt_indexes = dict(
+                conn.execute(
+                    text(
+                        "SELECT name, sql FROM sqlite_master "
+                        "WHERE type = 'index' AND tbl_name = 'wallet_transactions' AND sql IS NOT NULL"
+                    )
+                ).fetchall()
+            )
+            assert "WHERE focus_session_id IS NOT NULL" in wt_indexes["uq_wallet_tx_focus_session"]
+            assert (
+                "WHERE entertainment_session_id IS NOT NULL"
+                in wt_indexes["uq_wallet_tx_entertainment_session"]
+            )
+            assert "WHERE idempotency_key IS NOT NULL" in wt_indexes["uq_wallet_tx_idempotency"]
+            assert "ix_wallet_transactions_created_at" in wt_indexes
+
+            fks = {
+                row[2]
+                for row in conn.execute(text("PRAGMA foreign_key_list('wallet_transactions')")).fetchall()
+            }
+            assert fks == {"focus_sessions", "entertainment_sessions", "reward_policies"}
+
+        session_factory = create_session_factory(verify_engine)
+        with session_factory() as session:
+            assert session.get(FocusSession, focus_id) is not None
+            assert session.get(RewardPolicy, policy_id) is not None
+            assert session.get(WalletTransaction, earn_tx_id).amount_seconds == 1200
+            assert session.get(WalletTransaction, spend_tx_id).amount_seconds == -300
+            assert session.get(WalletTransaction, expire_tx_id).amount_seconds == -900
+            assert session.get(CreditLot, lot_id).earn_transaction_id == earn_tx_id
+            assert session.get(WalletAllocation, spend_alloc_id).seconds_deducted == 300
+            assert session.get(WalletAllocation, expire_alloc_id).seconds_deducted == 900
+        verify_engine.dispose()
+
+        # Downgrade 1 revision and verify sign constraint is removed while rows & FKs survive.
+        command.downgrade(alembic_cfg, "-1")
+        downgraded_engine = build_engine(db_url)
+        with downgraded_engine.connect() as conn:
+            assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
+            assert conn.execute(text("PRAGMA foreign_key_check;")).fetchall() == []
+            assert MigrationContext.configure(conn).get_current_revision() == "89e152c6d99e"
+            wt_ddl_down = conn.execute(
+                text(
+                    "SELECT sql FROM sqlite_master "
+                    "WHERE type = 'table' AND name = 'wallet_transactions'"
+                )
+            ).scalar_one()
+            assert "ck_wallet_transactions_sign" not in wt_ddl_down
+            assert "ck_wallet_transactions_nonzero" in wt_ddl_down
+            tx_count = conn.execute(text("SELECT COUNT(*) FROM wallet_transactions")).scalar_one()
+            lot_count = conn.execute(text("SELECT COUNT(*) FROM credit_lots")).scalar_one()
+            alloc_count = conn.execute(text("SELECT COUNT(*) FROM wallet_allocations")).scalar_one()
+            assert (tx_count, lot_count, alloc_count) == (3, 1, 2)
+        downgraded_engine.dispose()
+
+        # Re-upgrade to head and verify constraint returns cleanly.
+        command.upgrade(alembic_cfg, "head")
+        reupgraded_engine = build_engine(db_url)
+        with reupgraded_engine.connect() as conn:
+            assert conn.execute(text("PRAGMA foreign_key_check;")).fetchall() == []
+            assert MigrationContext.configure(conn).get_current_revision() == "0002_wallet_tx_sign_invariant"
+            wt_ddl_up = conn.execute(
+                text(
+                    "SELECT sql FROM sqlite_master "
+                    "WHERE type = 'table' AND name = 'wallet_transactions'"
+                )
+            ).scalar_one()
+            assert "ck_wallet_transactions_sign" in wt_ddl_up
+        reupgraded_engine.dispose()
+
+    def test_migration_0002_fails_clearly_on_invalid_historical_data_without_mutation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_path = tmp_path / "invalid_0002.db"
+        alembic_cfg, db_url = _make_alembic_config(db_path)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", db_url)
+
+        command.upgrade(alembic_cfg, "89e152c6d99e")
+        engine = build_engine(db_url)
+        bad_id = uuid4()
+        good_id = uuid4()
+
+        with immediate_transaction(engine) as session:
+            session.add(
+                WalletTransaction(
+                    id=bad_id,
+                    transaction_type="earn",
+                    amount_seconds=-500,
+                    description="Corrupted historical sign",
+                )
+            )
+            session.add(
+                WalletTransaction(
+                    id=good_id,
+                    transaction_type="earn",
+                    amount_seconds=1000,
+                    description="Valid historical earn",
+                )
+            )
+        engine.dispose()
+
+        with pytest.raises(RuntimeError, match="ck_wallet_transactions_sign"):
+            command.upgrade(alembic_cfg, "head")
+
+        check_engine = build_engine(db_url)
+        with check_engine.connect() as conn:
+            assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
+            assert MigrationContext.configure(conn).get_current_revision() == "89e152c6d99e"
+            tables = set(
+                conn.execute(
+                    text("SELECT name FROM sqlite_master WHERE type = 'table'")
+                ).scalars().all()
+            )
+            assert "_alembic_tmp_wallet_transactions" not in tables
+
+        session_factory = create_session_factory(check_engine)
+        with session_factory() as session:
+            bad_row = session.get(WalletTransaction, bad_id)
+            good_row = session.get(WalletTransaction, good_id)
+            assert bad_row is not None and bad_row.amount_seconds == -500
+            assert good_row is not None and good_row.amount_seconds == 1000
+        check_engine.dispose()
+
+    def test_ordinary_runtime_connections_enforce_foreign_keys_after_migrations(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_path = tmp_path / "runtime_fk.db"
+        monkeypatch.setenv("TYMORA_DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
+        db_url = _run_migrations(db_path)
+
+        engine = build_engine(db_url)
+        for _ in range(3):
+            with engine.connect() as conn:
+                assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
+        engine.dispose()
+
+    def test_migration_env_invalidates_and_disposes_on_fk_restore_failure(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import sqlite3
+
+        from sqlalchemy.engine import Connection, Engine
+
+        import app.database.session as session_module
+
+        db_path = tmp_path / "fk_restore_fail.db"
+        alembic_cfg, db_url = _make_alembic_config(db_path)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", db_url)
+
+        state = {"invalidated": False, "disposed": False}
+        real_create_engine = session_module.create_engine
+        real_invalidate = Connection.invalidate
+        real_dispose = Engine.dispose
+
+        class _FailingRestoreCursor(sqlite3.Cursor):
+            def execute(self, sql: str, *args: object, **kwargs: object) -> sqlite3.Cursor:
+                if "PRAGMA foreign_keys = ON" in sql:
+                    # Only fail on the post-migration restore inside env.py, not initial connect.
+                    if getattr(self.connection, "_migration_disabled_once", False):
+                        raise RuntimeError("simulated PRAGMA restore failure")
+                result = super().execute(sql, *args, **kwargs)  # type: ignore[arg-type]
+                if "PRAGMA foreign_keys = OFF" in sql:
+                    self.connection._migration_disabled_once = True  # type: ignore[attr-defined]
+                return result
+
+        class _FailingRestoreConn(sqlite3.Connection):
+            def cursor(self, factory: object = None) -> sqlite3.Cursor:  # type: ignore[override]
+                return super().cursor(factory or _FailingRestoreCursor)
+
+        def _create_engine_with_factory(url: str, **kwargs: object) -> Engine:
+            connect_args = dict(kwargs.get("connect_args") or {})  # type: ignore[arg-type]
+            connect_args["factory"] = _FailingRestoreConn
+            kwargs["connect_args"] = connect_args
+            return real_create_engine(url, **kwargs)  # type: ignore[arg-type]
+
+        def _spy_invalidate(self_conn: Connection) -> None:
+            state["invalidated"] = True
+            real_invalidate(self_conn)
+
+        def _spy_dispose(self_engine: Engine, close: bool = True) -> None:
+            state["disposed"] = True
+            real_dispose(self_engine, close=close)
+
+        monkeypatch.setattr(session_module, "create_engine", _create_engine_with_factory)
+        monkeypatch.setattr(Connection, "invalidate", _spy_invalidate)
+        monkeypatch.setattr(Engine, "dispose", _spy_dispose)
+
+        with pytest.raises(RuntimeError, match="Failed to restore SQLite PRAGMA foreign_keys=ON"):
+            command.upgrade(alembic_cfg, "head")
+
+        assert state["invalidated"] is True
+        assert state["disposed"] is True

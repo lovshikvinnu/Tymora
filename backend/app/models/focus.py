@@ -92,7 +92,7 @@ class FocusSession(Base):
     )
     review_audits: Mapped[list["FocusSessionReviewAudit"]] = relationship(
         back_populates="focus_session",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
         order_by="FocusSessionReviewAudit.created_at",
     )
 

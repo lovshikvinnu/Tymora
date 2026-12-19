@@ -56,6 +56,7 @@ class TestSettings:
         "valid_url",
         [
             "sqlite:///./data/tymora.db",
+            "sqlite+pysqlite:///./data/tymora.db",
             "sqlite:///:memory:",
             "sqlite:///C:/temp/tymora.db",
         ],
@@ -73,6 +74,11 @@ class TestSettings:
             "://missing_driver",
             "sqlite://",
             "sqlite:///",
+            "sqlite+aiosqlite:///./data/tymora.db",
+            "sqlite+aiosqlite:///:memory:",
+            "postgresql://user:pass@localhost:5432/tymora",
+            "postgresql+psycopg://user:pass@localhost:5432/tymora",
+            "mysql+pymysql://user:pass@localhost:3306/tymora",
             "postgresql://user:pass@localhost:notaport/db",
         ],
     )

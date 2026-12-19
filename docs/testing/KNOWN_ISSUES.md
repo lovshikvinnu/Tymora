@@ -15,7 +15,7 @@
 3. **Starlette `httpx` Deprecation Warning (`TEST-001`):**
    - `fastapi 0.168.3` / `starlette 1.11.1` emits `StarletteDeprecationWarning: Using httpx with starlette.testclient is deprecated; install httpx2 instead` when running `TestClient`. Tests run cleanly with `httpx==0.29.0`.
 4. **Domain Services & Dashboard Not Yet Implemented (`IMPL-001`):**
-   - Milestone 1 covers core, security, DB infrastructure, ORM models, and migrations only. Domain services (`FEAT-003`–`FEAT-006`) and `dashboard/` (`FEAT-007`) await Milestone 2+ authorization.
-5. **Git Repository Hash Format & PR Status (`GIT-001`):**
-   - The GitHub repository uses `object-format=sha256` (local repository was converted from initial SHA-1 `3c11fea` to SHA-256 `754b81d` per owner instruction).
-   - `origin/main` is pushed (`a3cc621`) and set as the GitHub repository default branch; PR `#1` (`feat/001-backend-foundation` → `main`) is open for final Milestone 1 review.
+   - Milestone 1 is merged and Milestone 2 Stage 1 implements DB driver hardening, ORM audit/sign updates, and Migration `0002` only. Domain services/APIs (`FEAT-003`, `FEAT-004`, `FEAT-005` earn/expiry/reads) remain pending in Milestone 2 Stages 2–6; FIFO spending (`FEAT-005`), `FEAT-006`, and `dashboard/` (`FEAT-007`) are deferred to Milestone 3+.
+5. **Git Repository Hash Format & Branch State (`GIT-001`):**
+   - The GitHub repository uses `object-format=sha256`.
+   - `origin/main` is the default branch (PR `#1` merged at `c91e71a`). Milestone 2 Stage 1 work is isolated on `feat/002-milestone2-stage1-db-hardening`.

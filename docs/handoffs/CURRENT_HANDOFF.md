@@ -1,8 +1,8 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-19  
-**Current Development Phase:** Tymora `v0.1` — Milestone 1 (`FEAT-001` + `FEAT-002`) PR #1 Review Corrections on `feat/001-backend-foundation` (Awaiting Formal PR Approval)  
-**Git Branch:** `feat/001-backend-foundation` (PR #1 open into `main`; do not merge without architecture approval)
+**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Stage 1 Complete** (`FEAT-003`/`FEAT-004`/`FEAT-005` foundation only; awaiting Stage 1 PR review before Stage 2)  
+**Git Branch:** `feat/002-milestone2-stage1-db-hardening` (branched from `main` at `c91e71a`; PR open into `main` — do not merge without architecture approval)
 
 ---
 
@@ -12,46 +12,46 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 ---
 
-## 2. Approved Architecture & Current Decisions
+## 2. Approved Architecture & Milestone 2 Scope (`Option B: Focus-to-Earn`)
 
-All v0.1 decisions are recorded in [docs/adr/](../adr/README.md) (`ADR-001` through `ADR-010`):
-- **[ADR-001](../adr/ADR-001-modular-monolith-and-server-independence.md):** Modular monolith; independent Lovshik Hub service; host-independent from the monitored Windows laptop.
-- **[ADR-002](../adr/ADR-002-synchronous-sqlalchemy-sqlite-wal.md):** **Python 3.12** baseline; synchronous SQLAlchemy 2.x; SQLite (`WAL`, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout`); Alembic migrations; transactional `BEGIN IMMEDIATE` writes.
-- **[ADR-003](../adr/ADR-003-ledger-credit-lots-and-fifo-expiry.md):** Ledger wallet (`wallet_transactions`, `credit_lots` with `48h` expiry, `wallet_allocations` FIFO); `1:2` reward above `60s` cumulative active threshold in exact integer seconds; `10,800s` max balance (excess forfeited at grant time); read-only `GET` endpoints; `HTTP 409` on insufficient balance / idempotency mismatch.
-- **[ADR-004](../adr/ADR-004-focus-session-segments-and-recovery-review.md) & [ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md):** Single non-terminal focus session; `focus_session_segments`; `needs_review` on restart with open segment or open segment `> 4h` (`14,400s`); `paused` stays `paused` on restart; `adjust_and_complete` (confirmed duration + mandatory `review_note`) and `discard_session` logged in `focus_session_review_audits`.
-- **[ADR-005](../adr/ADR-005-timed-entertainment-sessions.md) & [ADR-007](../adr/ADR-007-entertainment-overdraft-and-session-lifecycle.md):** Single non-terminal timed entertainment session (`active` or `paused`); `start`, `pause`, `resume`, `stop` via `entertainment_session_segments` (no `cancel` in v0.1); on `stop`, deduct available unexpired balance, close `completed`, record `overdraft_seconds`, never negative balance.
-- **[ADR-006](../adr/ADR-006-localhost-security-and-csrf-protection.md):** Loopback `127.0.0.1:8000`; `Host`, `Origin`, `Sec-Fetch-Site`, `X-Tymora-Request` header, strict CORS allowlist, `403` CSRF rejections; no embedded frontend secrets; browser vs trusted local service separation.
-- **[ADR-009](../adr/ADR-009-dependency-management-and-lockfiles.md):** Separated `backend/requirements.txt` and `backend/requirements-dev.txt` pinned under Python `3.12`; committed frontend `package-lock.json`.
-- **[ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md):** Mutual exclusion between `active` focus and `active` entertainment sessions enforced atomically inside `BEGIN IMMEDIATE` in the backend service layer for both `start` and `resume` (`HTTP 409`), while `paused` sessions may coexist until resumed.
+- **Approved Core ADRs:** `ADR-001` through `ADR-010` ([docs/adr/](../adr/README.md)).
+- **Approved Milestone 2 Scope (Option B):** Implement `FEAT-003` (focus lifecycle, segments, startup/>4h recovery & audit), `FEAT-004` (reward calculation & versioned policy API), and the earning/expiry/`WalletAllocation`/read-only slice of `FEAT-005`. Defer FIFO spending allocation and `FEAT-006` (timed entertainment sessions) to **Milestone 3**.
+- **Milestone 2 Staged Implementation Sequence:**
+  1. **Stage 1 (Done in this branch):** Synchronous SQLite driver hardening, `FocusSession.review_audits` `delete-orphan` removal, `env.py` SQLite FK migration lifecycle, and Migration `0002_wallet_tx_sign_invariant`.
+  2. **Stage 2 (Next after approval):** FastAPI `lifespan`, DB dependencies, default `RewardPolicy` startup initialization (`BEGIN IMMEDIATE`), and `IdempotencyRecord` service/repo (7-day retention, write-time pruning).
+  3. **Stage 3:** Wallet repositories, overdue lot expiry materialization (`created_at = lot.expires_at` + positive `WalletAllocation`), earn creation + permanent `idempotency_key` pre-check (`409`), and non-mutating `GET /wallet` + `GET /wallet/transactions`.
+  4. **Stage 4:** Pure reward calculator + `GET`/`PUT /api/v1/policy` (`409 ACTIVE_SESSION_EXISTS`, `409 POLICY_CAP_BELOW_BALANCE`, no-op if unchanged).
+  5. **Stage 5:** Focus lifecycle (`POST/GET /sessions*`, `pause`, `resume`, `complete`, `cancel`, `review`), `>14,400s` commit-before-409 `needs_review`, startup recovery, `ADR-010` mutual exclusion.
+  6. **Stage 6:** Full regression suite, security & migration checks, and complete documentation update.
 
 ---
 
-## 3. Completed Work (Milestone 1 + Review Corrections)
+## 3. Completed Work (Milestone 1 Merged + Milestone 2 Stage 1)
 
-- **Python 3.12 Environment:** Created `.venv` via `py -V:Astral/CPython3.12.13 -m venv .venv` (`Python 3.12.13`), installed and verified all packages (`pip check`), and pinned exact versions in `backend/requirements.txt` and `backend/requirements-dev.txt`.
-- **Backend Core & Security (`backend/app/core/`, `api/v1/`, `main.py`):** Implemented typed `Settings`, UTC utilities, UUID utilities, UTC logging, JSON error handlers, FastAPI `create_app()` factory, `GET`/`HEAD` `/api/v1/health`, and deny-by-default `LocalhostSecurityMiddleware` (`403` CSRF/Host/Origin/Sec-Fetch-Site, `405` unsupported methods) + `CORSMiddleware`.
-- **Database & Schema (`backend/app/database/`, `models/`, `migrations/`):** Implemented synchronous SQLAlchemy 2.x SQLite engine (`WAL`, `foreign_keys = ON`, `busy_timeout = 5000`, `BEGIN IMMEDIATE` via `immediate_transaction()`), all 10 v0.1 ORM models, and initial Alembic migration `89e152c6d99e_initial_v0_1_schema`.
-- **Tests:** Created `backend/tests/test_core.py`, `test_security.py`, `test_database.py` (**57 passed, 0 failed**), verified live `uvicorn` `/api/v1/health` response (`200 OK`), and verified Alembic `upgrade`/`check`/`downgrade`.
+- **Milestone 1 Merged (`c91e71a` on `main`):** Core config/UTC/UUID/logging/exceptions, `GET`/`HEAD` `/api/v1/health`, deny-by-default localhost security/CSRF middleware, SQLite `WAL` engine + `BEGIN IMMEDIATE`, all 10 ORM models, initial migration `89e152c6d99e`.
+- **Milestone 2 Stage 1 (`feat/002-milestone2-stage1-db-hardening`):**
+  - Hardened [config.py](../../backend/app/core/config.py) & [session.py](../../backend/app/database/session.py) to accept only synchronous SQLite URLs (`sqlite`, `sqlite+pysqlite`), rejecting async drivers (`sqlite+aiosqlite`) and non-SQLite backends while keeping runtime `PRAGMA foreign_keys = ON`, `WAL`, `busy_timeout`, and `BEGIN IMMEDIATE`.
+  - Removed `delete-orphan` from `FocusSession.review_audits` in [focus.py](../../backend/app/models/focus.py) (`cascade="save-update, merge"`).
+  - Added `ck_wallet_transactions_sign` to `WalletTransaction` ([wallet.py](../../backend/app/models/wallet.py)) and created Migration [0002_wallet_tx_sign_invariant.py](../../backend/migrations/versions/0002_wallet_tx_sign_invariant.py) (with pre-rebuild historical row check + reversible SQLite `batch_alter_table`).
+  - Implemented SQLite migration FK lifecycle in [env.py](../../backend/migrations/env.py) (`PRAGMA foreign_keys = OFF` outside transaction via `driver_connection`, `PRAGMA foreign_key_check` before commit, restoration/verification of `1` outside transaction, plus `connection.invalidate()` + `connectable.dispose()` failure protection).
+  - Added automated unit, runtime FK, audit relationship, populated/invalid-data migration, and FK-restore-failure tests (`70 passed, 0 failed` across `test_core.py`, `test_database.py`, `test_security.py`).
 
 ---
 
 ## 4. Pending Work
 
-All domain services, domain endpoints, and dashboard UI remain **Planned** (not started per Milestone 1 boundaries):
-1. `FEAT-003`: Focus sessions, segments, restart/>4h recovery review, and `focus_session_review_audits`.
-2. `FEAT-004`: Reward engine & versioned policy API.
-3. `FEAT-005`: Wallet ledger, credit lots, FIFO expiry, read-only `GET` endpoints, idempotency.
-4. `FEAT-006`: Timed entertainment sessions (`start`/`pause`/`resume`/`stop`), overdraft settlement, and mutual exclusion (`ADR-010`).
-5. `FEAT-007`: Vite + React + TypeScript + Tailwind dashboard with dev proxy & committed `package-lock.json`.
+- Milestone 2 Stages 2–6 (domain services, repositories, schemas, `lifespan`, and `/api/v1` endpoints for `FEAT-003`, `FEAT-004`, and `FEAT-005` earn/expiry/read slice).
+- Milestone 3: `FEAT-005` FIFO spending allocator + `FEAT-006` (timed entertainment sessions & overdraft settlement).
+- Milestone 4: `FEAT-007` (`dashboard/` Vite + React + TypeScript + Tailwind UI).
 
 ---
 
 ## 5. Relevant File Paths
 
-- Backend Core & Security: [config.py](../../backend/app/core/config.py) · [time.py](../../backend/app/core/time.py) · [ids.py](../../backend/app/core/ids.py) · [logging.py](../../backend/app/core/logging.py) · [exceptions.py](../../backend/app/core/exceptions.py) · [security.py](../../backend/app/core/security.py) · [main.py](../../backend/app/main.py) · [health.py](../../backend/app/api/v1/health.py)
-- Database & Models: [session.py](../../backend/app/database/session.py) · [models/__init__.py](../../backend/app/models/__init__.py) · [alembic.ini](../../backend/alembic.ini) · [migrations/env.py](../../backend/migrations/env.py) · [89e152c6d99e_initial_v0_1_schema.py](../../backend/migrations/versions/89e152c6d99e_initial_v0_1_schema.py)
-- Tests & Manifests: [test_core.py](../../backend/tests/test_core.py) · [test_security.py](../../backend/tests/test_security.py) · [test_database.py](../../backend/tests/test_database.py) · [requirements.txt](../../backend/requirements.txt) · [requirements-dev.txt](../../backend/requirements-dev.txt)
-- Docs: [IMPLEMENTATION_STATUS.md](../implementation/IMPLEMENTATION_STATUS.md) · [TEST_RESULTS.md](../testing/TEST_RESULTS.md) · [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md)
+- Config, Session & Models: [config.py](../../backend/app/core/config.py) · [session.py](../../backend/app/database/session.py) · [focus.py](../../backend/app/models/focus.py) · [wallet.py](../../backend/app/models/wallet.py) · [policy.py](../../backend/app/models/policy.py)
+- Migrations: [env.py](../../backend/migrations/env.py) · [89e152c6d99e_initial_v0_1_schema.py](../../backend/migrations/versions/89e152c6d99e_initial_v0_1_schema.py) · [0002_wallet_tx_sign_invariant.py](../../backend/migrations/versions/0002_wallet_tx_sign_invariant.py)
+- Tests: [test_core.py](../../backend/tests/test_core.py) · [test_database.py](../../backend/tests/test_database.py) · [test_security.py](../../backend/tests/test_security.py)
+- Docs: [DATABASE.md](../database/DATABASE.md) · [ARCHITECTURE.md](../architecture/ARCHITECTURE.md) · [IMPLEMENTATION_STATUS.md](../implementation/IMPLEMENTATION_STATUS.md) · [FEATURE_LOG.md](../implementation/FEATURE_LOG.md) · [TEST_RESULTS.md](../testing/TEST_RESULTS.md) · [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md)
 
 ---
 
@@ -61,32 +61,31 @@ All domain services, domain endpoints, and dashboard UI remain **Planned** (not 
 # Activate Python 3.12 virtual environment
 .\.venv\Scripts\Activate.ps1
 
-# Run full automated test suite
+# Run full automated test suite (70 tests)
 cd backend
 ..\.venv\Scripts\pytest.exe -v
 
-# Run Alembic migration check / upgrade
+# Verify dependency integrity
+..\.venv\Scripts\pip.exe check
+
+# Run Alembic migration checks against temporary database
 $env:TYMORA_DATABASE_URL="sqlite:///./data/tymora.db"
 ..\.venv\Scripts\alembic.exe upgrade head
 ..\.venv\Scripts\alembic.exe check
-
-# Run FastAPI backend locally (127.0.0.1:8000)
-..\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 ---
 
 ## 7. Known Issues
 
-- GitHub repository uses `object-format=sha256`; `origin/main` (`a3cc621`) is pushed and configured as the GitHub default branch, and PR `#1` (`feat/001-backend-foundation` → `main`) is open for review (`GIT-001`).
-- Host uses `py -V:Astral/CPython3.12.13` instead of `py -3.12` (`ENV-001`).
-- Alembic emits expression-index reflection warnings for `uq_focus_sessions_single_open` and `uq_entertainment_sessions_single_open` (`DB-001`, directly tested in `test_database.py`).
-- Starlette emits a deprecation warning for `httpx` vs `httpx2` in `TestClient` (`TEST-001`).
-- See [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md) for details.
+- `ENV-001`: Host uses `py -V:Astral/CPython3.12.13` instead of `py -3.12`.
+- `DB-001`: Alembic emits expected reflection warnings for `uq_focus_sessions_single_open` and `uq_entertainment_sessions_single_open` (verified directly in `test_database.py`).
+- `TEST-001`: `fastapi.testclient` emits `StarletteDeprecationWarning` for `httpx` vs `httpx2`.
+- See [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md) for full details.
 
 ---
 
-## 8. Next Approved Task
+## 8. Next Authorized Step
 
-**Await architecture team review of Milestone 1 (`feat/001-backend-foundation`).**  
-Recommended next milestone once approved: **Milestone 2 (`FEAT-003` + `FEAT-004`)** — Focus session repositories/services/endpoints (with `focus_session_segments`, restart/>4h `needs_review` recovery & audit, and `ADR-010` mutual exclusion hook) + reward calculation engine & versioned policy endpoints.
+**Await architecture team review and approval of Milestone 2 Stage 1 (`feat/002-milestone2-stage1-db-hardening` PR).**  
+Once Stage 1 is approved/merged or Stage 2 is authorized, proceed to **Milestone 2 Stage 2** (FastAPI `lifespan`, DB dependencies, default `RewardPolicy` startup bootstrap, and `IdempotencyRecord` infrastructure).

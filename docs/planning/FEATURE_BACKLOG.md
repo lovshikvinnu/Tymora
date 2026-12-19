@@ -67,10 +67,10 @@ All features follow Tymora's permanent documentation rules.
 - **Technical Design:** [DATABASE.md](../database/DATABASE.md), [ADR-003](../adr/ADR-003-ledger-credit-lots-and-fifo-expiry.md).
 - **Dependencies:** `FEAT-001`, `FEAT-004`.
 - **Implementation Tasks:** Ledger/lot/allocation models & repos, atomic write-path expiry materialization, read-only wallet queries; enforce sign invariant via both a database `CHECK` constraint (`(transaction_type = 'earn' AND amount_seconds > 0) OR (transaction_type IN ('spend', 'expire') AND amount_seconds < 0)`) and service-level validation (with an Alembic migration during `FEAT-005`).
-- **API & Database Changes:** `wallet_transactions` (add type-specific sign `CHECK` constraint in `FEAT-005` migration), `credit_lots`, `wallet_allocations`, `idempotency_records`, `/api/v1/wallet*`.
-- **Testing Requirements:** Multi-lot FIFO deduction, 48h boundary expiry, zero DB writes on `GET`, `409` idempotency conflicts, sign-invariant rejection tests (`earn <= 0`, `spend >= 0`, `expire >= 0`) at both DB and service layers.
+- **API & Database Changes:** `wallet_transactions` (`ck_wallet_transactions_sign` added in Milestone 2 Stage 1 Migration `0002_wallet_tx_sign_invariant`), `credit_lots`, `wallet_allocations`, `idempotency_records`, `/api/v1/wallet*` (deferred to Stages 2–3).
+- **Testing Requirements:** Multi-lot FIFO deduction (Milestone 3), 48h boundary expiry, zero DB writes on `GET`, `409` idempotency conflicts, sign-invariant rejection tests (`earn <= 0`, `spend >= 0`, `expire >= 0`) at both DB (`Stage 1` tested) and service layers (`Stage 3`).
 - **Acceptance Criteria:** Ledger sum equals active unexpired lot sum; wallet balance never negative; `earn` always positive and `spend`/`expire` always negative.
-- **Implementation Status:** `Approved` *(not started)*
+- **Implementation Status:** `In Progress` *(Milestone 2 Stage 1 added DB `ck_wallet_transactions_sign` constraint & Migration `0002`; earning/expiry/read APIs planned in Milestone 2 Stages 2–3; FIFO spending remains deferred to Milestone 3 alongside `FEAT-006`)*
 - **Known Limitations:** None.
 
 ### `FEAT-006`: Timed Entertainment Sessions & Overdraft Settlement

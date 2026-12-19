@@ -11,11 +11,25 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings, get_settings
 
+_ALLOWED_SQLITE_DRIVERS = {"sqlite", "sqlite+pysqlite"}
+
+
+def _validate_sync_sqlite_url(database_url: str) -> None:
+    url = make_url(database_url)
+    if url.get_backend_name() != "sqlite":
+        raise ValueError(
+            f"Unsupported database backend {url.get_backend_name()!r}; v0.1 supports only synchronous SQLite."
+        )
+    if url.drivername.lower() not in _ALLOWED_SQLITE_DRIVERS:
+        raise ValueError(
+            f"Unsupported SQLite driver {url.drivername!r}; allowed synchronous drivers: {sorted(_ALLOWED_SQLITE_DRIVERS)}."
+        )
+    if not url.database:
+        raise ValueError("SQLite database URL must include a database path or ':memory:'.")
+
 
 def _ensure_sqlite_parent_dir(database_url: str) -> None:
     url = make_url(database_url)
-    if url.get_backend_name() != "sqlite":
-        return
     db_path = url.database
     if not db_path or db_path == ":memory:" or db_path.startswith("file:"):
         return
@@ -23,41 +37,35 @@ def _ensure_sqlite_parent_dir(database_url: str) -> None:
 
 
 def build_engine(database_url: str, busy_timeout_ms: int = 5000) -> Engine:
-    """Create a configured synchronous SQLAlchemy engine."""
+    """Create a configured synchronous SQLAlchemy SQLite engine."""
+    _validate_sync_sqlite_url(database_url)
     _ensure_sqlite_parent_dir(database_url)
-    url = make_url(database_url)
-    is_sqlite = url.get_backend_name() == "sqlite"
-
-    connect_args: dict[str, Any] = {}
-    if is_sqlite:
-        connect_args["check_same_thread"] = False
 
     engine = create_engine(
         database_url,
-        connect_args=connect_args,
+        connect_args={"check_same_thread": False},
         future=True,
     )
 
-    if is_sqlite:
-        @event.listens_for(engine, "connect")
-        def _configure_sqlite_connection(dbapi_connection: Any, _connection_record: Any) -> None:
-            # Manage transaction boundaries explicitly in SQLAlchemy for BEGIN / BEGIN IMMEDIATE.
-            dbapi_connection.isolation_level = None
-            cursor = dbapi_connection.cursor()
-            try:
-                cursor.execute("PRAGMA journal_mode = WAL;")
-                cursor.execute("PRAGMA foreign_keys = ON;")
-                cursor.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)};")
-            finally:
-                cursor.close()
+    @event.listens_for(engine, "connect")
+    def _configure_sqlite_connection(dbapi_connection: Any, _connection_record: Any) -> None:
+        # Manage transaction boundaries explicitly in SQLAlchemy for BEGIN / BEGIN IMMEDIATE.
+        dbapi_connection.isolation_level = None
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode = WAL;")
+            cursor.execute("PRAGMA foreign_keys = ON;")
+            cursor.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)};")
+        finally:
+            cursor.close()
 
-        @event.listens_for(engine, "begin")
-        def _begin_sqlite_transaction(conn: Connection) -> None:
-            mode = conn.info.pop("sqlite_begin_mode", "DEFERRED")
-            if mode == "IMMEDIATE":
-                conn.exec_driver_sql("BEGIN IMMEDIATE")
-            else:
-                conn.exec_driver_sql("BEGIN")
+    @event.listens_for(engine, "begin")
+    def _begin_sqlite_transaction(conn: Connection) -> None:
+        mode = conn.info.pop("sqlite_begin_mode", "DEFERRED")
+        if mode == "IMMEDIATE":
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+        else:
+            conn.exec_driver_sql("BEGIN")
 
     return engine
 
