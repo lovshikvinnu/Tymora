@@ -37,7 +37,7 @@ New contributors and AI coding agents should read in this order:
 | | [engineering/TROUBLESHOOTING.md](engineering/TROUBLESHOOTING.md) | Python 3.12, SQLite WAL, and CSRF diagnostics |
 | **Contracts** | [api/API_SPEC.md](api/API_SPEC.md) | REST `/api/v1` specification |
 | | [database/DATABASE.md](database/DATABASE.md) | SQLite WAL + SQLAlchemy 2.x schema & ledger rules |
-| **Decisions** | [adr/README.md](adr/README.md) | Accepted Architecture Decision Records (`ADR-001`–`ADR-009`) |
+| **Decisions** | [adr/README.md](adr/README.md) | Accepted Architecture Decision Records (`ADR-001`–`ADR-010`) |
 | **Handoffs** | [handoffs/CURRENT_HANDOFF.md](handoffs/CURRENT_HANDOFF.md) | Active context for seamless engineer/agent takeover |
 | **Implementation** | [implementation/IMPLEMENTATION_STATUS.md](implementation/IMPLEMENTATION_STATUS.md) | Planned vs Implemented vs Tested vs Released matrix |
 | | [implementation/CHANGELOG.md](implementation/CHANGELOG.md) | Concise user-facing change history |

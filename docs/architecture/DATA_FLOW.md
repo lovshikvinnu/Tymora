@@ -82,7 +82,17 @@ sequenceDiagram
 
 ---
 
-## 3. Read-Only `GET /wallet` Flow
+## 3. Focus & Entertainment Mutual Exclusion (`ADR-010`)
+
+Both `start` and `resume` operations must check for conflicts and apply session/segment state changes within the **same** atomic `BEGIN IMMEDIATE` write transaction (`immediate_transaction`):
+- `start` or `resume` on a **focus session** acquires `BEGIN IMMEDIATE`, queries `entertainment_sessions` for `status = 'active'`, and rejects with `HTTP 409 Conflict` if found before inserting/updating `focus_sessions` and `focus_session_segments`.
+- `start` or `resume` on an **entertainment session** acquires `BEGIN IMMEDIATE`, queries `focus_sessions` for `status = 'active'`, and rejects with `HTTP 409 Conflict` if found before inserting/updating `entertainment_sessions` and `entertainment_session_segments`.
+- `paused` sessions do not count as actively running and may coexist with a running session of the other type, but cannot resume until the active conflicting session stops/pauses/completes.
+- **Concurrency Race Prevented:** Acquiring SQLite's write lock upfront via `BEGIN IMMEDIATE` prevents two simultaneous `start`/`resume` calls from both reading "no conflict" before either commits (TOCTOU race) and prevents mid-transaction `DEFERRED` lock-upgrade failures.
+
+---
+
+## 4. Read-Only `GET /wallet` Flow
 
 1. `GET /api/v1/wallet` executes strictly inside a **read-only** query.
 2. It sums `credit_lots.remaining_seconds` where `status = 'active'` AND `expires_at > now_utc`.

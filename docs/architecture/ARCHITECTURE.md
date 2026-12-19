@@ -40,10 +40,11 @@ api/v1/ + schemas/  →  services/  →  repositories/  →  models/ + database/
 5. **Non-Mutating `GET` Endpoints:** `GET` queries never modify database state or materialize `expire` ledger entries.
 6. **Ledger-Derived Balance:** Wallet balance is always derived from `credit_lots` and reconciled `wallet_transactions` ([DATABASE.md](../database/DATABASE.md)), never negative (`>= 0`).
 7. **Server Authority & Self-Reported Provenance:** The server computes all durations, rewards, and balances. Manual v0.1 focus sessions are always recorded as `self_reported` and never represented as independently verified.
-8. **Minimal Dependencies & Reproducibility:** Separate runtime (`requirements.txt`) from dev/test (`requirements-dev.txt`), pin exact versions after Python `3.12` validation, and commit the frontend `package-lock.json` ([ADR-009](../adr/ADR-009-dependency-management-and-lockfiles.md)).
+8. **Session Mutual Exclusion & Concurrency Safety:** An `active` focus session and an `active` entertainment session can never overlap; enforced atomically in the backend service layer (`HTTP 409` on conflict), while `paused` sessions may coexist until resumed ([ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md)). Both `start` and `resume` operations must execute the cross-session conflict check and session/segment state change inside the same `BEGIN IMMEDIATE` transaction boundary (`immediate_transaction`) to prevent check-then-act (TOCTOU) races between concurrent requests.
+9. **Minimal Dependencies & Reproducibility:** Separate runtime (`requirements.txt`) from dev/test (`requirements-dev.txt`), pin exact versions after Python `3.12` validation, and commit the frontend `package-lock.json` ([ADR-009](../adr/ADR-009-dependency-management-and-lockfiles.md)).
 
 ---
 
 ## 4. Governance & Decisions
 
-All core v0.1 architectural decisions are documented and accepted in [docs/adr/](../adr/README.md) (`ADR-001` through `ADR-009`). Any future changes require a new ADR.
+All core v0.1 architectural decisions are documented and accepted in [docs/adr/](../adr/README.md) (`ADR-001` through `ADR-010`). Any future changes require a new ADR.

@@ -29,3 +29,4 @@ This directory contains immutable records of significant architectural decisions
 | [ADR-007](ADR-007-entertainment-overdraft-and-session-lifecycle.md) | Entertainment Session Lifecycle and v0.1 Overdraft Settlement | 2026-12-19 | Accepted |
 | [ADR-008](ADR-008-interrupted-focus-recovery-and-audit.md) | Interrupted Focus Session Recovery Triggers and Audit Trail | 2026-12-19 | Accepted |
 | [ADR-009](ADR-009-dependency-management-and-lockfiles.md) | Dependency Separation, Python 3.12 Pinning, and Lockfile Governance | 2026-12-19 | Accepted |
+| [ADR-010](ADR-010-focus-entertainment-mutual-exclusion.md) | Focus and Entertainment Session Mutual Exclusion | 2026-12-19 | Accepted |

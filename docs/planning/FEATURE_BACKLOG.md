@@ -18,7 +18,7 @@ All features follow Tymora's permanent documentation rules.
 - **API & Database Changes:** Creates all v0.1 schema tables.
 - **Testing Requirements:** Migration upgrade/downgrade; `WAL`/`foreign_keys`/`busy_timeout` pragma assertions; constraint tests.
 - **Acceptance Criteria:** `alembic upgrade head` builds schema cleanly; pragmas verified on every connection.
-- **Implementation Status:** `Approved` *(not started)*
+- **Implementation Status:** `Completed` *(Milestone 1 — implemented & verified)*
 - **Known Limitations:** Single-writer SQLite throughput (sufficient for v0.1).
 
 ### `FEAT-002`: Localhost Security & CSRF Protection Middleware
@@ -31,14 +31,14 @@ All features follow Tymora's permanent documentation rules.
 - **API & Database Changes:** Enforces `403 Forbidden` on invalid Host/Origin/Sec-Fetch-Site/missing `X-Tymora-Request`.
 - **Testing Requirements:** Reject spoofed `Host`, disallowed `Origin`, `cross-site` `Sec-Fetch-Site`, and missing `X-Tymora-Request`.
 - **Acceptance Criteria:** All state-changing browser protections verified; zero permanent secrets in frontend bundles.
-- **Implementation Status:** `Approved` *(not started)*
-- **Known Limitations:** Assumes loopback-only v0.1 deployment.
+- **Implementation Status:** `Completed` *(Milestone 1 — implemented & verified)*
+- **Known Limitations:** Assumes loopback-only v0.1 deployment; `TYMORA_ALLOW_TRUSTED_LOCAL_SERVICES` defaults to `false`.
 
 ### `FEAT-003`: Manual Focus Sessions, Segments & Audited Recovery Review
 - **Priority:** `P0`
 - **Problem:** Track productive sessions accurately across pauses while preventing silent credit grants on interrupted sessions.
-- **Functional Requirements:** `start`, `pause`, `resume`, `complete`, `cancel`; single non-terminal session (`active`, `paused`, `needs_review`); `focus_session_segments`; `needs_review` on server restart with open segment or open segment `> 4h` (`14,400`s); `paused` remains `paused` on restart; `adjust_and_complete` (explicit duration + mandatory review note) & `discard_session`; `focus_session_review_audits`; manual sessions tagged `self_reported`.
-- **Technical Design:** [API_SPEC.md](../api/API_SPEC.md), [DATABASE.md](../database/DATABASE.md), [ADR-004](../adr/ADR-004-focus-session-segments-and-recovery-review.md), [ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md).
+- **Functional Requirements:** `start`, `pause`, `resume`, `complete`, `cancel`; single non-terminal session (`active`, `paused`, `needs_review`); mutual exclusion blocking `start`/`resume` if an entertainment session is `active` (`HTTP 409`); `focus_session_segments`; `needs_review` on server restart with open segment or open segment `> 4h` (`14,400`s); `paused` remains `paused` on restart; `adjust_and_complete` (explicit duration + mandatory review note) & `discard_session`; `focus_session_review_audits`; manual sessions tagged `self_reported`.
+- **Technical Design:** [API_SPEC.md](../api/API_SPEC.md), [DATABASE.md](../database/DATABASE.md), [ADR-004](../adr/ADR-004-focus-session-segments-and-recovery-review.md), [ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md), [ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md).
 - **Dependencies:** `FEAT-001`, `FEAT-002`.
 - **Implementation Tasks:** Models, repositories, startup recovery sweep, session state-machine service, `/api/v1/sessions*` routes.
 - **API & Database Changes:** `focus_sessions`, `focus_session_segments`, `focus_session_review_audits`, `/api/v1/sessions/*`.
@@ -63,21 +63,21 @@ All features follow Tymora's permanent documentation rules.
 ### `FEAT-005`: Ledger Wallet, Credit Lots, Expiry & Transaction History
 - **Priority:** `P0`
 - **Problem:** Store, expire, and audit entertainment credits reliably with earliest-expiring-first consumption.
-- **Functional Requirements:** `wallet_transactions`, `credit_lots` (`48h` / `172,800s` expiry), `wallet_allocations`, FIFO expiry spending, non-mutating `GET /api/v1/wallet`, paginated `/api/v1/wallet/transactions`, `409` on insufficient balance or idempotency payload mismatch.
+- **Functional Requirements:** `wallet_transactions`, `credit_lots` (`48h` / `172,800s` expiry), `wallet_allocations`, FIFO expiry spending, non-mutating `GET /api/v1/wallet`, paginated `/api/v1/wallet/transactions`, `409` on insufficient balance or idempotency payload mismatch. **Transaction Sign Invariant:** `earn` must have positive `amount_seconds` (`> 0`), while `spend` and `expire` must have negative `amount_seconds` (`< 0`).
 - **Technical Design:** [DATABASE.md](../database/DATABASE.md), [ADR-003](../adr/ADR-003-ledger-credit-lots-and-fifo-expiry.md).
 - **Dependencies:** `FEAT-001`, `FEAT-004`.
-- **Implementation Tasks:** Ledger/lot/allocation models & repos, atomic write-path expiry materialization, read-only wallet queries.
-- **API & Database Changes:** `wallet_transactions`, `credit_lots`, `wallet_allocations`, `idempotency_records`, `/api/v1/wallet*`.
-- **Testing Requirements:** Multi-lot FIFO deduction, 48h boundary expiry, zero DB writes on `GET`, `409` idempotency conflicts.
-- **Acceptance Criteria:** Ledger sum equals active unexpired lot sum; wallet balance never negative.
+- **Implementation Tasks:** Ledger/lot/allocation models & repos, atomic write-path expiry materialization, read-only wallet queries; enforce sign invariant via both a database `CHECK` constraint (`(transaction_type = 'earn' AND amount_seconds > 0) OR (transaction_type IN ('spend', 'expire') AND amount_seconds < 0)`) and service-level validation (with an Alembic migration during `FEAT-005`).
+- **API & Database Changes:** `wallet_transactions` (add type-specific sign `CHECK` constraint in `FEAT-005` migration), `credit_lots`, `wallet_allocations`, `idempotency_records`, `/api/v1/wallet*`.
+- **Testing Requirements:** Multi-lot FIFO deduction, 48h boundary expiry, zero DB writes on `GET`, `409` idempotency conflicts, sign-invariant rejection tests (`earn <= 0`, `spend >= 0`, `expire >= 0`) at both DB and service layers.
+- **Acceptance Criteria:** Ledger sum equals active unexpired lot sum; wallet balance never negative; `earn` always positive and `spend`/`expire` always negative.
 - **Implementation Status:** `Approved` *(not started)*
 - **Known Limitations:** None.
 
 ### `FEAT-006`: Timed Entertainment Sessions & Overdraft Settlement
 - **Priority:** `P1`
 - **Problem:** Allow users to spend credits manually in real time without trapping sessions open if elapsed time exceeds balance.
-- **Functional Requirements:** Single non-terminal entertainment session (`active`, `paused`); `start` (requires balance > 0), `pause`, `resume`, `stop` (no `cancel` in v0.1); `entertainment_session_segments` so paused time never consumes credits; on `stop`, deduct `min(total_active_seconds, available_balance)`, close session `completed`, record `overdraft_seconds`, never allow negative balance.
-- **Technical Design:** [API_SPEC.md](../api/API_SPEC.md), [DATABASE.md](../database/DATABASE.md), [ADR-005](../adr/ADR-005-timed-entertainment-sessions.md), [ADR-007](../adr/ADR-007-entertainment-overdraft-and-session-lifecycle.md).
+- **Functional Requirements:** Single non-terminal entertainment session (`active`, `paused`); mutual exclusion blocking `start`/`resume` if a focus session is `active` (`HTTP 409`); `start` (requires balance > 0), `pause`, `resume`, `stop` (no `cancel` in v0.1); `entertainment_session_segments` so paused time never consumes credits; on `stop`, deduct `min(total_active_seconds, available_balance)`, close session `completed`, record `overdraft_seconds`, never allow negative balance.
+- **Technical Design:** [API_SPEC.md](../api/API_SPEC.md), [DATABASE.md](../database/DATABASE.md), [ADR-005](../adr/ADR-005-timed-entertainment-sessions.md), [ADR-007](../adr/ADR-007-entertainment-overdraft-and-session-lifecycle.md), [ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md).
 - **Dependencies:** `FEAT-005`.
 - **Implementation Tasks:** `entertainment_sessions` & `entertainment_session_segments` models/repos/service, `/api/v1/entertainment-sessions*` routes.
 - **API & Database Changes:** `entertainment_sessions`, `entertainment_session_segments`, `/api/v1/entertainment-sessions/*`.

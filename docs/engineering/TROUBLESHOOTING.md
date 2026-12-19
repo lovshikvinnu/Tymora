@@ -6,9 +6,9 @@
 
 - **Symptom:** Dependency wheel build failures when creating `.venv` with bare `python -m venv .venv`.
 - **Cause:** Host system defaults to Python `3.14.5`, while Tymora's approved baseline is **Python 3.12** ([ADR-002](../adr/ADR-002-synchronous-sqlalchemy-sqlite-wal.md)).
-- **Fix:** Create the virtual environment explicitly with Python 3.12:
+- **Fix:** Create the virtual environment explicitly with Python 3.12 (note: on hosts where `uv` manages Python 3.12, use `py -V:Astral/CPython3.12.13` if `py -3.12` reports no runtime):
   ```powershell
-  py -3.12 -m venv .venv
+  py -V:Astral/CPython3.12.13 -m venv .venv
   .\.venv\Scripts\Activate.ps1
   python --version
   ```

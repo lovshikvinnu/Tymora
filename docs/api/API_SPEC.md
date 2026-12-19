@@ -63,7 +63,7 @@
 | `400 Bad Request` | Malformed request or missing `Idempotency-Key` | `MISSING_IDEMPOTENCY_KEY`, `INVALID_REQUEST` |
 | `403 Forbidden` | Failed `Host`, `Origin`, `Sec-Fetch-Site`, or `X-Tymora-Request` CSRF check | `INVALID_HOST`, `ORIGIN_NOT_ALLOWED`, `CSRF_FAILED` |
 | `404 Not Found` | Resource ID does not exist | `SESSION_NOT_FOUND`, `ENTERTAINMENT_SESSION_NOT_FOUND`, `POLICY_NOT_FOUND` |
-| `409 Conflict` | Invalid state transition, concurrent open session, insufficient balance on start, review required, idempotency mismatch | `INVALID_STATE_TRANSITION`, `ACTIVE_SESSION_EXISTS`, `ACTIVE_ENTERTAINMENT_SESSION_EXISTS`, `SESSION_NEEDS_REVIEW`, `INSUFFICIENT_CREDITS`, `IDEMPOTENCY_KEY_CONFLICT` |
+| `409 Conflict` | Invalid state transition, concurrent open session, active cross-session mutual exclusion conflict, insufficient balance on start, review required, idempotency mismatch | `INVALID_STATE_TRANSITION`, `ACTIVE_SESSION_EXISTS`, `ACTIVE_ENTERTAINMENT_SESSION_EXISTS`, `CONFLICTING_ACTIVE_SESSION`, `SESSION_NEEDS_REVIEW`, `INSUFFICIENT_CREDITS`, `IDEMPOTENCY_KEY_CONFLICT` |
 | `422 Unprocessable Entity` | Schema/field validation failure | `VALIDATION_ERROR` |
 | `500 Internal Server Error` | Unexpected server or transaction failure | `INTERNAL_ERROR` |
 
@@ -104,11 +104,11 @@
 ### 6.1 Focus Sessions
 
 #### `POST /api/v1/sessions`
-Starts a new manual focus session in `active` status and creates segment #1 in `focus_session_segments`. Returns `409 ACTIVE_SESSION_EXISTS` if any focus session is `active`, `paused`, or `needs_review`. Manual sessions are always `is_self_reported: true` and `verification_status: "self_reported"`.
+Starts a new manual focus session in `active` status and creates segment #1 in `focus_session_segments`. Returns `409 ACTIVE_SESSION_EXISTS` if any focus session is `active`, `paused`, or `needs_review`, and `409 CONFLICTING_ACTIVE_SESSION` if an entertainment session is currently `active`. Manual sessions are always `is_self_reported: true` and `verification_status: "self_reported"`.
 
 #### `POST /api/v1/sessions/{session_id}/pause` & `/resume`
 - `pause` (`active` → `paused`): Closes the open `focus_session_segments` row. Paused sessions remain `paused` across server restarts and never earn rewards for paused time.
-- `resume` (`paused` → `active`): Opens a new `focus_session_segments` row.
+- `resume` (`paused` → `active`): Checks that no entertainment session is currently `active` (`409 CONFLICTING_ACTIVE_SESSION` otherwise), then opens a new `focus_session_segments` row.
 
 #### `POST /api/v1/sessions/{session_id}/complete`
 Requires `Idempotency-Key` and `X-Tymora-Request`.
@@ -149,12 +149,13 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 #### `POST /api/v1/entertainment-sessions` — Start Entertainment Session
 Requires `X-Tymora-Request`.
 - Returns `409 ACTIVE_ENTERTAINMENT_SESSION_EXISTS` if an entertainment session is already `active` or `paused`.
+- Returns `409 CONFLICTING_ACTIVE_SESSION` if a focus session is currently `active`.
 - Checks live non-expired wallet balance; returns `409 INSUFFICIENT_CREDITS` if balance is `<= 0`.
 - Creates `entertainment_sessions` (`status: "active"`) and `entertainment_session_segments` #1.
 
 #### `POST /api/v1/entertainment-sessions/{session_id}/pause` & `/resume`
 - `pause` (`active` → `paused`): Closes the open `entertainment_session_segments` row. Paused periods do not consume credits.
-- `resume` (`paused` → `active`): Opens a new segment.
+- `resume` (`paused` → `active`): Checks that no focus session is currently `active` (`409 CONFLICTING_ACTIVE_SESSION` otherwise), then opens a new segment.
 
 #### `POST /api/v1/entertainment-sessions/{session_id}/stop` — Stop & Settle
 Requires `Idempotency-Key` and `X-Tymora-Request`.

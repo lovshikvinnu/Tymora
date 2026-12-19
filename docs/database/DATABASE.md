@@ -274,6 +274,8 @@ Tracks manually controlled timed entertainment sessions (`start`, `pause`, `resu
 - `ix_entertainment_sessions_status` on `(status)`
 - `ix_entertainment_sessions_started_at` on `(started_at DESC)`
 
+> **Cross-Session Mutual Exclusion (`ADR-010`):** A `paused` focus session and an `active` entertainment session (or vice versa) are permitted to coexist in the database, so separate per-table single-open indexes remain valid. Mutual exclusion between simultaneously `active` focus and entertainment sessions is enforced atomically in the backend service layer inside `BEGIN IMMEDIATE` transactions (returning `HTTP 409`).
+
 ---
 
 ### 3.6 `entertainment_session_segments`
@@ -317,6 +319,8 @@ Immutable append-only ledger of all balance-affecting events.
 - `UNIQUE INDEX uq_wallet_tx_entertainment_session ON wallet_transactions (entertainment_session_id) WHERE entertainment_session_id IS NOT NULL`
 - `UNIQUE INDEX uq_wallet_tx_idempotency ON wallet_transactions (transaction_type, idempotency_key) WHERE idempotency_key IS NOT NULL`
 - `ix_wallet_transactions_created_at` on `(created_at DESC)`
+
+> **Required `FEAT-005` Sign Invariant (Not Yet Enforced in Milestone 1 Migration):** The Milestone 1 initial migration enforces `amount_seconds != 0`. When implementing `FEAT-005`, enforce the sign invariant by `transaction_type` (`earn` → `amount_seconds > 0`; `spend` → `amount_seconds < 0`; `expire` → `amount_seconds < 0`) via **both** a database `CHECK` constraint (`(transaction_type = 'earn' AND amount_seconds > 0) OR (transaction_type IN ('spend', 'expire') AND amount_seconds < 0)`) in a `FEAT-005` Alembic migration and service-layer validation.
 
 ---
 

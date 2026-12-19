@@ -6,12 +6,16 @@
 
 ## Active Environment Notes & Limitations
 
-1. **Global Host Python vs Target Baseline (`ENV-001`):**
-   - The owner's laptop currently has `Python 3.14.5` installed globally, whereas Tymora's approved baseline is **Python 3.12** ([ADR-002](../adr/ADR-002-synchronous-sqlalchemy-sqlite-wal.md)).
-   - **Mitigation:** Create virtual environments explicitly with `py -3.12 -m venv .venv` during `FEAT-001` setup.
-2. **Unpinned Dependency Specs Pending Python 3.12 Validation (`ENV-002`):**
-   - [backend/requirements.txt](../../backend/requirements.txt) and [backend/requirements-dev.txt](../../backend/requirements-dev.txt) are separated cleanly, but exact `==` version pins have not yet been locked because no Python `3.12` venv has been created or installed yet ([ADR-009](../adr/ADR-009-dependency-management-and-lockfiles.md)).
-3. **Backend Placeholder Only (`IMPL-001`):**
-   - [backend/app/main.py](../../backend/app/main.py) contains only a minimal `GET /api/v1/health` stub; no database engine, models, Alembic config, security middleware, or domain endpoints exist yet.
-4. **Dashboard Not Scaffolded (`IMPL-002`):**
-   - [dashboard/.gitkeep](../../dashboard/.gitkeep) is currently a placeholder; `package-lock.json` will be generated and committed when `FEAT-007` begins.
+1. **Windows Python Launcher Tag for Python 3.12 (`ENV-001`):**
+   - The host has Python `3.14.5` as default (`py -3.14`) and `uv`-managed Python `3.12.13` registered under `-V:Astral/CPython3.12.13` (`py -3.12` returns "No suitable Python runtime found").
+   - **Mitigation:** `.venv` was created using `py -V:Astral/CPython3.12.13 -m venv .venv` and confirmed as `Python 3.12.13`. Documented in [DEVELOPMENT_SETUP.md](../engineering/DEVELOPMENT_SETUP.md) and [TROUBLESHOOTING.md](../engineering/TROUBLESHOOTING.md).
+2. **Alembic Expression-Index Reflection Warning (`DB-001`):**
+   - `alembic check` / `--autogenerate` emits `UserWarning` / `SAWarning` skipping reflection of the two constant-expression partial unique indexes (`uq_focus_sessions_single_open` and `uq_entertainment_sessions_single_open`) because SQLite expression indexes cannot be reflected by SQLAlchemy.
+   - **Mitigation:** Both indexes are explicitly included in `89e152c6d99e_initial_v0_1_schema.py` and verified directly against `sqlite_master` and `IntegrityError` tests in [test_database.py](../../backend/tests/test_database.py).
+3. **Starlette `httpx` Deprecation Warning (`TEST-001`):**
+   - `fastapi 0.168.3` / `starlette 1.11.1` emits `StarletteDeprecationWarning: Using httpx with starlette.testclient is deprecated; install httpx2 instead` when running `TestClient`. Tests run cleanly with `httpx==0.29.0`.
+4. **Domain Services & Dashboard Not Yet Implemented (`IMPL-001`):**
+   - Milestone 1 covers core, security, DB infrastructure, ORM models, and migrations only. Domain services (`FEAT-003`–`FEAT-006`) and `dashboard/` (`FEAT-007`) await Milestone 2+ authorization.
+5. **Git Repository Hash Format & PR Status (`GIT-001`):**
+   - The GitHub repository uses `object-format=sha256` (local repository was converted from initial SHA-1 `3c11fea` to SHA-256 `754b81d` per owner instruction).
+   - `origin/main` is pushed (`a3cc621`) and set as the GitHub repository default branch; PR `#1` (`feat/001-backend-foundation` → `main`) is open for final Milestone 1 review.

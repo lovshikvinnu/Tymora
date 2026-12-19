@@ -1,5 +1,4 @@
-# Development and testing dependencies (includes runtime requirements)
-# Exact versions (==) will be pinned after validating compatibility in a Python 3.12 venv.
+# Development and testing dependencies (validated under Python 3.12.13)
 -r requirements.txt
-pytest
-httpx
+pytest==9.2.0
+httpx==0.29.0

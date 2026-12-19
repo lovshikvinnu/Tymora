@@ -4,18 +4,61 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 1 — PR #1 Review Corrections (URL Validation, Sign Invariant Spec & Repo Status) (2026-12-19)
+
+- **Branch:** `feat/001-backend-foundation` (PR `#1` open into `main`)
+- **What Was Implemented:**
+  - Replaced basic `"://" in value` check in `backend/app/core/config.py` with `sqlalchemy.engine.make_url` parsing + SQLite database-path check (preserving user-provided valid SQLite URLs unchanged).
+  - Added 8 new unit tests in `backend/tests/test_core.py` (3 valid SQLite URLs preserved verbatim + 5 additional malformed/empty-SQLite URL rejections).
+  - Documented the `wallet_transactions` sign invariant (`earn > 0`, `spend < 0`, `expire < 0`) for `FEAT-005` across `FEATURE_BACKLOG.md`, `DATABASE.md`, `REQUIREMENTS.md`, and `TEST_PLAN.md` (without modifying Milestone 1 schema/migrations).
+  - Updated `KNOWN_ISSUES.md` and `CURRENT_HANDOFF.md` to reflect `origin/main` as pushed and configured as GitHub's default branch, and PR `#1` open for review.
+- **Tests & Checks Executed:** `pytest -v` → **57 passed, 0 failed** (5 warnings) in `2.34s`; `pip check` → `No broken requirements found.`; Alembic `upgrade head`, `check`, `downgrade base`, and `upgrade head` all exited `0`; Markdown links verified across 38 files (`0` broken).
+
+---
+
+## Milestone 1 — Review Corrections (Security Hardening & ADR-010 Concurrency Spec) (2026-12-19)
+
+- **Branch:** `feat/001-backend-foundation`
+- **What Was Implemented:**
+  - Refactored `backend/app/core/security.py` to deny-by-default non-safe HTTP method handling (`_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}`; all non-safe methods undergo browser Origin/`Sec-Fetch-Site`/`X-Tymora-Request` or trusted-local-service validation first, then unsupported methods outside `POST`/`PUT`/`PATCH`/`DELETE` return `405 METHOD_NOT_ALLOWED` with an `Allow` header).
+  - Enabled `HEAD /api/v1/health` alongside `GET /api/v1/health` in `backend/app/api/v1/health.py`.
+  - Expanded `backend/tests/test_security.py` from 11 to 22 tests (covering `GET`/`HEAD`/`OPTIONS`, `POST`/`PUT`/`PATCH`/`DELETE`, `PROPFIND`/`CUSTOM`/`TRACE`, missing `Origin`, missing `X-Tymora-Request`, `cross-site`/`none` `Sec-Fetch-Site`, CORS preflight, and trusted local service mode).
+  - Updated `ADR-010`, `ARCHITECTURE.md`, `DATA_FLOW.md`, `SECURITY.md`, `TEST_PLAN.md`, `TEST_RESULTS.md`, `KNOWN_ISSUES.md`, `CHANGELOG.md`, and `CURRENT_HANDOFF.md` to explicitly specify `BEGIN IMMEDIATE` transaction atomicity for `start`/`resume` mutual exclusion and document the SHA-256 Git branch state.
+- **Tests Executed:** `pytest -v` → **49 passed, 0 failed** (5 warnings) in `2.27s`; Alembic `upgrade head`, `check`, `downgrade base`, and `upgrade head` all exited `0`.
+
+---
+
+## Milestone 1 — Backend Foundation, Database Infrastructure & Initial Schema (`FEAT-001` + `FEAT-002`) (2026-12-19)
+
+- **Branch:** `feat/001-backend-foundation`
+- **Objective:** Implement core FastAPI infrastructure, localhost security/CSRF boundary, synchronous SQLAlchemy 2.x SQLite WAL database engine, all 10 v0.1 ORM models, and initial Alembic migration, while documenting Focus & Entertainment Mutual Exclusion (`ADR-010`).
+- **What Was Implemented:**
+  - `ADR-010` added (`docs/adr/ADR-010-focus-entertainment-mutual-exclusion.md`) and cross-referenced in `ARCHITECTURE.md`, `DATA_FLOW.md`, `API_SPEC.md`, `DATABASE.md`, `REQUIREMENTS.md`, `FEATURE_BACKLOG.md`, and `TEST_PLAN.md`.
+  - Backend core (`backend/app/core/`): `Settings` (`pydantic-settings`), UTC helpers (`time.py`), UUIDv4 helpers (`ids.py`), UTC logging (`logging.py`), uniform JSON error handlers (`exceptions.py`), and localhost security middleware (`security.py`).
+  - FastAPI application factory (`backend/app/main.py`) + `/api/v1/router.py` + `/api/v1/health.py`.
+  - Database engine & transaction management (`backend/app/database/session.py`): SQLite `WAL`, `foreign_keys = ON`, `busy_timeout = 5000`, explicit `BEGIN`/`BEGIN IMMEDIATE` hook (`immediate_transaction`).
+  - All 10 ORM models (`backend/app/models/`): `RewardPolicy`, `FocusSession`, `FocusSessionSegment`, `FocusSessionReviewAudit`, `EntertainmentSession`, `EntertainmentSessionSegment`, `WalletTransaction`, `CreditLot`, `WalletAllocation`, `IdempotencyRecord`.
+  - Alembic setup (`backend/alembic.ini`, `backend/migrations/env.py`, `script.py.mako`, `versions/89e152c6d99e_initial_v0_1_schema.py`).
+- **Important Code-Level Decisions:**
+  - Configured SQLite `dbapi_connection.isolation_level = None` in `connect` listener with an explicit `begin` listener checking `conn.info["sqlite_begin_mode"]` so read-only sessions use `DEFERRED` `BEGIN` while `immediate_transaction()` uses `BEGIN IMMEDIATE`.
+  - `immediate_transaction()` explicitly calls `session.flush()` before exiting `conn.begin()` so ORM changes flush atomically inside the `BEGIN IMMEDIATE` transaction.
+  - Added `uq_focus_sessions_single_open` and `uq_entertainment_sessions_single_open` expression-based partial unique indexes (`(1)`) explicitly to `89e152c6d99e_initial_v0_1_schema.py` because SQLite/Alembic autogenerate skips expression-based indexes during reflection.
+  - Converted 4 timestamp ordering indexes (`ix_*_started_at`, `ix_*_created_at`, `ix_focus_review_audits_session`) to standard column indexes instead of `DESC` expressions so Alembic reflects and checks them cleanly while SQLite B-trees scan both directions.
+- **Dependencies Validated & Pinned (Python `3.12.13`):**
+  - Runtime (`backend/requirements.txt`): `fastapi==0.168.3`, `uvicorn[standard]==0.58.0`, `sqlalchemy==2.1.10`, `alembic==1.20.1`, `pydantic-settings==2.16.4`.
+  - Dev/Test (`backend/requirements-dev.txt`): `-r requirements.txt`, `pytest==9.2.0`, `httpx==0.29.0`.
+- **Database Migrations:** `89e152c6d99e_initial_v0_1_schema` (`upgrade head`, `alembic check`, `downgrade base`, `upgrade head` verified).
+- **API Changes:** Refactored `/api/v1/health` into `api/v1/health.py` returning `{"status": "ok", "service": "tymora", "version": "0.1.0"}`. No domain business endpoints implemented yet.
+- **Tests Executed:** `pytest -v` → **38 passed, 0 failed** (`test_core.py`, `test_security.py`, `test_database.py`), plus live `uvicorn` startup & `GET http://127.0.0.1:8000/api/v1/health` check (`200 OK`).
+- **Known Limitations:** `alembic check` emits reflection warnings for the two `(1)` expression-based partial unique indexes (verified directly via `sqlite_master` and `IntegrityError` tests in `test_database.py`).
+- **Remaining Work:** Await architecture review of Milestone 1, then proceed to Milestone 2 (`FEAT-003` + `FEAT-004`).
+
+---
+
 ## Milestone 0.2 — Final Architecture Decisions & Complete Documentation Governance (2026-12-19)
 
 - **Objective:** Incorporate all final v0.1 architecture decisions (`ADR-006`–`ADR-009`), align folder layout to `docs/adr/`, separate runtime vs dev dependencies, and finalize governance/handoff documentation.
-- **What Was Implemented:**
-  - Moved ADRs to `docs/adr/` (`ADR-001`–`ADR-006`) and added `ADR-007` (entertainment lifecycle & overdraft settlement), `ADR-008` (interrupted focus recovery triggers & audit trail), and `ADR-009` (Python 3.12 dependency separation & lockfiles).
-  - Updated `docs/architecture/SECURITY.md` (browser vs trusted local service requests, `Host`/`Origin`/`Sec-Fetch-Site`/`X-Tymora-Request`), `DATA_FLOW.md`, `DATABASE.md` (added `entertainment_session_segments`, `overdraft_seconds`, `focus_session_review_audits`), and `API_SPEC.md` (entertainment `pause`/`resume`/`stop` without `cancel`, overdraft settlement, mandatory `review_note`).
-  - Updated `PRODUCT_VISION.md` (added Target Users), `ROADMAP.md` (`v0.1` through `v1.0`), `FEATURE_BACKLOG.md` (priorities + `Approved` statuses), `TEST_PLAN.md` (unit/integration/security/E2E), `CODING_STANDARDS.md` (12 permanent documentation rules), `IMPLEMENTATION_STATUS.md`, `KNOWN_ISSUES.md`, `CURRENT_HANDOFF.md`, and `README.md`.
-  - Split `backend/requirements.txt` (runtime only) and created `backend/requirements-dev.txt` (`-r requirements.txt` + `pytest`, `httpx`).
-- **Dependencies Introduced / Installed:** None installed; exact `==` pins deferred until Python `3.12` venv validation.
-- **Database Migrations:** None.
-- **Tests Executed:** None (no product features implemented yet); verified all relative Markdown links across documentation.
-- **Remaining Work:** Obtain architecture approval on the finalized specifications, then execute Milestone 1 (`FEAT-001` + `FEAT-002`).
+- **Tests Executed:** None (no product features implemented yet).
 
 ---
 

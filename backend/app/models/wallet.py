@@ -1,0 +1,168 @@
+"""Wallet ledger, credit lots, allocations, and idempotency ORM models."""
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.ids import new_uuid
+from app.core.time import utc_now
+from app.models.base import Base
+
+
+class WalletTransaction(Base):
+    """Immutable append-only wallet ledger entry."""
+
+    __tablename__ = "wallet_transactions"
+    __table_args__ = (
+        CheckConstraint(
+            "transaction_type IN ('earn', 'spend', 'expire')",
+            name="ck_wallet_transactions_type",
+        ),
+        CheckConstraint("amount_seconds != 0", name="ck_wallet_transactions_nonzero"),
+        Index(
+            "uq_wallet_tx_focus_session",
+            "focus_session_id",
+            unique=True,
+            sqlite_where=text("focus_session_id IS NOT NULL"),
+            postgresql_where=text("focus_session_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_wallet_tx_entertainment_session",
+            "entertainment_session_id",
+            unique=True,
+            sqlite_where=text("entertainment_session_id IS NOT NULL"),
+            postgresql_where=text("entertainment_session_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_wallet_tx_idempotency",
+            "transaction_type",
+            "idempotency_key",
+            unique=True,
+            sqlite_where=text("idempotency_key IS NOT NULL"),
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
+        Index("ix_wallet_transactions_created_at", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    focus_session_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("focus_sessions.id"), nullable=True
+    )
+    entertainment_session_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("entertainment_sessions.id"), nullable=True
+    )
+    policy_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("reward_policies.id"), nullable=True
+    )
+    transaction_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    amount_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    credit_lot: Mapped["CreditLot | None"] = relationship(
+        back_populates="earn_transaction", uselist=False
+    )
+    allocations: Mapped[list["WalletAllocation"]] = relationship(
+        back_populates="transaction"
+    )
+
+
+class CreditLot(Base):
+    """Per-earning credit batch tracking remaining balance and 48-hour expiration."""
+
+    __tablename__ = "credit_lots"
+    __table_args__ = (
+        CheckConstraint("initial_seconds > 0", name="ck_credit_lots_initial"),
+        CheckConstraint(
+            "remaining_seconds >= 0 AND remaining_seconds <= initial_seconds",
+            name="ck_credit_lots_remaining",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'depleted', 'expired')",
+            name="ck_credit_lots_status",
+        ),
+        Index("ix_credit_lots_fifo", "status", "expires_at", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    earn_transaction_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("wallet_transactions.id"),
+        nullable=False,
+        unique=True,
+    )
+    initial_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    remaining_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
+
+    earn_transaction: Mapped["WalletTransaction"] = relationship(back_populates="credit_lot")
+    allocations: Mapped[list["WalletAllocation"]] = relationship(back_populates="credit_lot")
+
+
+class WalletAllocation(Base):
+    """Audit link between spend/expire transactions and the credit lots deducted."""
+
+    __tablename__ = "wallet_allocations"
+    __table_args__ = (
+        CheckConstraint("seconds_deducted > 0", name="ck_wallet_allocations_seconds"),
+        UniqueConstraint("transaction_id", "credit_lot_id", name="uq_wallet_allocation_tx_lot"),
+        Index("ix_wallet_allocations_lot", "credit_lot_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    transaction_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("wallet_transactions.id"), nullable=False
+    )
+    credit_lot_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("credit_lots.id"), nullable=False
+    )
+    seconds_deducted: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    transaction: Mapped["WalletTransaction"] = relationship(back_populates="allocations")
+    credit_lot: Mapped["CreditLot"] = relationship(back_populates="allocations")
+
+
+class IdempotencyRecord(Base):
+    """Cached response store for idempotent mutating endpoints."""
+
+    __tablename__ = "idempotency_records"
+    __table_args__ = (
+        UniqueConstraint("operation", "idempotency_key", name="uq_idempotency_op_key"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    operation: Mapped[str] = mapped_column(String(40), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    response_status: Mapped[int] = mapped_column(Integer, nullable=False)
+    response_body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

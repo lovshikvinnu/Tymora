@@ -1,0 +1,91 @@
+"""Domain exceptions and uniform JSON error response helpers."""
+
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+
+class TymoraError(Exception):
+    """Base application error serialized using the standard API error envelope."""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        status_code: int = 400,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status_code = status_code
+        self.details = details or {}
+
+
+class BadRequestError(TymoraError):
+    def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__(code=code, message=message, status_code=400, details=details)
+
+
+class ForbiddenError(TymoraError):
+    def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__(code=code, message=message, status_code=403, details=details)
+
+
+class NotFoundError(TymoraError):
+    def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__(code=code, message=message, status_code=404, details=details)
+
+
+class ConflictError(TymoraError):
+    def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__(code=code, message=message, status_code=409, details=details)
+
+
+def error_envelope(
+    code: str,
+    message: str,
+    details: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the standard API error response dictionary."""
+    return {
+        "error": {
+            "code": code,
+            "message": message,
+            "details": details or {},
+        }
+    }
+
+
+def register_exception_handlers(app: FastAPI) -> None:
+    """Register global exception handlers on the FastAPI application."""
+
+    @app.exception_handler(TymoraError)
+    def handle_tymora_error(_request: Request, exc: TymoraError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=error_envelope(exc.code, exc.message, exc.details),
+        )
+
+    @app.exception_handler(RequestValidationError)
+    def handle_validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        return JSONResponse(
+            status_code=422,
+            content=error_envelope(
+                code="VALIDATION_ERROR",
+                message="Request validation failed.",
+                details={"errors": exc.errors()},
+            ),
+        )
+
+    @app.exception_handler(HTTPException)
+    def handle_http_exception(_request: Request, exc: HTTPException) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=error_envelope(
+                code="HTTP_ERROR",
+                message=str(exc.detail),
+            ),
+        )
