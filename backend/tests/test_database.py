@@ -12,6 +12,7 @@ from alembic.runtime.migration import MigrationContext
 from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
+from app.core.constants import POSTGRES_INT32_MAX
 from app.core.time import utc_now
 from app.database.session import build_engine, create_session_factory, immediate_transaction
 from app.models import (
@@ -19,6 +20,7 @@ from app.models import (
     EntertainmentSession,
     EntertainmentSessionSegment,
     FocusSession,
+    FocusSessionPolicyAudit,
     FocusSessionReviewAudit,
     FocusSessionSegment,
     IdempotencyRecord,
@@ -67,6 +69,7 @@ class TestDatabaseInfrastructureAndMigrations:
             "focus_sessions",
             "focus_session_segments",
             "focus_session_review_audits",
+            "focus_session_policy_audits",
             "entertainment_sessions",
             "entertainment_session_segments",
             "wallet_transactions",
@@ -101,6 +104,10 @@ class TestDatabaseInfrastructureAndMigrations:
             "ix_wallet_allocations_lot",
         }
         assert expected_indexes.issubset(index_names)
+        policy_audit_uqs = {
+            uq["name"] for uq in inspector.get_unique_constraints("focus_session_policy_audits")
+        }
+        assert "uq_focus_policy_audit_session_seq" in policy_audit_uqs
         engine.dispose()
 
     def test_sqlite_pragmas_enabled_on_every_connection(
@@ -548,9 +555,8 @@ class TestDatabaseInfrastructureAndMigrations:
             )
         engine.dispose()
 
-        # Upgrade to 0002 and verify schema, indexes, FKs, and seeded records.
-        command.upgrade(alembic_cfg, "head")
-        command.check(alembic_cfg)
+        # Upgrade specifically to 0002 and verify schema, indexes, FKs, and seeded records.
+        command.upgrade(alembic_cfg, "0002_wallet_tx_sign_invariant")
 
         verify_engine = build_engine(db_url)
         with verify_engine.connect() as conn:
@@ -623,8 +629,8 @@ class TestDatabaseInfrastructureAndMigrations:
             assert (tx_count, lot_count, alloc_count) == (3, 1, 2)
         downgraded_engine.dispose()
 
-        # Re-upgrade to head and verify constraint returns cleanly.
-        command.upgrade(alembic_cfg, "head")
+        # Re-upgrade to 0002 and verify constraint returns cleanly.
+        command.upgrade(alembic_cfg, "0002_wallet_tx_sign_invariant")
         reupgraded_engine = build_engine(db_url)
         with reupgraded_engine.connect() as conn:
             assert conn.execute(text("PRAGMA foreign_key_check;")).fetchall() == []
@@ -781,3 +787,319 @@ class TestDatabaseInfrastructureAndMigrations:
         generated_sql = output_buf.getvalue()
         assert "ck_wallet_transactions_sign" not in generated_sql
         assert "version_num='0002_wallet_tx_sign_invariant'" not in generated_sql
+
+    def test_migration_0003_populated_upgrade_downgrade_and_runtime_constraints(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_path = tmp_path / "populated_0003.db"
+        alembic_cfg, db_url = _make_alembic_config(db_path)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", db_url)
+
+        # Upgrade to 0002 and seed realistic policy + session + wallet records (including max int32 boundary).
+        command.upgrade(alembic_cfg, "0002_wallet_tx_sign_invariant")
+        engine = build_engine(db_url)
+        now = utc_now()
+        p1_id = uuid4()
+        p2_id = uuid4()
+        focus_id = uuid4()
+        earn_tx_id = uuid4()
+
+        with immediate_transaction(engine) as session:
+            session.add(
+                RewardPolicy(
+                    id=p1_id,
+                    earn_ratio_numerator=POSTGRES_INT32_MAX,
+                    earn_ratio_denominator=POSTGRES_INT32_MAX,
+                    max_balance_seconds=POSTGRES_INT32_MAX,
+                    credit_expiry_seconds=POSTGRES_INT32_MAX,
+                    min_earning_interval_seconds=POSTGRES_INT32_MAX,
+                    is_active=False,
+                    created_at=now - timedelta(hours=1),
+                )
+            )
+            session.add(RewardPolicy(id=p2_id, is_active=True, created_at=now))
+            session.flush()
+            session.add(
+                FocusSession(
+                    id=focus_id,
+                    policy_id=p2_id,
+                    title="Architecture Study",
+                    category="coding",
+                    session_mode="manual_online",
+                    status="active",
+                    started_at=now,
+                )
+            )
+            session.flush()
+            session.add(
+                WalletTransaction(
+                    id=earn_tx_id,
+                    focus_session_id=focus_id,
+                    policy_id=p2_id,
+                    transaction_type="earn",
+                    amount_seconds=120,
+                    idempotency_key=str(uuid4()),
+                    created_at=now,
+                )
+            )
+        engine.dispose()
+
+        # Upgrade to 0003 and verify schema, partial unique index, FKs, and rows.
+        command.upgrade(alembic_cfg, "head")
+        command.check(alembic_cfg)
+
+        verify_engine = build_engine(db_url)
+        with verify_engine.connect() as conn:
+            assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
+            assert conn.execute(text("PRAGMA foreign_key_check;")).fetchall() == []
+            assert (
+                MigrationContext.configure(conn).get_current_revision()
+                == "0003_focus_policy_reassignment_audit"
+            )
+
+            rp_ddl = conn.execute(
+                text(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'reward_policies'"
+                )
+            ).scalar_one()
+            for constraint_name in (
+                "ck_reward_policies_ratio_num",
+                "ck_reward_policies_ratio_num_max",
+                "ck_reward_policies_ratio_den",
+                "ck_reward_policies_ratio_den_max",
+                "ck_reward_policies_max_balance",
+                "ck_reward_policies_max_balance_max",
+                "ck_reward_policies_expiry",
+                "ck_reward_policies_expiry_max",
+                "ck_reward_policies_min_interval",
+                "ck_reward_policies_min_interval_max",
+            ):
+                assert constraint_name in rp_ddl
+
+            rp_indexes = dict(
+                conn.execute(
+                    text(
+                        "SELECT name, sql FROM sqlite_master "
+                        "WHERE type = 'index' AND tbl_name = 'reward_policies' AND sql IS NOT NULL"
+                    )
+                ).fetchall()
+            )
+            assert "WHERE is_active = 1" in rp_indexes["uq_reward_policies_single_active"]
+
+            audit_ddl = conn.execute(
+                text(
+                    "SELECT sql FROM sqlite_master "
+                    "WHERE type = 'table' AND name = 'focus_session_policy_audits'"
+                )
+            ).scalar_one()
+            assert "ck_focus_policy_audits_sequence" in audit_ddl
+            assert "ck_focus_policy_audits_distinct_policies" in audit_ddl
+            assert "ck_focus_policy_audits_reason_nonempty" in audit_ddl
+            assert "uq_focus_policy_audit_session_seq" in audit_ddl
+
+            audit_fks = {
+                row[2]
+                for row in conn.execute(
+                    text("PRAGMA foreign_key_list('focus_session_policy_audits')")
+                ).fetchall()
+            }
+            assert audit_fks == {"focus_sessions", "reward_policies"}
+
+        # Runtime check constraints & append-only FK restrictions on 0003 schema.
+        assert "delete-orphan" not in FocusSession.policy_audits.property.cascade
+        assert "delete" not in FocusSession.policy_audits.property.cascade
+
+        for bad_kwargs in (
+            {"earn_ratio_numerator": POSTGRES_INT32_MAX + 1},
+            {"earn_ratio_denominator": POSTGRES_INT32_MAX + 1},
+            {"max_balance_seconds": POSTGRES_INT32_MAX + 1},
+            {"credit_expiry_seconds": POSTGRES_INT32_MAX + 1},
+            {"min_earning_interval_seconds": POSTGRES_INT32_MAX + 1},
+        ):
+            with pytest.raises(IntegrityError):
+                with immediate_transaction(verify_engine) as session:
+                    session.add(RewardPolicy(is_active=False, **bad_kwargs))
+
+        # Valid audit row succeeds; invalid sequence / duplicate / identical policies / blank reason fail.
+        with immediate_transaction(verify_engine) as session:
+            session.add(
+                FocusSessionPolicyAudit(
+                    focus_session_id=focus_id,
+                    sequence_number=1,
+                    previous_policy_id=p1_id,
+                    new_policy_id=p2_id,
+                    reason="policy_updated_immediate_application",
+                    reassigned_at=now,
+                    created_at=now,
+                )
+            )
+
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(verify_engine) as session:
+                session.add(
+                    FocusSessionPolicyAudit(
+                        focus_session_id=focus_id,
+                        sequence_number=0,
+                        previous_policy_id=p1_id,
+                        new_policy_id=p2_id,
+                        reason="policy_updated_immediate_application",
+                    )
+                )
+
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(verify_engine) as session:
+                session.add(
+                    FocusSessionPolicyAudit(
+                        focus_session_id=focus_id,
+                        sequence_number=1,
+                        previous_policy_id=p1_id,
+                        new_policy_id=p2_id,
+                        reason="policy_updated_immediate_application",
+                    )
+                )
+
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(verify_engine) as session:
+                session.add(
+                    FocusSessionPolicyAudit(
+                        focus_session_id=focus_id,
+                        sequence_number=2,
+                        previous_policy_id=p2_id,
+                        new_policy_id=p2_id,
+                        reason="policy_updated_immediate_application",
+                    )
+                )
+
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(verify_engine) as session:
+                session.add(
+                    FocusSessionPolicyAudit(
+                        focus_session_id=focus_id,
+                        sequence_number=2,
+                        previous_policy_id=p1_id,
+                        new_policy_id=p2_id,
+                        reason="   ",
+                    )
+                )
+
+        # Parent FocusSession deletion is blocked by FK while audit row exists.
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(verify_engine) as session:
+                session.execute(text("DELETE FROM focus_sessions WHERE id = :fid"), {"fid": focus_id.hex})
+
+        verify_engine.dispose()
+
+        # Downgrade 0003 -> 0002 and verify audit table dropped, max constraints removed, index/rows intact.
+        command.downgrade(alembic_cfg, "-1")
+        downgraded_engine = build_engine(db_url)
+        with downgraded_engine.connect() as conn:
+            assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
+            assert conn.execute(text("PRAGMA foreign_key_check;")).fetchall() == []
+            assert (
+                MigrationContext.configure(conn).get_current_revision()
+                == "0002_wallet_tx_sign_invariant"
+            )
+            tables = set(
+                conn.execute(
+                    text("SELECT name FROM sqlite_master WHERE type = 'table'")
+                ).scalars().all()
+            )
+            assert "focus_session_policy_audits" not in tables
+            rp_ddl_down = conn.execute(
+                text(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'reward_policies'"
+                )
+            ).scalar_one()
+            assert "ck_reward_policies_ratio_num_max" not in rp_ddl_down
+            assert "ck_reward_policies_ratio_num" in rp_ddl_down
+            rp_indexes_down = dict(
+                conn.execute(
+                    text(
+                        "SELECT name, sql FROM sqlite_master "
+                        "WHERE type = 'index' AND tbl_name = 'reward_policies' AND sql IS NOT NULL"
+                    )
+                ).fetchall()
+            )
+            assert "WHERE is_active = 1" in rp_indexes_down["uq_reward_policies_single_active"]
+            assert conn.execute(text("SELECT COUNT(*) FROM reward_policies")).scalar_one() == 2
+        downgraded_engine.dispose()
+
+        # Re-upgrade cleanly to 0003 head.
+        command.upgrade(alembic_cfg, "head")
+        command.check(alembic_cfg)
+
+    def test_migration_0003_fails_clearly_on_invalid_historical_data_without_mutation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_path = tmp_path / "invalid_0003.db"
+        alembic_cfg, db_url = _make_alembic_config(db_path)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", db_url)
+
+        command.upgrade(alembic_cfg, "0002_wallet_tx_sign_invariant")
+        engine = build_engine(db_url)
+        bad_policy_id = uuid4()
+        with immediate_transaction(engine) as session:
+            # Raw insert bypassing ORM upper-bound CheckConstraint on 0002 schema.
+            session.execute(
+                text(
+                    "INSERT INTO reward_policies "
+                    "(id, earn_ratio_numerator, earn_ratio_denominator, max_balance_seconds, "
+                    "credit_expiry_seconds, min_earning_interval_seconds, is_active, created_at) "
+                    "VALUES (:id, 2, 1, :max_bal, 172800, 60, 1, '2026-12-19 10:00:00')"
+                ),
+                {"id": bad_policy_id.hex, "max_bal": POSTGRES_INT32_MAX + 1},
+            )
+        engine.dispose()
+
+        with pytest.raises(RuntimeError, match="0003_focus_policy_reassignment_audit.*2147483647"):
+            command.upgrade(alembic_cfg, "head")
+
+        check_engine = build_engine(db_url)
+        with check_engine.connect() as conn:
+            assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
+            assert (
+                MigrationContext.configure(conn).get_current_revision()
+                == "0002_wallet_tx_sign_invariant"
+            )
+            tables = set(
+                conn.execute(
+                    text("SELECT name FROM sqlite_master WHERE type = 'table'")
+                ).scalars().all()
+            )
+            assert "_alembic_tmp_reward_policies" not in tables
+            assert "focus_session_policy_audits" not in tables
+            row_bal = conn.execute(
+                text("SELECT max_balance_seconds FROM reward_policies WHERE id = :id"),
+                {"id": bad_policy_id.hex},
+            ).scalar_one()
+            assert row_bal == POSTGRES_INT32_MAX + 1
+        check_engine.dispose()
+
+    def test_migration_0003_rejects_offline_sql_generation_clearly(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import io
+
+        db_path = tmp_path / "offline_0003.db"
+        alembic_cfg, db_url = _make_alembic_config(db_path)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", db_url)
+
+        # Bring online DB to 0002 first, then test offline SQL generation from 0002 -> 0003.
+        command.upgrade(alembic_cfg, "0002_wallet_tx_sign_invariant")
+
+        output_buf = io.StringIO()
+        alembic_cfg.output_buffer = output_buf
+
+        with pytest.raises(
+            RuntimeError,
+            match="0003_focus_policy_reassignment_audit requires online execution.*validates existing reward_policies",
+        ):
+            command.upgrade(
+                alembic_cfg,
+                "0002_wallet_tx_sign_invariant:0003_focus_policy_reassignment_audit",
+                sql=True,
+            )
+
+        generated_sql = output_buf.getvalue()
+        assert "focus_session_policy_audits" not in generated_sql
+        assert "version_num='0003_focus_policy_reassignment_audit'" not in generated_sql

@@ -95,6 +95,11 @@ class FocusSession(Base):
         cascade="save-update, merge",
         order_by="FocusSessionReviewAudit.created_at",
     )
+    policy_audits: Mapped[list["FocusSessionPolicyAudit"]] = relationship(
+        back_populates="focus_session",
+        cascade="save-update, merge",
+        order_by="FocusSessionPolicyAudit.sequence_number",
+    )
 
 
 class FocusSessionSegment(Base):
@@ -167,3 +172,46 @@ class FocusSessionReviewAudit(Base):
     )
 
     focus_session: Mapped["FocusSession"] = relationship(back_populates="review_audits")
+
+
+class FocusSessionPolicyAudit(Base):
+    """Immutable append-only audit record for immediate policy reassignments."""
+
+    __tablename__ = "focus_session_policy_audits"
+    __table_args__ = (
+        CheckConstraint("sequence_number >= 1", name="ck_focus_policy_audits_sequence"),
+        CheckConstraint(
+            "previous_policy_id != new_policy_id",
+            name="ck_focus_policy_audits_distinct_policies",
+        ),
+        CheckConstraint(
+            "length(trim(reason)) >= 1",
+            name="ck_focus_policy_audits_reason_nonempty",
+        ),
+        UniqueConstraint(
+            "focus_session_id",
+            "sequence_number",
+            name="uq_focus_policy_audit_session_seq",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    focus_session_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("focus_sessions.id"), nullable=False
+    )
+    sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    previous_policy_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("reward_policies.id"), nullable=False
+    )
+    new_policy_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("reward_policies.id"), nullable=False
+    )
+    reason: Mapped[str] = mapped_column(String(64), nullable=False)
+    reassigned_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    focus_session: Mapped["FocusSession"] = relationship(back_populates="policy_audits")

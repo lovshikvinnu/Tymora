@@ -1,9 +1,9 @@
 # Tymora API Specification (v0.1 Approved)
 
-> **Status:** Approved Contract Specification (Milestone 1 + Milestone 2 Stages 1–3 Implemented)  
+> **Status:** Approved Contract Specification (Milestone 1 + Milestone 2 Stages 1–4 Implemented)  
 > **Base URL:** `http://127.0.0.1:8000/api/v1`  
 > **Content Type:** `application/json; charset=utf-8`  
-> **Note:** Currently implemented endpoints: `GET /api/v1/health`, `GET /api/v1/wallet`, and `GET /api/v1/wallet/transactions`. Remaining domain endpoints (`sessions`, `policy`, `entertainment-sessions`) will be implemented in subsequent stages after approval.
+> **Note:** Currently implemented endpoints: `GET /api/v1/health`, `GET /api/v1/wallet`, `GET /api/v1/wallet/transactions`, `GET /api/v1/policy`, and `PUT /api/v1/policy`. Remaining domain endpoints (`sessions`, `entertainment-sessions`) will be implemented in subsequent stages after approval.
 
 ---
 
@@ -13,7 +13,7 @@
 - Breaking changes after v1 stabilization require `/api/v2`.
 - OpenAPI docs are served locally at `/api/v1/docs` and `/api/v1/openapi.json`.
 - **Read-Only GET Guarantee:** `GET` endpoints **never** mutate wallet state or write `expire` ledger entries.
-- **Eventual Sync Readiness:** Responses return server UTC timestamps, UUIDs, and policy timestamps/IDs; mutating endpoints use `Idempotency-Key` so future clients can cache policies and recover safely from temporary disconnections.
+- **Eventual Sync Readiness:** Responses return server UTC timestamps, UUIDs, and policy timestamps/IDs so future clients can cache policies and recover safely from temporary disconnections; `Idempotency-Key` applies only to mutating endpoints explicitly listed in §3 and their individual endpoint contracts (explicitly excluding `PUT /api/v1/policy`, which does not require `Idempotency-Key` and uses identical-policy detection to return the existing active policy with zero database writes, no new policy row, no session reassignment, and no audit records when all five fields are unchanged).
 
 ---
 
@@ -225,7 +225,34 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
   - Once the 7-day cache expires or is unavailable, `wallet_service.earn_credits` / `earn_credits_in_tx` permanently protects **positive** earnings via `wallet_transactions`: same `(focus_session_id, idempotency_key)` replays `credited_seconds` from the ledger with `requested_reward_seconds: null` and `forfeited_seconds: null` (`replayed: true`), rather than fabricating unavailable historical request values.
   - Zero-credit earnings create no `wallet_transactions` or `credit_lots` rows; their replay protection relies on the 7-day `idempotency_records` cache and, in Stage 5, terminal `focus_sessions` state persisted atomically in the same transaction.
 
-- `GET /api/v1/policy` & `PUT /api/v1/policy` *(Pending Stage 4)*: View or create a new active reward policy version (`PUT` requires `X-Tymora-Request`).
+### 6.3 Policy (`Implemented in Stage 4`)
+
+- **`GET /api/v1/policy`** *(Implemented in Stage 4)*: Strictly read-only retrieval of the single active `RewardPolicy`. Returns `500 INTERNAL_ERROR` (and logs the integrity error) if zero or multiple active policies exist. Performs zero database writes, expiry materializations, or idempotency pruning.
+- **`PUT /api/v1/policy`** *(Implemented in Stage 4; requires `X-Tymora-Request` and localhost security checks)*: Full-replacement payload (`extra="forbid"`, `StrictInt` rejecting booleans/floats/strings):
+  - `earn_ratio_numerator`: `1 .. 2,147,483,647`
+  - `earn_ratio_denominator`: `1 .. 2,147,483,647`
+  - `max_balance_seconds`: `60 .. 2,147,483,647`
+  - `credit_expiry_seconds`: `60 .. 2,147,483,647`
+  - `min_earning_interval_seconds`: `1 .. 2,147,483,647` *(historically named column representing the minimum cumulative active focus duration threshold in seconds required to earn credits)*
+- **Owner-Approved Versioning & Reassignment Rules:**
+  - **Identical submission (`Q3`):** If all five fields match the current active policy, returns `200 OK` with the existing policy and performs zero database writes.
+  - **Changed submission (`Q1`, `Q2`, `Q4`):** Inside `BEGIN IMMEDIATE`, atomically deactivates the old policy, inserts the new active policy, immediately reassigns all non-terminal focus sessions (`active`, `paused`, `needs_review`) to the new policy ID, and appends a `focus_session_policy_audits` row per reassigned session with a contiguous per-session `sequence_number` (`MAX(sequence_number) + 1` or `1`, ordered by `sequence_number ASC`).
+  - **Historical & Wallet Preservation:** Terminal focus sessions (`completed`, `cancelled`), existing `wallet_transactions`, existing `credit_lots`, live wallet balance, and lot `expires_at` timestamps remain untouched. Lowering `max_balance_seconds` below live wallet balance is allowed without forfeiting existing credits; new earnings clamp to headroom.
+
+#### Example `GET /api/v1/policy` & `PUT /api/v1/policy` Response (`200 OK`)
+
+```json
+{
+  "id": "b1111111-2222-4333-8444-555555555555",
+  "earn_ratio_numerator": 2,
+  "earn_ratio_denominator": 1,
+  "max_balance_seconds": 10800,
+  "credit_expiry_seconds": 172800,
+  "min_earning_interval_seconds": 60,
+  "is_active": true,
+  "created_at": "2026-12-19T12:00:00Z"
+}
+```
 
 ---
 

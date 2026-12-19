@@ -4,6 +4,47 @@
 
 ---
 
+## Run #12 — Milestone 2 Stage 4 Verification (`2026-12-19`, Local)
+
+- **Branch / Interpreter:** `feat/005-milestone2-stage4-reward-policy` · Python `3.12.13` (`.venv`) · **Execution Environment:** Local only (no GitHub Actions CI checks configured on repository).
+- **Commands Executed:**
+  ```powershell
+  cd backend
+  ..\.venv\Scripts\pytest.exe -v tests/test_reward_engine.py
+  ..\.venv\Scripts\pytest.exe -v tests/test_policy.py
+  ..\.venv\Scripts\pytest.exe -v tests/test_database.py
+  ..\.venv\Scripts\pytest.exe -v
+  ..\.venv\Scripts\pip.exe check
+  # Temporary SQLite DB online Alembic upgrade/check/downgrade/re-upgrade (cleaned up afterward):
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe downgrade -1
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ```
+- **Outcome:**
+  - Focused reward calculator suite (`tests/test_reward_engine.py`): **40 passed, 0 failed** (`0` warnings) in `0.29s`.
+  - Focused policy service/API/concurrency suite (`tests/test_policy.py`): **34 passed, 0 failed** (`69` expected warnings) in `3.30s`.
+  - Focused database & Migration `0003` suite (`tests/test_database.py`): **16 passed, 0 failed** (`36` expected warnings) in `1.57s`.
+  - Complete backend suite (`pytest -v`): **207 passed, 0 failed** (`195` expected warnings) in `8.93s`:
+    - `tests/test_core.py`: **36 passed**
+    - `tests/test_database.py`: **16 passed**
+    - `tests/test_idempotency.py`: **16 passed**
+    - `tests/test_lifespan_and_dependencies.py`: **11 passed**
+    - `tests/test_policy.py`: **34 passed**
+    - `tests/test_reward_engine.py`: **40 passed**
+    - `tests/test_security.py`: **22 passed**
+    - `tests/test_wallet.py`: **32 passed**
+- **Dependency & Migration Verification (Local):**
+  - `..\.venv\Scripts\pip.exe check` → `No broken requirements found.` (`exit 0`).
+  - Temporary SQLite DB `..\.venv\Scripts\alembic.exe upgrade head` (`89e152c6d99e` -> `0002_wallet_tx_sign_invariant` -> `0003_focus_policy_reassignment_audit`) → `check` → `downgrade -1` (`0003` -> `0002`) → `upgrade head` (`0002` -> `0003`) → `check` → `No new upgrade operations detected.` (`exit 0` on all 5 Alembic commands).
+- **Warnings (`195` expected in full `pytest -v`, non-blocking):**
+  - `1` × `StarletteDeprecationWarning` (`fastapi/testclient.py:1`: `httpx` vs `httpx2`).
+  - `184` × `SAWarning` (`contextlib.py:144`: `92` × `uq_entertainment_sessions_single_open` and `92` × `uq_focus_sessions_single_open` skipped reflection across test DB fixtures).
+  - `6` × `SAWarning` (`migrations/env.py:98`) and `4` × `UserWarning` (`alembic/ddl/impl.py:859`) during `alembic check` inside Migration/alembic DB tests.
+
+---
+
 ## Run #11 — PR #4 Transaction-Boundary UUIDv4 Validation Fix (`2026-12-19`, Local)
 
 - **Branch / Interpreter:** `feat/004-milestone2-stage3-wallet-ledger` · Python `3.12.13` (`.venv`) · **Execution Environment:** Local only (no GitHub Actions CI checks configured on repository).
