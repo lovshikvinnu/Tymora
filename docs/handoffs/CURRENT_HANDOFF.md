@@ -1,9 +1,10 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-19  
-**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Stage 3 Corrections Complete (Awaiting Fresh Architecture Review)**  
-**Git Branch & PR:** `feat/004-milestone2-stage3-wallet-ledger` · **PR #4** (`OPEN`, unmerged, targeting `main` at `e14a5dc9f8a1d25c8edfeb63e776c30ea14ca957bcf822098604555cfc1bbf77`)  
-**Stage 4 Authorization:** **Not authorized** — wait for fresh architecture review and approval of PR #4 before starting Stage 4.
+**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Stage 3 Merged; Stage 4 Architecture Decisions Q1–Q4 & Portable Bounds OWNER APPROVED (Three Final Review Corrections Addressed in PR #5; Pending Clearance & Implementation Authorization)**  
+**Latest Verified `main` Commit:** `788a98f162719931a8bfe61305050bc14f6252c75e9f84eb7e7724036076d283` (Stage 3 PR #4 merged)  
+**Active Proposal Branch:** `docs/005-milestone2-stage4-architecture` (**PR #5**, documentation-only PR into `main`, open and unmerged)  
+**Stage 4 Implementation Authorization:** **Pending** — PR #5 remains open and unmerged; Stage 4 implementation begins only after final architecture clearance and explicit authorization.
 
 ---
 
@@ -20,46 +21,46 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 - **Milestone 2 Staged Implementation Sequence:**
   1. **Stage 1 (Merged at `3843e94`):** Synchronous SQLite driver hardening, `FocusSession.review_audits` `delete-orphan` removal, `env.py` SQLite FK migration lifecycle, and online-only Migration `0002_wallet_tx_sign_invariant`.
   2. **Stage 2 (Merged at `e14a5dc`):** FastAPI `lifespan`, `app.state` DB dependencies (`dependencies.py`), atomic default `RewardPolicy` startup bootstrap (`BEGIN IMMEDIATE`), and reusable transaction-scoped 7-day `IdempotencyRecord` infrastructure.
-  3. **Stage 3 (Implemented on `feat/004-milestone2-stage3-wallet-ledger` / PR #4 — awaiting fresh architecture review; not approved/merged):** Wallet repositories, write-path overdue lot expiry materialization (`created_at = lot.expires_at` + positive `WalletAllocation`), atomic earning (`earn_credits` / `earn_credits_in_tx`) with policy provenance & permanent positive-earning ledger idempotency, and strictly read-only `GET /api/v1/wallet` + `GET /api/v1/wallet/transactions`.
-  4. **Stage 4 (Not yet authorized):** Pure reward calculator + `GET`/`PUT /api/v1/policy`.
-  5. **Stage 5 (Not yet authorized):** Focus lifecycle (`POST/GET /sessions*`, `pause`, `resume`, `complete`, `cancel`, `review`), `>14,400s` commit-before-409 `needs_review`, startup recovery, `ADR-010` mutual exclusion, and terminal zero-credit completion protection.
+  3. **Stage 3 (Merged at `788a98f` via PR #4):** Wallet repositories (`wallet_repository.py`), write-path overdue lot expiry materialization (`materialize_expired_lots`), atomic earning (`earn_credits` / `earn_credits_in_tx`) with pre-transaction UUIDv4 validation, policy provenance & permanent positive-earning ledger idempotency, and strictly read-only `GET /api/v1/wallet` + `GET /api/v1/wallet/transactions`.
+  4. **Stage 4 (Q1–Q4 & Portable Policy Bounds OWNER APPROVED; Three Final Review Corrections Addressed in PR #5 — Implementation Authorization Pending):** Pure reward calculator (`FEAT-004`), `GET`/`PUT /api/v1/policy`, immediate non-terminal session reassignment, `focus_session_policy_audits` with per-session monotonic `sequence_number`, and portable 32-bit policy bounds (`Migration 0003`) specified in [MILESTONE_2_STAGE_4_ARCHITECTURE.md](../planning/MILESTONE_2_STAGE_4_ARCHITECTURE.md).
+  5. **Stage 5 (Not yet authorized):** Focus lifecycle (`POST/GET /sessions*`, `pause`, `resume`, `complete`, `cancel`, `review`), `>14,400s` commit-before-409 `needs_review`, startup recovery, `ADR-010` mutual exclusion, terminal zero-credit completion protection, and `0..2,147,483,647` persisted focus-duration enforcement.
   6. **Stage 6 (Not yet authorized):** Full regression suite, security & migration checks, and complete documentation update.
 
 ---
 
-## 3. Stage 3 Implementation & PR #4 Review Corrections
+## 3. Approved Stage 4 Architecture Summary & Final Review Corrections (`docs/planning/MILESTONE_2_STAGE_4_ARCHITECTURE.md`)
 
-- **UUIDv4 Service-Boundary Validation (`ids.py`, `idempotency_service.py`, `wallet_service.py`):** Added `parse_uuidv4()` (reusing `parse_uuid()`) and shared `_validate_earning_ids(focus_session_id, policy_id)` helper used by both `earn_credits()` (before entering `immediate_transaction(engine)`) and `earn_credits_in_tx()` (before any repository lookup), raising `422 VALIDATION_ERROR` for malformed or non-v4 UUIDs while preserving `404 SESSION_NOT_FOUND` / `404 POLICY_NOT_FOUND` for nonexistent valid UUIDv4s.
-- **Permanent Ledger Replay Contract (`wallet_service.py`):** `EarnCreditsResult` keeps `credited_seconds` from the persisted `WalletTransaction` on permanent ledger-only replays (`replayed=True` after 7-day `idempotency_records` cache expiry) and explicitly sets `requested_reward_seconds = None` and `forfeited_seconds = None` so unavailable historical inputs are never fabricated or mismatched against retried arguments. First-time earnings preserve integer `requested_reward_seconds` and `forfeited_seconds`, and Stage 5 cached responses preserve the original payload within the 7-day cache window.
-- **Zero-Credit Permanent Idempotency Boundary (Documented, Behavior Unchanged):** Permanent ledger-based earning idempotency applies only to positive earnings. Zero-credit earning operations intentionally do not create zero-value `wallet_transactions` or `credit_lots` rows; their replay protection depends on the 7-day `idempotency_records` cache until **Stage 5** makes focus-session completion terminal and persists completion/idempotency state atomically in the same transaction.
-- **`CreditLotResponse` Alignment (`schemas/wallet.py`):** Removed the redundant `status` field from `CreditLotResponse` (`GET /api/v1/wallet` returns only active, unexpired, positive-balance lots), leaving `CreditLot.status` unchanged in the database and internal lifecycle logic.
-- **Database Migrations:** **No schema migrations were added or modified** in Stage 3 or in these review corrections.
+All four design decisions and portable policy bounds are **OWNER APPROVED**, and the three final architecture review corrections have been incorporated into PR #5:
+- **Q1 (Option A — OWNER APPROVED):** Inside `BEGIN IMMEDIATE`, `PUT /api/v1/policy` immediately reassigns all non-terminal focus sessions (`active`, `paused`, `needs_review`) to the newly active policy ID; `completed`/`cancelled` sessions retain historical `policy_id`; existing `wallet_transactions`, `credit_lots`, balances, and `expires_at` remain untouched; new sessions use the new active policy.
+- **Q2 (Option 2A — OWNER APPROVED):** Lowering `max_balance_seconds` below live wallet balance is allowed; existing credits remain spendable with unchanged expiry; Stage 3 `earn_credits_in_tx` clamps new rewards to `headroom`; `PUT /policy` never materializes expired lots or writes ledger entries; dashboard warning deferred to `FEAT-007`.
+- **Q3 (Option 3A — OWNER APPROVED):** Identical `PUT /api/v1/policy` submissions return `200 OK` with the existing active policy and perform zero DB writes (no new policy row, no session reassignment, no audit records).
+- **Q4 (Option 4A — OWNER APPROVED, Revised with Chronological Sequence):** Add append-only `focus_session_policy_audits` via Alembic Migration `0003_focus_policy_reassignment_audit`, adding per-session positive `sequence_number` (`CHECK (sequence_number >= 1)` + `UNIQUE (focus_session_id, sequence_number)`) allocated inside `BEGIN IMMEDIATE` as `MAX(sequence_number) + 1` (or `1`), and retrieved via `ORDER BY sequence_number ASC` (never timestamps or random UUIDs).
+- **Portable 32-Bit Policy Integer Bounds (OWNER APPROVED, Typo Fixed):** Enforce `<= 2,147,483,647` (alongside `>= 1` / `>= 60` lower bounds and strict non-boolean `int` validation) across `PolicyUpdateRequest`, `policy_service`, `reward_service`, `RewardPolicy` ORM `CheckConstraint`s (via shared `POSTGRES_INT32_MAX`), and self-contained Migration `0003` (which freezes its own `2147483647` bound without importing runtime constants; fixed §7.1 typo to `2,147,483,647` / `2_147_483_647`).
+- **Focus Duration Portability Clarification:** Pure `calculate_reward()` accepts arbitrary non-negative Python `int`s as a pure mathematical function (and `raw_reward_seconds` is clamped by `policy.max_balance_seconds <= 2,147,483,647` in Stage 3 `earn_credits_in_tx()`), while Stage 5 must enforce the database-portable `0 <= value <= 2,147,483,647` range at service boundaries and via a separately reviewed Stage 5 migration on `FocusSession.total_active_seconds`, `FocusSessionSegment.duration_seconds` (preserving `NULL` for open segments and bounding non-`NULL` values only), `FocusSessionReviewAudit.raw_elapsed_seconds`, and `FocusSessionReviewAudit.approved_active_seconds`.
 
 ---
 
-## 4. Verification Results (Local Execution Only — No GitHub CI Configured)
+## 4. Stage 3 Merged Verification Baseline (on `main` at `788a98f`)
 
-- **Focused Wallet Suite (`..\.venv\Scripts\pytest.exe -v tests/test_wallet.py`):** **32 passed, 0 failed** (`65` expected warnings) in `3.67s`.
-- **Full Backend Suite (`..\.venv\Scripts\pytest.exe -v`):** **130 passed, 0 failed** (`119` expected warnings) in `6.02s` (`test_core.py`: 36, `test_database.py`: 13, `test_idempotency.py`: 16, `test_lifespan_and_dependencies.py`: 11, `test_security.py`: 22, `test_wallet.py`: 32).
-- **Dependency Check (`..\.venv\Scripts\pip.exe check`):** `No broken requirements found.` (`exit 0`).
-- **Alembic Check (temporary SQLite DB):** `alembic upgrade head` & `alembic check` → `No new upgrade operations detected.` (`exit 0`).
+- **Focused Wallet Suite (`tests/test_wallet.py`):** `32 passed, 0 failed` (`65` expected warnings) in `3.67s` (local).
+- **Full Backend Suite (`pytest -v`):** `130 passed, 0 failed` (`119` expected warnings) in `6.02s` (local; no GitHub Actions CI configured).
+- **Dependency & Alembic Checks:** `pip check` clean (`exit 0`); `alembic upgrade head` & `alembic check` → `No new upgrade operations detected.` (`exit 0`).
 
 ---
 
 ## 5. Relevant File Paths
 
-- Wallet API & Schemas: [wallet.py](../../backend/app/api/v1/wallet.py) · [router.py](../../backend/app/api/v1/router.py) · [wallet.py](../../backend/app/schemas/wallet.py)
-- Wallet Service & Repos: [wallet_service.py](../../backend/app/services/wallet_service.py) · [wallet_repository.py](../../backend/app/repositories/wallet_repository.py) · [policy_repository.py](../../backend/app/repositories/policy_repository.py)
-- Core & Shared Helpers: [ids.py](../../backend/app/core/ids.py) · [time.py](../../backend/app/core/time.py) · [exceptions.py](../../backend/app/core/exceptions.py) · [idempotency_service.py](../../backend/app/services/idempotency_service.py)
-- Tests: [test_wallet.py](../../backend/tests/test_wallet.py) · [test_core.py](../../backend/tests/test_core.py) · [test_database.py](../../backend/tests/test_database.py) · [test_lifespan_and_dependencies.py](../../backend/tests/test_lifespan_and_dependencies.py) · [test_idempotency.py](../../backend/tests/test_idempotency.py) · [test_security.py](../../backend/tests/test_security.py)
-- Docs: [DATABASE.md](../database/DATABASE.md) · [API_SPEC.md](../api/API_SPEC.md) · [IMPLEMENTATION_STATUS.md](../implementation/IMPLEMENTATION_STATUS.md) · [FEATURE_LOG.md](../implementation/FEATURE_LOG.md) · [TEST_RESULTS.md](../testing/TEST_RESULTS.md) · [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md)
+- Stage 4 Proposal: [MILESTONE_2_STAGE_4_ARCHITECTURE.md](../planning/MILESTONE_2_STAGE_4_ARCHITECTURE.md)
+- Existing Policy & Wallet Code: [policy.py](../../backend/app/models/policy.py) · [focus.py](../../backend/app/models/focus.py) · [policy_repository.py](../../backend/app/repositories/policy_repository.py) · [policy_service.py](../../backend/app/services/policy_service.py) · [wallet_service.py](../../backend/app/services/wallet_service.py) · [wallet.py](../../backend/app/api/v1/wallet.py) · [wallet.py](../../backend/app/schemas/wallet.py)
+- Core, DB & Migrations: [exceptions.py](../../backend/app/core/exceptions.py) · [ids.py](../../backend/app/core/ids.py) · [time.py](../../backend/app/core/time.py) · [security.py](../../backend/app/core/security.py) · [session.py](../../backend/app/database/session.py) · [dependencies.py](../../backend/app/database/dependencies.py) · [env.py](../../backend/migrations/env.py)
+- Docs: [ADR-002](../adr/ADR-002-synchronous-sqlalchemy-sqlite-wal.md) · [ADR-003](../adr/ADR-003-ledger-credit-lots-and-fifo-expiry.md) · [ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md) · [API_SPEC.md](../api/API_SPEC.md) · [DATABASE.md](../database/DATABASE.md) · [FEATURE_BACKLOG.md](../planning/FEATURE_BACKLOG.md) · [IMPLEMENTATION_STATUS.md](../implementation/IMPLEMENTATION_STATUS.md) · [TEST_RESULTS.md](../testing/TEST_RESULTS.md) · [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md)
 
 ---
 
 ## 6. Known Issues
 
 - `ENV-001`: Host uses `py -V:Astral/CPython3.12.13` instead of `py -3.12`.
-- `DB-001`: Alembic emits expected reflection warnings for `uq_focus_sessions_single_open` and `uq_entertainment_sessions_single_open` (verified directly in `test_database.py`). Migration `0002` intentionally requires online execution (`--sql` rejected).
+- `DB-001`: Alembic emits expected reflection warnings for `uq_focus_sessions_single_open` and `uq_entertainment_sessions_single_open`. Migration `0002` intentionally requires online execution (`--sql` rejected).
 - `TEST-001`: `fastapi.testclient` emits `StarletteDeprecationWarning` for `httpx` vs `httpx2`.
 - `IMPL-002`: Permanent positive-earning ledger replay returns `requested_reward_seconds = null` and `forfeited_seconds = null` once the 7-day `idempotency_records` cache expires; zero-credit earnings create no permanent ledger rows and rely on the 7-day cache plus Stage 5 terminal `focus_sessions` state.
 - See [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md) for details.
@@ -68,5 +69,5 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 ## 7. Next Authorized Step
 
-**Await fresh architecture team review of PR #4 (`feat/004-milestone2-stage3-wallet-ledger`).**  
-Do not merge PR #4 and do not begin Stage 4 without explicit authorization.
+**Await final architecture clearance of PR #5 and explicit Stage 4 implementation authorization.**  
+Do not modify `backend/`, create Migration `0003`, merge PR #5, or begin Stage 4 implementation until explicitly authorized.
