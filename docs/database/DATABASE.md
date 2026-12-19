@@ -320,6 +320,8 @@ Immutable append-only ledger of all balance-affecting events.
 - `UNIQUE INDEX uq_wallet_tx_idempotency ON wallet_transactions (transaction_type, idempotency_key) WHERE idempotency_key IS NOT NULL`
 - `ix_wallet_transactions_created_at` on `(created_at DESC)`
 
+> **Required `FEAT-005` Sign Invariant (Not Yet Enforced in Milestone 1 Migration):** The Milestone 1 initial migration enforces `amount_seconds != 0`. When implementing `FEAT-005`, enforce the sign invariant by `transaction_type` (`earn` → `amount_seconds > 0`; `spend` → `amount_seconds < 0`; `expire` → `amount_seconds < 0`) via **both** a database `CHECK` constraint (`(transaction_type = 'earn' AND amount_seconds > 0) OR (transaction_type IN ('spend', 'expire') AND amount_seconds < 0)`) in a `FEAT-005` Alembic migration and service-layer validation.
+
 ---
 
 ### 3.8 `credit_lots`

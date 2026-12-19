@@ -63,13 +63,13 @@ All features follow Tymora's permanent documentation rules.
 ### `FEAT-005`: Ledger Wallet, Credit Lots, Expiry & Transaction History
 - **Priority:** `P0`
 - **Problem:** Store, expire, and audit entertainment credits reliably with earliest-expiring-first consumption.
-- **Functional Requirements:** `wallet_transactions`, `credit_lots` (`48h` / `172,800s` expiry), `wallet_allocations`, FIFO expiry spending, non-mutating `GET /api/v1/wallet`, paginated `/api/v1/wallet/transactions`, `409` on insufficient balance or idempotency payload mismatch.
+- **Functional Requirements:** `wallet_transactions`, `credit_lots` (`48h` / `172,800s` expiry), `wallet_allocations`, FIFO expiry spending, non-mutating `GET /api/v1/wallet`, paginated `/api/v1/wallet/transactions`, `409` on insufficient balance or idempotency payload mismatch. **Transaction Sign Invariant:** `earn` must have positive `amount_seconds` (`> 0`), while `spend` and `expire` must have negative `amount_seconds` (`< 0`).
 - **Technical Design:** [DATABASE.md](../database/DATABASE.md), [ADR-003](../adr/ADR-003-ledger-credit-lots-and-fifo-expiry.md).
 - **Dependencies:** `FEAT-001`, `FEAT-004`.
-- **Implementation Tasks:** Ledger/lot/allocation models & repos, atomic write-path expiry materialization, read-only wallet queries.
-- **API & Database Changes:** `wallet_transactions`, `credit_lots`, `wallet_allocations`, `idempotency_records`, `/api/v1/wallet*`.
-- **Testing Requirements:** Multi-lot FIFO deduction, 48h boundary expiry, zero DB writes on `GET`, `409` idempotency conflicts.
-- **Acceptance Criteria:** Ledger sum equals active unexpired lot sum; wallet balance never negative.
+- **Implementation Tasks:** Ledger/lot/allocation models & repos, atomic write-path expiry materialization, read-only wallet queries; enforce sign invariant via both a database `CHECK` constraint (`(transaction_type = 'earn' AND amount_seconds > 0) OR (transaction_type IN ('spend', 'expire') AND amount_seconds < 0)`) and service-level validation (with an Alembic migration during `FEAT-005`).
+- **API & Database Changes:** `wallet_transactions` (add type-specific sign `CHECK` constraint in `FEAT-005` migration), `credit_lots`, `wallet_allocations`, `idempotency_records`, `/api/v1/wallet*`.
+- **Testing Requirements:** Multi-lot FIFO deduction, 48h boundary expiry, zero DB writes on `GET`, `409` idempotency conflicts, sign-invariant rejection tests (`earn <= 0`, `spend >= 0`, `expire >= 0`) at both DB and service layers.
+- **Acceptance Criteria:** Ledger sum equals active unexpired lot sum; wallet balance never negative; `earn` always positive and `spend`/`expire` always negative.
 - **Implementation Status:** `Approved` *(not started)*
 - **Known Limitations:** None.
 

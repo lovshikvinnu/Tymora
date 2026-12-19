@@ -6,6 +6,8 @@ from urllib.parse import urlparse
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _VALID_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
@@ -65,8 +67,21 @@ class Settings(BaseSettings):
     @classmethod
     def validate_database_url(cls, value: str) -> str:
         cleaned = value.strip()
-        if not cleaned or "://" not in cleaned:
-            raise ValueError("TYMORA_DATABASE_URL must be a valid SQLAlchemy URL.")
+        if not cleaned:
+            raise ValueError("TYMORA_DATABASE_URL must not be empty.")
+        try:
+            parsed = make_url(cleaned)
+        except (ArgumentError, ValueError) as exc:
+            raise ValueError(
+                f"TYMORA_DATABASE_URL is not a valid SQLAlchemy URL: {cleaned!r}."
+            ) from exc
+
+        if not parsed.drivername:
+            raise ValueError("TYMORA_DATABASE_URL must specify a database driver.")
+        if parsed.get_backend_name() == "sqlite" and not parsed.database:
+            raise ValueError(
+                "TYMORA_DATABASE_URL for SQLite must include a database path or ':memory:'."
+            )
         return cleaned
 
     @field_validator("cors_origins", mode="before")

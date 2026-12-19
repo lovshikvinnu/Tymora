@@ -16,6 +16,7 @@
   - Maximum wallet balance: `10,800` seconds (`180` minutes); excess credits forfeited at grant time.
 - **FR-07 (Credit Ledger & Expiry):**
   - Ledger-derived wallet balance using `wallet_transactions`, `credit_lots`, and `wallet_allocations`.
+  - Transaction sign invariant (to be enforced in DB `CHECK` constraint and service validation in `FEAT-005`): `earn` transactions always carry positive `amount_seconds`, while `spend` and `expire` transactions always carry negative `amount_seconds`.
   - `48`-hour (`172,800`s) credit expiry; earliest-expiring-first spending; expired lots cannot be consumed.
 - **FR-08 (Timed Entertainment Sessions & Overdraft):**
   - Only one non-terminal entertainment session (`active` or `paused`) may exist at a time.

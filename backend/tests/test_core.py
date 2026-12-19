@@ -52,7 +52,30 @@ class TestSettings:
         with pytest.raises(ValidationError):
             Settings(_env_file=None, log_level=bad_level)
 
-    @pytest.mark.parametrize("bad_url", ["", "not_a_url"])
+    @pytest.mark.parametrize(
+        "valid_url",
+        [
+            "sqlite:///./data/tymora.db",
+            "sqlite:///:memory:",
+            "sqlite:///C:/temp/tymora.db",
+        ],
+    )
+    def test_accepts_valid_sqlite_database_urls_without_rewriting(self, valid_url: str) -> None:
+        settings = Settings(_env_file=None, database_url=valid_url)
+        assert settings.database_url == valid_url
+
+    @pytest.mark.parametrize(
+        "bad_url",
+        [
+            "",
+            "   ",
+            "not_a_url",
+            "://missing_driver",
+            "sqlite://",
+            "sqlite:///",
+            "postgresql://user:pass@localhost:notaport/db",
+        ],
+    )
     def test_rejects_invalid_database_url(self, bad_url: str) -> None:
         with pytest.raises(ValidationError):
             Settings(_env_file=None, database_url=bad_url)

@@ -7,6 +7,9 @@ All notable user-facing changes to **Tymora** will be documented in this file.
 ## [Unreleased] — v0.1 Development
 
 ### Security & Architecture Review Corrections
+- Strengthened `TYMORA_DATABASE_URL` validation in `backend/app/core/config.py` using `sqlalchemy.engine.make_url` to reject malformed or driverless URLs while preserving valid SQLite URLs without rewriting.
+- Documented the `wallet_transactions` type-specific sign invariant (`earn > 0`, `spend < 0`, `expire < 0`) as a required `FEAT-005` database `CHECK` constraint and service validation.
+- Synchronized repository status documentation (`main` set as GitHub default branch, PR `#1` open) and expanded unit test suite to `57` passing tests.
 - Hardened `LocalhostSecurityMiddleware` to deny-by-default HTTP method handling: only `GET`, `HEAD`, and `OPTIONS` are treated as safe; all other HTTP methods enforce browser-origin/CSRF or trusted-local-service checks first (`403`) and reject unsupported methods with `405 Method Not Allowed`.
 - Added `HEAD` support to `/api/v1/health` and expanded security regression tests (`49` tests total).
 - Explicitly documented `BEGIN IMMEDIATE` atomicity and TOCTOU race prevention for future `start` and `resume` mutual exclusion in `ADR-010`, `ARCHITECTURE.md`, and `DATA_FLOW.md`.

@@ -33,6 +33,7 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
   - `48h` (`172,800`s) expiry boundary; expired lots cannot be spent.
   - `GET /api/v1/wallet` and `GET /api/v1/wallet/transactions` execute zero DB writes.
   - `Idempotency-Key` replay returns cached response; mismatched payload returns `HTTP 409`.
+  - Sign invariant enforcement (DB `CHECK` constraint + service validation): `earn` requires `amount_seconds > 0`; `spend` and `expire` require `amount_seconds < 0`.
 - **Timed Entertainment Sessions (`FEAT-006`):**
   - Single non-terminal entertainment session (`active` or `paused`) enforced (`HTTP 409`).
   - `start` with `0` available unexpired credits returns `HTTP 409`.

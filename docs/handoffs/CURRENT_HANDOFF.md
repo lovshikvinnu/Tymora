@@ -1,8 +1,8 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-19  
-**Current Development Phase:** Tymora `v0.1` — Milestone 1 (`FEAT-001` + `FEAT-002`) Complete on `feat/001-backend-foundation` (Awaiting Architecture Review)  
-**Git Branch:** `feat/001-backend-foundation` (do not merge into `main` without architecture approval)
+**Current Development Phase:** Tymora `v0.1` — Milestone 1 (`FEAT-001` + `FEAT-002`) PR #1 Review Corrections on `feat/001-backend-foundation` (Awaiting Formal PR Approval)  
+**Git Branch:** `feat/001-backend-foundation` (PR #1 open into `main`; do not merge without architecture approval)
 
 ---
 
@@ -31,7 +31,7 @@ All v0.1 decisions are recorded in [docs/adr/](../adr/README.md) (`ADR-001` thro
 - **Python 3.12 Environment:** Created `.venv` via `py -V:Astral/CPython3.12.13 -m venv .venv` (`Python 3.12.13`), installed and verified all packages (`pip check`), and pinned exact versions in `backend/requirements.txt` and `backend/requirements-dev.txt`.
 - **Backend Core & Security (`backend/app/core/`, `api/v1/`, `main.py`):** Implemented typed `Settings`, UTC utilities, UUID utilities, UTC logging, JSON error handlers, FastAPI `create_app()` factory, `GET`/`HEAD` `/api/v1/health`, and deny-by-default `LocalhostSecurityMiddleware` (`403` CSRF/Host/Origin/Sec-Fetch-Site, `405` unsupported methods) + `CORSMiddleware`.
 - **Database & Schema (`backend/app/database/`, `models/`, `migrations/`):** Implemented synchronous SQLAlchemy 2.x SQLite engine (`WAL`, `foreign_keys = ON`, `busy_timeout = 5000`, `BEGIN IMMEDIATE` via `immediate_transaction()`), all 10 v0.1 ORM models, and initial Alembic migration `89e152c6d99e_initial_v0_1_schema`.
-- **Tests:** Created `backend/tests/test_core.py`, `test_security.py`, `test_database.py` (**49 passed, 0 failed**), verified live `uvicorn` `/api/v1/health` response (`200 OK`), and verified Alembic `upgrade`/`check`/`downgrade`.
+- **Tests:** Created `backend/tests/test_core.py`, `test_security.py`, `test_database.py` (**57 passed, 0 failed**), verified live `uvicorn` `/api/v1/health` response (`200 OK`), and verified Alembic `upgrade`/`check`/`downgrade`.
 
 ---
 
@@ -78,7 +78,7 @@ $env:TYMORA_DATABASE_URL="sqlite:///./data/tymora.db"
 
 ## 7. Known Issues
 
-- Git remote `origin` (`SHA-256`) currently has `feat/001-backend-foundation` pushed (`main` at `a3cc621` is local-only and awaiting approval to push and restore as GitHub default branch; `GIT-001`).
+- GitHub repository uses `object-format=sha256`; `origin/main` (`a3cc621`) is pushed and configured as the GitHub default branch, and PR `#1` (`feat/001-backend-foundation` → `main`) is open for review (`GIT-001`).
 - Host uses `py -V:Astral/CPython3.12.13` instead of `py -3.12` (`ENV-001`).
 - Alembic emits expression-index reflection warnings for `uq_focus_sessions_single_open` and `uq_entertainment_sessions_single_open` (`DB-001`, directly tested in `test_database.py`).
 - Starlette emits a deprecation warning for `httpx` vs `httpx2` in `TestClient` (`TEST-001`).

@@ -4,6 +4,18 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 1 — PR #1 Review Corrections (URL Validation, Sign Invariant Spec & Repo Status) (2026-12-19)
+
+- **Branch:** `feat/001-backend-foundation` (PR `#1` open into `main`)
+- **What Was Implemented:**
+  - Replaced basic `"://" in value` check in `backend/app/core/config.py` with `sqlalchemy.engine.make_url` parsing + SQLite database-path check (preserving user-provided valid SQLite URLs unchanged).
+  - Added 8 new unit tests in `backend/tests/test_core.py` (3 valid SQLite URLs preserved verbatim + 5 additional malformed/empty-SQLite URL rejections).
+  - Documented the `wallet_transactions` sign invariant (`earn > 0`, `spend < 0`, `expire < 0`) for `FEAT-005` across `FEATURE_BACKLOG.md`, `DATABASE.md`, `REQUIREMENTS.md`, and `TEST_PLAN.md` (without modifying Milestone 1 schema/migrations).
+  - Updated `KNOWN_ISSUES.md` and `CURRENT_HANDOFF.md` to reflect `origin/main` as pushed and configured as GitHub's default branch, and PR `#1` open for review.
+- **Tests & Checks Executed:** `pytest -v` → **57 passed, 0 failed** (5 warnings) in `2.34s`; `pip check` → `No broken requirements found.`; Alembic `upgrade head`, `check`, `downgrade base`, and `upgrade head` all exited `0`; Markdown links verified across 38 files (`0` broken).
+
+---
+
 ## Milestone 1 — Review Corrections (Security Hardening & ADR-010 Concurrency Spec) (2026-12-19)
 
 - **Branch:** `feat/001-backend-foundation`

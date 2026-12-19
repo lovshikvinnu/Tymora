@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-19  
 **Current Release Target:** Tymora v0.1 (`Unreleased`)  
-**Current Phase:** Milestone 1 (`FEAT-001` + `FEAT-002`) Implemented & Tested on `feat/001-backend-foundation` (Awaiting Architecture Review)
+**Current Phase:** Milestone 1 (`FEAT-001` + `FEAT-002`) — PR #1 Review Corrections Complete on `feat/001-backend-foundation` (Awaiting Formal Approval)
 
 ---
 
@@ -18,7 +18,7 @@
 
 | Area / Feature | Backlog ID | Decision Status | Implementation Status | Test Status | Release Status | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| Backend Core (`config`, `time`, `ids`, `logging`, `exceptions`, `/api/v1/health`) | `FEAT-001` | Approved (`ADR-002`, `ADR-009`) | **Implemented** | **Tested** (22 unit tests + live uvicorn) | Unreleased | Python `3.12.13` venv + pinned `requirements*.txt` |
+| Backend Core (`config`, `time`, `ids`, `logging`, `exceptions`, `/api/v1/health`) | `FEAT-001` | Approved (`ADR-002`, `ADR-009`) | **Implemented** | **Tested** (30 unit tests + live uvicorn) | Unreleased | Python `3.12.13` venv + pinned `requirements*.txt` + `make_url` DB URL validation |
 | Database Foundation, 10 ORM Models & Initial Alembic Migration (`89e152c6d99e`) | `FEAT-001` | Approved (`ADR-002`–`008`) | **Implemented** | **Tested** (5 integration tests + `alembic check`) | Unreleased | Sync SQLAlchemy 2.x, `WAL`, `foreign_keys=ON`, `busy_timeout`, `BEGIN IMMEDIATE` |
 | Localhost Security & CSRF Middleware (`Host`, `Origin`, `Sec-Fetch-Site`, `X-Tymora-Request`, CORS, deny-by-default methods) | `FEAT-002` | Approved (`ADR-006`) | **Implemented** | **Tested** (22 API/security tests) | Unreleased | Browser vs non-browser local service separation; `405` on unsupported methods |
 | Focus Sessions, Segments & Audited Recovery Review | `FEAT-003` | Approved (`ADR-004`, `ADR-008`, `ADR-010`) | **Planned** | Not Run | Unreleased | ORM tables created in `FEAT-001`; service/repository/API endpoints not yet implemented |
