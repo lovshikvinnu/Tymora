@@ -4,6 +4,21 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 2 Stage 2 — Application Lifecycle, Database Dependencies, Policy Bootstrap & Idempotency Infrastructure (2026-12-19)
+
+- **Branch:** `feat/003-milestone2-stage2-app-lifecycle-idempotency` (branched from `main` at `3843e94088aa3591a1d0a719d9c923c96a6d4e096664eb4b31388de59032bf29`)
+- **Objective:** Implement FastAPI `lifespan`, `app.state`-backed database dependencies, atomic default `RewardPolicy` startup bootstrap, and reusable transaction-scoped 7-day idempotency infrastructure without starting Stage 3+ domain services or API routes.
+- **What Was Implemented:**
+  - `backend/app/database/dependencies.py`: Added `DatabaseStateError`, `get_db_engine`, `get_session_factory`, and `get_db_session` (closing sessions cleanly without auto-commit).
+  - `backend/app/main.py`: Added `_lifespan(application)` creating the SQLite engine at startup (zero import-time global engine), running `initialize_default_policy(engine)` inside `BEGIN IMMEDIATE`, storing `db_engine`, `db_session_factory`, and `default_policy_id` on `application.state`, and disposing the engine on shutdown or startup failure (no hidden Alembic/`create_all()` execution).
+  - `backend/app/repositories/policy_repository.py` & `backend/app/services/policy_service.py`: Implemented `initialize_default_policy()` handling empty table seed (`2/1`, `10800s`, `172800s`, `60s`), existing active preservation, inactive-only startup failure, corrupted multiple-active failure, and concurrent startup serialization via `BEGIN IMMEDIATE`.
+  - `backend/app/repositories/idempotency_repository.py` & `backend/app/services/idempotency_service.py`: Implemented UUIDv4 validation (`max 64`, rejecting padded/malformed/non-v4), canonical SHA-256 request hashing (`operation`, `target_resource_id`, normalized JSON payload), `prune_expired_records` (`expires_at <= now_utc` on write paths only), `lookup_cached_response` (`409 IDEMPOTENCY_KEY_CONFLICT` on mismatch), and `store_cached_response` (`expires_at = now_utc + 7 days`) all participating in caller-owned transactions.
+  - Tests: Added `backend/tests/test_lifespan_and_dependencies.py` (`11` tests) and `backend/tests/test_idempotency.py` (`16` tests).
+- **Tests & Checks Executed:** `pytest -v` → **98 passed, 0 failed** (`55` expected reflection/deprecation warnings) in `13.37s`.
+- **Remaining Work:** Await Stage 2 PR review, then proceed to Stage 3 (wallet repositories, expiry materialization, `WalletAllocation`, permanent earn key guard, and wallet read APIs).
+
+---
+
 ## Milestone 2 Stage 1 — PR #2 Review Correction (Online-Only Migration `0002` Guard) (2026-12-19)
 
 - **Branch:** `feat/002-milestone2-stage1-db-hardening` (PR `#2` open into `main`)

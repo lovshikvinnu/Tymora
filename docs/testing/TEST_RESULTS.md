@@ -4,6 +4,27 @@
 
 ---
 
+## Run #7 — Milestone 2 Stage 2 Lifespan, Dependencies, Policy Init & Idempotency Suite (`2026-12-19`)
+
+- **Branch / Interpreter:** `feat/003-milestone2-stage2-app-lifecycle-idempotency` · Python `3.12.13` (`.venv`)
+- **Command Executed:**
+  ```powershell
+  cd backend
+  ..\.venv\Scripts\pytest.exe -v
+  ```
+- **Outcome:** **98 passed, 0 failed** (55 warnings) in `13.37s`
+  - `tests/test_core.py`: **36 passed**
+  - `tests/test_database.py`: **13 passed**
+  - `tests/test_idempotency.py`: **16 passed** (UUIDv4 validation/normalization, invalid/padded/non-v4 rejections, deterministic SHA-256 payload/target/operation hashing, replay vs `409 IDEMPOTENCY_KEY_CONFLICT`, deterministic UTC 7-day boundary pruning on write paths only, and transaction rollback removing both business writes and `IdempotencyRecord`)
+  - `tests/test_lifespan_and_dependencies.py`: **11 passed** (lifespan engine creation/disposal on shutdown & unmigrated startup failure, multi-app isolation, default `RewardPolicy` empty seed/restart preservation/inactive-only failure/multi-active failure/4-thread concurrency/rollback, and `app.state` DB dependency reuse/teardown/missing-state checks)
+  - `tests/test_security.py`: **22 passed**
+- **Warnings (55 expected, non-blocking):**
+  - `1` × `StarletteDeprecationWarning` (`fastapi/testclient.py:1`): `httpx` vs `httpx2` notice from `starlette 1.11.1`.
+  - `46` × `SAWarning` (`contextlib.py:144`): `23` × `uq_entertainment_sessions_single_open` and `23` × `uq_focus_sessions_single_open` during SQLite `batch_alter_table` reflection across DB/lifespan/idempotency test fixtures (`10` in `test_database.py`, `3` in `test_idempotency.py`, `10` in `test_lifespan_and_dependencies.py`).
+  - `4` × `SAWarning` (`migrations/env.py:98`) and `4` × `UserWarning` (`alembic/ddl/impl.py:859`) during `alembic check`.
+
+---
+
 ## Run #6 — PR #2 Offline-Mode Guard Regression Suite (`2026-12-19`)
 
 - **Branch / Interpreter:** `feat/002-milestone2-stage1-db-hardening` · Python `3.12.13` (`.venv`)

@@ -15,7 +15,7 @@
 3. **Starlette `httpx` Deprecation Warning (`TEST-001`):**
    - `fastapi 0.168.3` / `starlette 1.11.1` emits `StarletteDeprecationWarning: Using httpx with starlette.testclient is deprecated; install httpx2 instead` when running `TestClient`. Tests run cleanly with `httpx==0.29.0`.
 4. **Domain Services & Dashboard Not Yet Implemented (`IMPL-001`):**
-   - Milestone 1 is merged and Milestone 2 Stage 1 implements DB driver hardening, ORM audit/sign updates, and Migration `0002` only. Domain services/APIs (`FEAT-003`, `FEAT-004`, `FEAT-005` earn/expiry/reads) remain pending in Milestone 2 Stages 2–6; FIFO spending (`FEAT-005`), `FEAT-006`, and `dashboard/` (`FEAT-007`) are deferred to Milestone 3+.
+   - Milestone 2 Stages 1–2 implement DB/migration hardening, FastAPI lifespan, `app.state` DB dependencies, startup default `RewardPolicy` initialization, and 7-day `idempotency_service` infrastructure only. Domain services/APIs (`FEAT-003`, `FEAT-004`, `FEAT-005` earn/expiry/reads + permanent ledger key check) remain pending in Milestone 2 Stages 3–6; FIFO spending (`FEAT-005`), `FEAT-006`, and `dashboard/` (`FEAT-007`) are deferred to Milestone 3+.
 5. **Git Repository Hash Format & Branch State (`GIT-001`):**
    - The GitHub repository uses `object-format=sha256`.
-   - `origin/main` is the default branch (PR `#1` merged at `c91e71a`). Milestone 2 Stage 1 work is isolated on `feat/002-milestone2-stage1-db-hardening`.
+   - `origin/main` is the default branch (PR `#1` merged at `c91e71a`; PR `#2` merged at `3843e94`). Milestone 2 Stage 2 work is isolated on `feat/003-milestone2-stage2-app-lifecycle-idempotency`.

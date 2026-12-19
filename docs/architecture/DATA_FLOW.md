@@ -97,3 +97,14 @@ Both `start` and `resume` operations must check for conflicts and apply session/
 1. `GET /api/v1/wallet` executes strictly inside a **read-only** query.
 2. It sums `credit_lots.remaining_seconds` where `status = 'active'` AND `expires_at > now_utc`.
 3. No `expire` rows are written and no `credit_lots` statuses are updated during any `GET` request.
+
+---
+
+## 5. Application Startup Lifespan & Idempotency Flows *(Implemented in Milestone 2 Stage 2)*
+
+1. **FastAPI Lifespan (`app/main.py`):**
+   - `create_app()` attaches no engine at module import time; `_lifespan()` builds one SQLAlchemy `Engine` via `build_engine()` during startup, calls `initialize_default_policy(engine)` inside `BEGIN IMMEDIATE`, creates `sessionmaker`, and stores `db_engine`, `db_session_factory`, and `default_policy_id` on `application.state`.
+   - Application startup does **not** run Alembic migrations or `Base.metadata.create_all()`; an unmigrated DB or invalid policy state (`total > 0` with zero active rows, or `> 1` active rows) fails startup cleanly and disposes the engine. On shutdown, `engine.dispose()` releases resources and clears `application.state`.
+2. **Idempotency Cache Flow (`idempotency_service.py`):**
+   - Keys must be UUIDv4 strings (`<= 64` chars, no whitespace padding). Fingerprints hash canonical JSON (`operation`, optional `target_resource_id`, normalized `payload`) via SHA-256.
+   - Inside a **caller-owned** `BEGIN IMMEDIATE` transaction (`immediate_transaction`), write endpoints prune expired cache rows (`expires_at <= now_utc`), look up `(operation, idempotency_key)` to replay or raise `409 IDEMPOTENCY_KEY_CONFLICT`, execute the domain write, and store the response (`expires_at = now_utc + 7 days`). Rolling back the caller transaction reverts both business writes and the cached idempotency record atomically. Read-only `GET` paths never prune idempotency rows.

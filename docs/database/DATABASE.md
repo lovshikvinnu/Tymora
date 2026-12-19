@@ -369,7 +369,10 @@ Audit bridge linking every `spend` or `expire` transaction to the `credit_lots` 
 
 ### 3.10 `idempotency_records`
 
-Stores completed mutation results keyed by `(operation, idempotency_key)`. Replaying the same key with a matching `request_hash` returns the cached response; replaying with a different `request_hash` returns `HTTP 409 Conflict`.
+Stores completed mutation results keyed by `(operation, idempotency_key)`. Replaying the same key with a matching `request_hash` returns the cached response; replaying with a different `request_hash` (changed payload or target resource) returns `HTTP 409 Conflict` (`IDEMPOTENCY_KEY_CONFLICT`).
+
+- **7-Day Cache Retention & Write-Path Pruning:** Records persist with `expires_at = now_utc + 7 days` and are pruned (`expires_at <= now_utc`) only inside write transactions—never during `GET` / read-only paths. Persistence shares the caller's `BEGIN IMMEDIATE` transaction so failed mutations roll back cached responses atomically.
+- **Permanent Ledger Key Protection (Stage 3):** Expiry of a 7-day `idempotency_records` cache entry does **not** free an earning key already recorded on `wallet_transactions.idempotency_key` (`uq_wallet_tx_idempotency`); Stage 3 wallet issuance will reject cross-session reuse with `409 IDEMPOTENCY_KEY_CONFLICT`.
 
 | Column | SQLAlchemy Type | SQLite Type | Constraints | Notes |
 | --- | --- | --- | --- | --- |

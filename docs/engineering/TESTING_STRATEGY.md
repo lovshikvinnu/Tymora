@@ -6,18 +6,17 @@
 
 ## 1. Test Pyramid (v0.1)
 
-1. **Unit Tests (`backend/tests/unit/`):**
-   - Reward calculation (`< 60s` → `0`, `>= 60s` exact active seconds × 2, `10,800s` max balance clamping).
-   - Integer-second segment math and earliest-expiring-first allocation logic.
-2. **Integration Tests (`backend/tests/integration/`):**
-   - Real SQLite database (`WAL`, `foreign_keys = ON`, `busy_timeout`, Alembic migrations).
-   - Focus sessions: `start`/`pause`/`resume`/`complete`/`cancel`, single non-terminal session (`409`), restart-with-open-segment & `> 4h` `needs_review` triggers, `paused` surviving restart, mandatory review note & `focus_session_review_audits` records.
-   - Timed entertainment sessions: single non-terminal session (`409`), `start` with `0` balance (`409`), `pause`/`resume` exclusion, no `cancel` endpoint, `stop` overdraft settlement (`overdraft_seconds`, non-negative wallet balance).
-   - Wallet ledger: multi-lot FIFO deduction, `48h` (`172,800s`) expiry, zero DB writes on `GET`, `409` idempotency payload mismatch.
-3. **Security Tests (`backend/tests/api/test_security.py`):**
-   - Spoofed `Host` (`403`), disallowed `Origin` (`403`), invalid `Sec-Fetch-Site` (`403`), missing `X-Tymora-Request` (`403`), CORS allowlist checks.
-4. **End-to-End & Frontend Tests:**
-   - Full workflow test (focus start → pause → resume → complete → wallet check → entertainment start → pause → resume → stop → ledger check) against local backend + `tsc --noEmit` + `npm run build` for `dashboard/`.
+Implemented backend suites under `backend/tests/` (`98` tests total as of Milestone 2 Stage 2):
+- `test_core.py` (`36`): Settings defaults/overrides, synchronous SQLite URL validation, UTC/UUID helpers.
+- `test_database.py` (`13`): SQLite `WAL`/`foreign_keys`/`busy_timeout` pragmas, `BEGIN IMMEDIATE` concurrency, constraints, Migration `0002` populated/invalid-data/offline checks, `env.py` FK lifecycle.
+- `test_lifespan_and_dependencies.py` (`11`): FastAPI lifespan engine lifecycle & disposal, `RewardPolicy` startup seeding & failure modes, `app.state` DB dependencies (`get_db_engine`, `get_session_factory`, `get_db_session`).
+- `test_idempotency.py` (`16`): UUIDv4 key validation, deterministic SHA-256 request fingerprinting, replay/conflict detection, 7-day boundary pruning, transaction rollback atomicity.
+- `test_security.py` (`22`): `Host`, `Origin`, `Sec-Fetch-Site`, `X-Tymora-Request` CSRF, deny-by-default methods (`405`), CORS, trusted local services.
+
+Upcoming v0.1 domain/E2E coverage (Milestone 2 Stages 3–6 & Milestones 3–4):
+1. **Reward & Wallet Services (Stages 3–4):** Reward math (`< 60s` → `0`, `>= 60s` × 2, `10,800s` cap clamping), write-path expiry materialization, policy versioning & cap guards.
+2. **Focus & Entertainment Lifecycle (Stage 5 & Milestone 3):** Segment accounting, restart/>4h recovery, review audits, overdraft settlement, `ADR-010` mutual exclusion.
+3. **End-to-End & Frontend Tests (Milestone 4):** Full workflow against local backend + `tsc --noEmit` + `npm run build` for `dashboard/`.
 
 ---
 
