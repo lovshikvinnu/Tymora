@@ -29,7 +29,7 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 ## 3. Stage 3 Implementation & PR #4 Review Corrections
 
-- **UUIDv4 Service-Boundary Validation (`ids.py`, `idempotency_service.py`, `wallet_service.py`):** Added `parse_uuidv4()` (reusing `parse_uuid()`) and applied it to both `focus_session_id` and `policy_id` at the entry of `earn_credits_in_tx()` prior to any database access (`422 VALIDATION_ERROR` for malformed or non-v4 UUIDs; valid UUIDv4s with nonexistent records continue returning `404 SESSION_NOT_FOUND` / `404 POLICY_NOT_FOUND`).
+- **UUIDv4 Service-Boundary Validation (`ids.py`, `idempotency_service.py`, `wallet_service.py`):** Added `parse_uuidv4()` (reusing `parse_uuid()`) and shared `_validate_earning_ids(focus_session_id, policy_id)` helper used by both `earn_credits()` (before entering `immediate_transaction(engine)`) and `earn_credits_in_tx()` (before any repository lookup), raising `422 VALIDATION_ERROR` for malformed or non-v4 UUIDs while preserving `404 SESSION_NOT_FOUND` / `404 POLICY_NOT_FOUND` for nonexistent valid UUIDv4s.
 - **Permanent Ledger Replay Contract (`wallet_service.py`):** `EarnCreditsResult` keeps `credited_seconds` from the persisted `WalletTransaction` on permanent ledger-only replays (`replayed=True` after 7-day `idempotency_records` cache expiry) and explicitly sets `requested_reward_seconds = None` and `forfeited_seconds = None` so unavailable historical inputs are never fabricated or mismatched against retried arguments. First-time earnings preserve integer `requested_reward_seconds` and `forfeited_seconds`, and Stage 5 cached responses preserve the original payload within the 7-day cache window.
 - **Zero-Credit Permanent Idempotency Boundary (Documented, Behavior Unchanged):** Permanent ledger-based earning idempotency applies only to positive earnings. Zero-credit earning operations intentionally do not create zero-value `wallet_transactions` or `credit_lots` rows; their replay protection depends on the 7-day `idempotency_records` cache until **Stage 5** makes focus-session completion terminal and persists completion/idempotency state atomically in the same transaction.
 - **`CreditLotResponse` Alignment (`schemas/wallet.py`):** Removed the redundant `status` field from `CreditLotResponse` (`GET /api/v1/wallet` returns only active, unexpired, positive-balance lots), leaving `CreditLot.status` unchanged in the database and internal lifecycle logic.
@@ -39,8 +39,8 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 ## 4. Verification Results (Local Execution Only — No GitHub CI Configured)
 
-- **Focused Wallet Suite (`..\.venv\Scripts\pytest.exe -v tests/test_wallet.py`):** **31 passed, 0 failed** (`63` expected warnings) in `3.51s`.
-- **Full Backend Suite (`..\.venv\Scripts\pytest.exe -v`):** **129 passed, 0 failed** (`117` expected warnings) in `5.40s` (`test_core.py`: 36, `test_database.py`: 13, `test_idempotency.py`: 16, `test_lifespan_and_dependencies.py`: 11, `test_security.py`: 22, `test_wallet.py`: 31).
+- **Focused Wallet Suite (`..\.venv\Scripts\pytest.exe -v tests/test_wallet.py`):** **32 passed, 0 failed** (`65` expected warnings) in `3.67s`.
+- **Full Backend Suite (`..\.venv\Scripts\pytest.exe -v`):** **130 passed, 0 failed** (`119` expected warnings) in `6.02s` (`test_core.py`: 36, `test_database.py`: 13, `test_idempotency.py`: 16, `test_lifespan_and_dependencies.py`: 11, `test_security.py`: 22, `test_wallet.py`: 32).
 - **Dependency Check (`..\.venv\Scripts\pip.exe check`):** `No broken requirements found.` (`exit 0`).
 - **Alembic Check (temporary SQLite DB):** `alembic upgrade head` & `alembic check` → `No new upgrade operations detected.` (`exit 0`).
 

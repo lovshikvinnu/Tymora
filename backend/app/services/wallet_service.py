@@ -150,6 +150,21 @@ def materialize_expired_lots(
     )
 
 
+def _validate_earning_ids(
+    focus_session_id: UUID | str,
+    policy_id: UUID | str,
+) -> tuple[UUID, UUID]:
+    """Validate and normalize focus_session_id and policy_id as UUIDv4 values."""
+    try:
+        validated_focus_session_id = parse_uuidv4(
+            focus_session_id, field_name="focus_session_id"
+        )
+        validated_policy_id = parse_uuidv4(policy_id, field_name="policy_id")
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+    return validated_focus_session_id, validated_policy_id
+
+
 def earn_credits_in_tx(
     session: Session,
     focus_session_id: UUID | str,
@@ -160,13 +175,9 @@ def earn_credits_in_tx(
     now_utc: datetime | None = None,
 ) -> EarnCreditsResult:
     """Grant credits atomically for a focus session inside the caller's write transaction."""
-    try:
-        validated_focus_session_id = parse_uuidv4(
-            focus_session_id, field_name="focus_session_id"
-        )
-        validated_policy_id = parse_uuidv4(policy_id, field_name="policy_id")
-    except ValueError as exc:
-        raise ValidationError(str(exc)) from exc
+    validated_focus_session_id, validated_policy_id = _validate_earning_ids(
+        focus_session_id, policy_id
+    )
 
     if (
         isinstance(requested_reward_seconds, bool)
@@ -347,11 +358,14 @@ def earn_credits(
     now_utc: datetime | None = None,
 ) -> EarnCreditsResult:
     """Grant credits atomically inside an engine-managed BEGIN IMMEDIATE transaction."""
+    validated_focus_session_id, validated_policy_id = _validate_earning_ids(
+        focus_session_id, policy_id
+    )
     with immediate_transaction(engine) as session:
         return earn_credits_in_tx(
             session,
-            focus_session_id=focus_session_id,
-            policy_id=policy_id,
+            focus_session_id=validated_focus_session_id,
+            policy_id=validated_policy_id,
             requested_reward_seconds=requested_reward_seconds,
             idempotency_key=idempotency_key,
             description=description,

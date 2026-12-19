@@ -22,7 +22,7 @@ from app.models.entertainment import EntertainmentSession
 from app.models.focus import FocusSession
 from app.models.policy import RewardPolicy
 from app.models.wallet import CreditLot, IdempotencyRecord, WalletAllocation, WalletTransaction
-from app.repositories import wallet_repository
+from app.repositories import policy_repository, wallet_repository
 from app.services import idempotency_service, policy_service, wallet_service
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -322,11 +322,13 @@ class TestWalletEarningAndCap:
             with immediate_transaction(engine) as session:
                 fs_id = _seed_focus_session(session, policy_id=policy_id).id
 
-            def _forbid_db_lookup(*_args: object, **_kwargs: object) -> None:
-                raise AssertionError("Database lookup should not execute for invalid UUID inputs.")
+            def _forbid_transaction(_engine: Engine) -> object:
+                raise AssertionError(
+                    "immediate_transaction should not be entered for invalid UUID inputs."
+                )
 
             with monkeypatch.context() as mp:
-                mp.setattr(wallet_repository, "get_focus_session_by_id", _forbid_db_lookup)
+                mp.setattr(wallet_service, "immediate_transaction", _forbid_transaction)
                 with pytest.raises(ValidationError) as exc_fs:
                     wallet_service.earn_credits(
                         engine,
@@ -348,6 +350,51 @@ class TestWalletEarningAndCap:
                     )
                 assert exc_pol.value.status_code == 422
                 assert exc_pol.value.code == "VALIDATION_ERROR"
+        finally:
+            engine.dispose()
+
+    def test_earn_credits_in_tx_validates_ids_before_repository_lookups(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_url = _setup_migrated_db(tmp_path, "bad_uuids_in_tx.db")
+        engine = build_engine(db_url)
+        try:
+            policy_id = policy_service.initialize_default_policy(engine)
+            with immediate_transaction(engine) as session:
+                fs_id = _seed_focus_session(session, policy_id=policy_id).id
+
+            def _forbid_repo_lookup(*_args: object, **_kwargs: object) -> None:
+                raise AssertionError(
+                    "Repository lookup should not execute for invalid UUID inputs."
+                )
+
+            with immediate_transaction(engine) as session:
+                with monkeypatch.context() as mp:
+                    mp.setattr(wallet_repository, "get_focus_session_by_id", _forbid_repo_lookup)
+                    mp.setattr(policy_repository, "get_policy_by_id", _forbid_repo_lookup)
+
+                    for bad_id in ("not-a-uuid", "550e8400-e29b-11d4-a716-446655440000"):
+                        with pytest.raises(ValidationError) as exc_fs:
+                            wallet_service.earn_credits_in_tx(
+                                session,
+                                focus_session_id=bad_id,
+                                policy_id=policy_id,
+                                requested_reward_seconds=120,
+                                idempotency_key=str(uuid4()),
+                            )
+                        assert exc_fs.value.status_code == 422
+                        assert exc_fs.value.code == "VALIDATION_ERROR"
+
+                        with pytest.raises(ValidationError) as exc_pol:
+                            wallet_service.earn_credits_in_tx(
+                                session,
+                                focus_session_id=fs_id,
+                                policy_id=bad_id,
+                                requested_reward_seconds=120,
+                                idempotency_key=str(uuid4()),
+                            )
+                        assert exc_pol.value.status_code == 422
+                        assert exc_pol.value.code == "VALIDATION_ERROR"
         finally:
             engine.dispose()
 
