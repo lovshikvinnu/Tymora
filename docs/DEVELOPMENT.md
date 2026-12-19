@@ -1,16 +1,16 @@
 # Tymora Development Guide
 
-> **Current Stage:** Repository initialization & architecture documentation complete.  
-> Domain implementation (models, migrations, reward/wallet services, and dashboard UI) begins after architecture team approval.
+> **Current Stage:** Architecture Decisions Finalized — Awaiting Final Sign-Off before v0.1 Implementation  
+> Do not implement product features or install extra dependencies until approved.
 
 ---
 
 ## 1. Prerequisites
 
-- **Python:** 3.11+ (current local host verified with Python `3.14.5`)
-- **Node.js & npm:** Node 20+ (current local host verified with Node `v24.18.0`, npm `11.19.0`)
-- **Git:** 2.40+ (current local host verified with `2.54.0.windows.1`)
-- **OS:** Windows (PowerShell 5.1+); commands below use Windows PowerShell syntax.
+- **Python:** **3.12** (initial supported baseline; do not assume Python 3.14 compatibility across third-party dependencies)
+- **Node.js & npm:** Node 20+ (local host has `v24.18.0` / `npm 11.19.0`)
+- **Git:** 2.40+
+- **OS:** Windows (PowerShell 5.1+)
 
 ---
 
@@ -22,33 +22,37 @@
 Copy-Item .env.example .env
 ```
 
-2. Review `.env` values. Defaults bind strictly to localhost:
+2. Verify `.env` defaults stay localhost-only:
    - `TYMORA_HOST=127.0.0.1`
    - `TYMORA_PORT=8000`
    - `TYMORA_DATABASE_URL=sqlite:///./data/tymora.db`
 
-Never commit `.env`, API tokens, or `.db` files to Git.
+Never commit `.env`, API secrets, or `.db`/`.db-wal`/`.db-shm` files.
 
 ---
 
-## 3. Python Backend Setup
+## 3. Python Backend Setup (Python 3.12 Baseline)
 
-From the repository root (`c:\PROJECTS\Tymora`):
+Use Python `3.12` explicitly when creating the virtual environment:
 
 ```powershell
-python -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r backend\requirements.txt
 ```
 
-> **Note:** At the initialization stage, dependencies have **not** been pre-installed into a virtual environment yet. Confirm Python 3.14 wheel compatibility or preferred Python version during architecture review before pinning exact versions.
+> **Note:** At the current documentation stage, dependencies have **not** been installed yet. Verify `python --version` reports `3.12.x` inside `.venv` before installing dependencies.
 
 ---
 
 ## 4. Frontend Setup (`dashboard/`) — Planned for v0.1
 
-The `dashboard/` directory currently contains only a `.gitkeep` placeholder. Once architecture approval is granted, the React + TypeScript + Tailwind CSS app will be scaffolded inside `dashboard/`:
+Once v0.1 implementation begins, `dashboard/` will be initialized with:
+- **Vite**
+- **React** + **TypeScript**
+- **Tailwind CSS**
+- Vite development proxy forwarding `/api` → `http://127.0.0.1:8000` (avoiding unnecessary dependencies)
 
 ```powershell
 # Planned setup (do not run until v0.1 dashboard phase is approved)
@@ -63,61 +67,52 @@ npm run dev
 
 ### Backend (FastAPI on `127.0.0.1:8000`)
 
-From `backend/` with the virtual environment activated:
+From `backend/` with the Python 3.12 virtual environment active:
 
 ```powershell
 cd backend
 uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-- Liveness endpoint (initialization stub): `http://127.0.0.1:8000/api/v1/health`
-- Swagger UI: `http://127.0.0.1:8000/api/v1/docs`
+- Initialization health probe: `http://127.0.0.1:8000/api/v1/health`
+- Local OpenAPI docs: `http://127.0.0.1:8000/api/v1/docs`
 
 **Security rule:** Always bind to `127.0.0.1`, never `0.0.0.0`.
-
-### Frontend (Planned)
-
-Once `dashboard/` is initialized, the dev server will run locally (typically `http://127.0.0.1:5173`) and communicate with `http://127.0.0.1:8000/api/v1`.
 
 ---
 
 ## 6. Running Tests
 
-Once test suites are implemented in `backend/tests/`, run from `backend/`:
+Once test suites are implemented in `backend/tests/`:
 
 ```powershell
 cd backend
 pytest
 ```
 
-Critical business logic requiring automated tests in v0.1:
-- Focus session state transitions (`start`, `pause`, `resume`, `complete`, `cancel`)
-- Integer-second elapsed calculation & minimum earning interval (`60s`)
-- Reward ratio (`1:2`) and maximum wallet balance cap (`180 min = 10,800s`)
-- Earliest-expiring-first spending across multiple credit lots
-- Credit expiry (`48h = 172,800s`) and ledger reconciliation
-- Idempotency key replay and conflict handling
+Required v0.1 automated test coverage:
+- Single non-terminal focus session invariant & `focus_session_segments` lifecycle (`start`, `pause`, `resume`, `complete`, `cancel`)
+- Interrupted session detection (`needs_review`) & recovery review
+- Reward rules: `60s` cumulative minimum threshold, exact active integer seconds above threshold, `1:2` exchange ratio, `10,800s` max balance clamping
+- Timed entertainment sessions (`start`, `stop`), earliest-expiring-first lot deduction, `48h` credit expiry (`172,800s`)
+- Non-mutating `GET` wallet behavior
+- `HTTP 409` on insufficient balance & idempotency key payload mismatches
+- Host/Origin/CSRF security checks
 
 ---
 
 ## 7. Database Migration Workflow (Alembic)
 
-Alembic will be initialized under `backend/migrations/` during the database setup task of v0.1. Standard workflow once configured:
+Alembic (with synchronous SQLAlchemy 2.x and SQLite `WAL` mode + `PRAGMA foreign_keys = ON` + `PRAGMA busy_timeout`) will be initialized under `backend/migrations/` during v0.1 implementation:
 
 ```powershell
 cd backend
-
-# Create a new migration after editing SQLAlchemy models
 alembic revision --autogenerate -m "describe_change"
-
-# Apply all pending migrations
 alembic upgrade head
-
-# Roll back the last migration
 alembic downgrade -1
 ```
 
-Always inspect autogenerated Alembic migrations before committing, especially SQLite `CHECK` constraints, partial unique indexes, and foreign-key batch alterations.
+Always inspect autogenerated migrations before committing, especially partial unique indexes and `CHECK` constraints for SQLite.
 
 ---
 
@@ -125,7 +120,4 @@ Always inspect autogenerated Alembic migrations before committing, especially SQ
 
 - **Default branch:** `main`
 - **Feature branches:** `feat/<short-topic>`, `fix/<short-topic>`, `docs/<short-topic>`
-- **Commit hygiene:**
-  - Keep commits small, focused, and atomic.
-  - Never commit `.env`, `.venv/`, `node_modules/`, or `*.db` files.
-  - Run `pytest` and verify migrations before merging feature branches into `main`.
+- **Commit hygiene:** Keep commits small and atomic; never commit `.env`, `.venv/`, `node_modules/`, or SQLite database files.

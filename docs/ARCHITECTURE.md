@@ -1,7 +1,8 @@
 # Tymora Architecture Specification
 
-> **Status:** Initialization & Architecture Review (Tymora v0.1)  
-> **Scope Rule:** This document describes the approved architecture for Tymora v0.1 and planned future extensions. Future components (Windows agent, browser extension, Android app) are explicitly out of scope for v0.1 implementation.
+> **Status:** Approved Architecture Decisions Incorporated (Tymora v0.1)  
+> **ADRs:** See [docs/adr/README.md](adr/README.md) for individual Architecture Decision Records.  
+> **Scope Rule:** This document describes the approved architecture for Tymora v0.1 and planned future extensions. Future components (Windows agent, browser extension, Android app, full offline sync) are excluded from v0.1 implementation.
 
 ---
 
@@ -11,37 +12,40 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 **Work → Earn → Enjoy**
 
-Users complete productive focus sessions to earn entertainment credits into a server-authoritative wallet, and spend those credits on entertainment.
+Users complete productive focus sessions to earn entertainment credits into a server-authoritative wallet, and spend those credits via timed entertainment sessions.
 
 Architecturally, Tymora v0.1 is a **modular monolith** consisting of:
 
-1. **Backend Service (`backend/`)**: A Python + FastAPI REST service bound to `127.0.0.1:8000`, backed by SQLAlchemy 2.x, Alembic migrations, and SQLite.
-2. **Web Dashboard (`dashboard/`)**: A React + TypeScript + Tailwind CSS single-page application communicating exclusively with the backend via `/api/v1`.
+1. **Backend Service (`backend/`):** A Python `3.12` + FastAPI REST service bound to `127.0.0.1:8000`, using synchronous SQLAlchemy 2.x, Alembic migrations, and SQLite (`WAL` mode).
+2. **Web Dashboard (`dashboard/`):** A Vite + React + TypeScript + Tailwind CSS single-page application communicating with the backend via `/api/v1` (through Vite's development API proxy during local development).
 
 ```mermaid
 flowchart LR
-    subgraph Localhost["Owner Laptop (127.0.0.1 / Lovshik Hub)"]
-        UI["Web Dashboard<br/>(React + TypeScript + Tailwind)"]
-        subgraph Backend["Tymora Backend (FastAPI, 127.0.0.1:8000)"]
-            API["API Layer<br/>api/v1/ + schemas/"]
-            SVC["Service Layer<br/>services/"]
-            REPO["Repository Layer<br/>repositories/"]
-            ORM["Models & DB<br/>models/ + database/"]
+    subgraph Host["Lovshik Hub Host (Laptop initially; Dedicated Mini PC / Server later)"]
+        subgraph Dashboard["Web Dashboard (Vite + React + TypeScript + Tailwind)"]
+            UI["SPA UI"]
+            PROXY["Vite Dev Proxy (/api -> 127.0.0.1:8000)"]
         end
-        DB[("SQLite DB<br/>(tymora.db)")]
+        subgraph Backend["Tymora Backend (FastAPI, 127.0.0.1:8000)"]
+            SEC["Host / Origin / CORS / CSRF Middleware"]
+            API["API Layer (api/v1/ + schemas/)"]
+            SVC["Service Layer (services/)"]
+            REPO["Repository Layer (repositories/)"]
+            ORM["Models & DB (models/ + database/)"]
+        end
+        DB[("SQLite DB (WAL)<br/>tymora.db")]
     end
 
     subgraph Future["Future Clients (Post-v0.1, Not Implemented)"]
-        WIN["Windows Monitoring Agent<br/>(Python)"]
-        EXT["Chrome/Edge Extension<br/>(TypeScript MV3)"]
-        AND["Android Companion<br/>(Kotlin)"]
+        WIN["Windows Monitoring Agent (Python)"]
+        EXT["Chrome/Edge Extension (TypeScript MV3)"]
+        AND["Android Companion (Kotlin)"]
     end
 
-    UI -->|REST JSON /api/v1| API
-    API --> SVC --> REPO --> ORM --> DB
-    WIN -.->|Planned| API
-    EXT -.->|Planned| API
-    AND -.->|Planned via secure tunnel| API
+    UI --> PROXY -->|REST JSON /api/v1| SEC --> API --> SVC --> REPO --> ORM --> DB
+    WIN -.->|Planned| SEC
+    EXT -.->|Planned| SEC
+    AND -.->|Planned via secure tunnel| SEC
 ```
 
 ---
@@ -54,86 +58,84 @@ The backend enforces strict separation of concerns across layers. Dependencies f
 | --- | --- | --- |
 | `backend/app/api/v1/` | HTTP routing, query/path/header parsing, dependency injection, mapping domain results to HTTP status codes and response schemas. | Direct SQL queries, ORM manipulation, reward math, wallet state transitions. |
 | `backend/app/schemas/` | Pydantic v2 request/response DTOs, structural and boundary validation (e.g., positive integer seconds, valid UUIDs). | Database access, business policy decisions. |
-| `backend/app/services/` | Core domain logic: focus session state machine (`start`, `pause`, `resume`, `complete`, `cancel`), reward calculation, wallet balance derivation, earliest-expiring-first spending, expiry processing, idempotency enforcement, policy management. | HTTP concerns (`Request`/`Response` objects), raw SQL strings. |
-| `backend/app/repositories/` | Persistence operations via SQLAlchemy 2.x `Session`: querying and persisting sessions, ledger transactions, credit lots, allocations, policies, and idempotency records. | Business rules, HTTP status logic, committing independent partial wallet mutations outside service transaction boundaries. |
-| `backend/app/models/` | SQLAlchemy 2.x declarative ORM models, table definitions, foreign keys, unique constraints, and indexes. | Business logic or API serialization. |
-| `backend/app/database/` | SQLAlchemy engine creation, session factory, SQLite connection pragmas (e.g., `PRAGMA foreign_keys=ON`), transaction context management. | Domain logic. |
-| `backend/app/core/` | Environment-based settings (`pydantic-settings`), structured logging, UTC clock helpers, UUID helpers, domain exception types. | Database queries or route registration. |
-| `dashboard/` | User-facing UI for starting/managing manual focus sessions, viewing wallet balance/expiry, spending credits, viewing transaction history, and configuring reward policy. | Client-side authoritative reward calculations or direct balance edits. |
+| `backend/app/services/` | Domain logic: single-open focus session state machine (`active`, `paused`, `needs_review`, `completed`, `cancelled`), segment tracking, recovery review, reward math, timed entertainment sessions, ledger-derived balance, earliest-expiring-first lot consumption, expiry materialization on write paths, idempotency enforcement, policy management. | HTTP `Request`/`Response` handling, raw SQL strings, mutating wallet state on `GET`. |
+| `backend/app/repositories/` | Synchronous SQLAlchemy 2.x persistence operations for sessions, segments, entertainment sessions, ledger transactions, credit lots, allocations, policies, and idempotency records. | Business rules, HTTP status logic, partial wallet commits outside service transactions. |
+| `backend/app/models/` | SQLAlchemy 2.x declarative ORM models, table definitions, foreign keys, check constraints, unique constraints, and indexes. | Business logic or API serialization. |
+| `backend/app/database/` | Synchronous SQLAlchemy engine/session factory (`sqlite3`), connection listener setting `PRAGMA journal_mode = WAL`, `PRAGMA foreign_keys = ON`, and `PRAGMA busy_timeout`, plus atomic transaction helpers (`BEGIN IMMEDIATE`). | Domain logic. |
+| `backend/app/core/` | Environment settings (`pydantic-settings`), Host/Origin/CSRF security middleware, structured logging, UTC clock helpers, UUID helpers, domain exceptions. | Database queries or route registration. |
+| `dashboard/` | Vite + React + TypeScript + Tailwind CSS UI for manual focus sessions, recovery review prompts, timed entertainment sessions, wallet balance/expiry visibility, ledger history, and reward policy configuration. | Client-side authoritative reward calculations, direct balance overrides, or embedded permanent API secrets. |
 
 ---
 
 ## 3. Backend / Frontend Communication
 
 - **Protocol & Versioning:** Synchronous REST JSON over HTTP under `/api/v1`.
-- **Origin & CORS:** The backend binds exclusively to `127.0.0.1:8000`. During local development, CORS will allow only explicit local dashboard origins (e.g., `http://127.0.0.1:5173`, `http://localhost:5173`) configured via `TYMORA_CORS_ORIGINS`.
+- **Development API Proxy:** In local development, Vite proxies `/api` requests directly to `http://127.0.0.1:8000`, keeping browser requests same-origin with the dev server and avoiding unnecessary cross-origin exposure.
 - **Time & Unit Conventions:**
-  - All timestamps serialized in JSON use **UTC ISO-8601** format (`2026-12-19T09:00:00Z`).
-  - All durations, balances, caps, and reward quantities are transmitted as **integer seconds** (never floats or decimal minutes). The dashboard formats seconds into minutes/hours purely for display.
-- **Server Authority:** The dashboard sends intent (`start`, `pause`, `resume`, `complete`, `cancel`, `spend`), never calculated rewards or resulting balances.
-- **Idempotency:** Reward-generating (`complete`) and spending (`spend`) requests carry a client-generated UUID `Idempotency-Key` header so network retries or accidental double-clicks do not double-credit or double-debit the wallet.
+  - All serialized timestamps use **UTC ISO-8601** format (`2026-12-19T09:00:00Z`).
+  - All durations, balances, caps, and reward quantities are **integer seconds** (`10800` for 180 min, `172800` for 48 hours, `60` for minimum threshold). The dashboard formats seconds for human display only.
+- **Read vs Write Discipline:**
+  - `GET` endpoints are strictly read-only and **never** mutate wallet state or write `expire` transactions.
+  - Mutating endpoints (`complete`, entertainment session `stop`, etc.) execute atomically and return `HTTP 409` on insufficient balance or idempotency payload mismatches.
+- **Client Resilience Architecture (v0.1 Readiness / Post-v0.1 Offline Sync):**
+  - Even though full offline synchronization is **not** implemented in v0.1, API contracts use client-supplied `Idempotency-Key` headers, UUID identifiers, and versioned/timestamped policy responses so clients can later cache active policies, tolerate temporary disconnections, and retry safely without duplicating mutations.
 
 ---
 
-## 4. Future Windows, Browser, and Android Integration (Post-v0.1)
+## 4. Lovshik Hub Integration & Server Independence
 
-The following components are **excluded from v0.1** and will be designed in detail when their respective milestones begin:
+Tymora operates as an **independent service** within **Lovshik Hub**:
 
-- **Windows Activity Monitoring Agent (Python):**
-  - Local daemon observing foreground applications and idle time.
-  - Reports verified desktop activity events to `/api/v1` and, in later phases, enforces blocking when entertainment credits reach zero.
-- **Chrome/Edge Browser Extension (TypeScript, Manifest V3):**
-  - Tracks active browser tab domains for productive vs entertainment classification.
-  - Queries wallet state and enforces site blocking when entertainment credits are depleted.
-- **Android Companion Application (Kotlin):**
-  - Tracks mobile app usage and displays wallet balance.
-  - Requires cross-device synchronization, secure authentication, and an encrypted transport layer (never exposing raw `127.0.0.1:8000` directly to the public internet).
-
-**Self-Reported vs Verified Provenance:** Manual offline sessions in v0.1 (e.g., reading a physical book, exercising) are explicitly tagged as **self-reported** (`is_self_reported = true`, `verification_status = "self_reported"`). Future automated agents will introduce verified provenance separately so self-reported data is never misrepresented as independently verified.
+- **Host Independence:** Tymora's backend architecture must not depend on the monitored Windows laptop. While it runs initially on the owner's laptop, Lovshik Hub may relocate to an always-on mini PC or dedicated server in the future without redesigning Tymora's backend, schema, or API.
+- **Isolated Persistence & Lifecycle:** Tymora owns its own SQLite database (`tymora.db`), Alembic migrations, and Python `3.12` environment. No other Lovshik Hub service reads or writes Tymora's database directly.
+- **API Boundary:** Any future integration with a Lovshik Hub shell or external clients happens solely over `/api/v1`.
 
 ---
 
-## 5. Lovshik Hub Integration
+## 5. Future Windows, Browser, and Android Integration (Post-v0.1)
 
-Tymora operates as an **independent service** within **Lovshik Hub** (currently hosted on the owner's laptop):
+Excluded from v0.1 implementation; planned for later releases:
 
-- **Isolated Persistence:** Tymora maintains its own SQLite database file (`tymora.db`) and Alembic migration history. No other Lovshik Hub service reads or writes Tymora's database directly.
-- **Isolated API & Lifecycle:** Tymora runs as its own process/service on `127.0.0.1:8000` with its own dependency environment and release cadence.
-- **Inter-Service Integration (Future):** If Lovshik Hub surfaces Tymora status in a shared hub shell, integration must occur strictly through Tymora's versioned `/api/v1` HTTP interface.
+- **Windows Activity Monitoring Agent (Python):** Observes desktop activity/idle state and enforces app blocking once implemented; designed to tolerate temporary disconnections from the Tymora server, cache active policies, and synchronize events eventually.
+- **Chrome/Edge Browser Extension (TypeScript, Manifest V3):** Tracks browser domain usage and enforces website blocking when credits reach zero.
+- **Android Companion Application (Kotlin):** Tracks mobile usage and displays wallet state, syncing over an authenticated encrypted channel when cross-device sync is designed.
+
+**Self-Reported Provenance:** Manual focus sessions in v0.1 (including offline activities such as reading or exercise) are always tagged `is_self_reported = true` and `verification_status = "self_reported"` and are never represented as independently verified.
 
 ---
 
 ## 6. Security Boundaries
 
-1. **No Public Exposure:** The backend binds strictly to `127.0.0.1:8000`. It must not bind to `0.0.0.0` or be exposed to the public internet.
-2. **Server-Authoritative Wallet:** All wallet balance calculations, caps, expiry enforcement, and deductions execute inside database transactions on the server.
-3. **Server-Authoritative Clock:** Session duration accumulation and credit expiry timestamps use server UTC time (`datetime.now(timezone.utc)`), never client-supplied clocks.
-4. **Secrets & Config Hygiene:** Configuration is loaded from environment variables / local `.env` files. `.env` and SQLite `.db` files are gitignored and never committed.
-5. **Local Browser Threat Surface:** Even when bound to `127.0.0.1`, local APIs can be targeted by malicious web pages via CSRF or DNS rebinding if unprotected. Mitigation strategy (CORS + `Content-Type: application/json` + optional local API token / `Host` validation) is flagged in Section 8.
+1. **Loopback-Only Binding:** Backend binds strictly to `127.0.0.1:8000` and is never exposed publicly (`0.0.0.0` is prohibited).
+2. **Host & Origin Validation:** Middleware validates incoming `Host` headers (defending against DNS rebinding) and validates `Origin` / `Referer` headers on requests.
+3. **Restricted CORS:** CORS allows only explicit local dashboard origins and never uses wildcard (`*`) with credentials.
+4. **CSRF Protection:** State-changing endpoints (`POST`, `PUT`, `PATCH`, `DELETE`) are protected against cross-site request forgery without embedding permanent API secrets in frontend bundles.
+5. **No Embedded Frontend Secrets:** Permanent API keys or secrets must never be bundled into `dashboard/` client code.
+6. **Server-Authoritative Time & Wallet:** All elapsed durations, expiry checks, reward math, and balance deductions use server UTC time inside atomic database transactions.
+7. **Config Hygiene:** Environment variables are loaded via `.env` (gitignored); `.env.example` contains placeholders only.
 
 ---
 
 ## 7. Core Design Principles
 
-- **Modular Monolith:** Single deployable backend with clean internal module boundaries; no microservices overhead.
-- **UTC Everywhere:** All internal and persisted timestamps are timezone-aware UTC.
-- **Integer Seconds:** All time durations, rewards, balances, caps, and expiry calculations use integer seconds to eliminate floating-point rounding drift.
-- **UUID Identifiers:** Primary keys and idempotency keys use UUIDs (UUIDv4).
-- **Transactional Integrity:** Every wallet mutation (earn, spend, expire) executes atomically inside a single database transaction.
-- **Ledger-Derived Balance:** Wallet balance is derived from the immutable transaction ledger and reconciled credit lots, never stored as an unverified mutable counter.
-- **Idempotency:** Reward generation and credit spending enforce idempotency keys.
-- **Testability:** Critical domain rules (state transitions, reward math, cap clamping, earliest-expiring-first spending, expiry, idempotency) must be covered by automated tests before release.
+- **Modular Monolith** with strict downward dependencies.
+- **Python 3.12 Baseline** with minimal, necessary dependencies (`fastapi`, synchronous `sqlalchemy>=2.0`, `alembic`, `uvicorn`, `pydantic-settings`).
+- **UTC Timestamps** and **UUIDv4 Identifiers** everywhere.
+- **Integer Seconds** for all time and credit calculations (no floating-point drift).
+- **Atomic Wallet Transactions** (`BEGIN IMMEDIATE` on SQLite `WAL` mode, foreign keys enabled, busy timeout configured).
+- **Ledger-Derived Balance** backed by `credit_lots` and `wallet_allocations`, with strict read-only `GET` endpoints.
+- **Single Non-Terminal Focus Session** with explicit `focus_session_segments` and recovery review for interrupted sessions.
+- **Timed Entertainment Sessions** as the manually controlled v0.1 spending model.
 
 ---
 
-## 8. Pending Architecture Decisions
+## 8. Remaining Unresolved Decisions
 
-The following architectural questions require review and approval by the project owner and architecture team before v0.1 implementation begins:
+The core architecture decisions are now finalized. Only the following implementation-edge details remain for confirmation before coding v0.1:
 
-1. **Local API Authentication (`127.0.0.1`):** Should v0.1 endpoints on `127.0.0.1:8000` run without authentication (relying on localhost + strict CORS), or require a local bearer token (`TYMORA_API_TOKEN`) to defend against localhost CSRF / DNS rebinding from untrusted browser tabs?
-2. **Sync vs Async SQLAlchemy:** Should the FastAPI backend use synchronous SQLAlchemy (`sqlite3` driver + `def` endpoints run in FastAPI's threadpool) or async SQLAlchemy (`aiosqlite` + `async def` endpoints)? Synchronous SQLAlchemy avoids async SQLite locking/greenlet complexity for a single-user local service.
-3. **Python Runtime & Dependency Management:** The current host environment runs Python `3.14.5`. Should we target/pin a specific Python baseline (e.g., 3.12+ vs 3.14), split `requirements.txt` and `requirements-dev.txt` (or adopt `pyproject.toml`), and pin exact dependency versions after installation?
-4. **Spend Interaction Model in v0.1:** When a user spends entertainment credits in v0.1, is spending an **instantaneous debit** (e.g., "Spend 30 minutes for YouTube"), a **timed entertainment session** (start/stop consuming credits in real time), or both?
-5. **Concurrent Focus Sessions:** May a user have only **one** active/paused focus session at a time, or multiple concurrent sessions?
-6. **Stale / System-Sleep Session Handling:** If the owner's laptop sleeps while a manual focus session is `active`, elapsed wall-clock time on resume/complete could accidentally include hours of sleep. Should v0.1 enforce a maximum single-session duration cap, require periodic dashboard heartbeats, or allow manual duration adjustment/capping on completion?
-7. **Frontend Tooling Choices:** Confirm Vite as the build tool for `dashboard/` (React + TypeScript + Tailwind CSS), Tailwind version (v3 vs v4), and whether a dev proxy (`/api/v1` → `127.0.0.1:8000`) or direct CORS requests will be used.
+1. **Interrupted Focus Session Triggers & Recovery Actions:** Confirm exact triggers that transition an `active` session into `needs_review` (e.g., server startup recovery finding an `active` session left open across a restart, or elapsed segment duration exceeding a configurable threshold such as 4 hours) and what review actions are permitted (`confirm_capped`, `adjust_duration`, `cancel`).
+2. **Timed Entertainment Session Overdraft & Pause Semantics:**
+   - If a running entertainment session is stopped after consuming *more* seconds than the current wallet balance (e.g., balance was `1,200s` and elapsed time reached `1,800s`), should stopping clamp deduction to available balance (`1,200s`, leaving `0` balance and recording unrecovered excess) rather than failing with `409` (which would trap the session open)?
+   - Should entertainment sessions also enforce a single non-terminal session at a time, and support `pause`/`resume` or strictly `start`/`stop`/`cancel`?
+3. **Specific CSRF Mechanism:** Confirm the exact CSRF enforcement pattern for state-changing endpoints in v0.1 (e.g., strict `Origin` + `Sec-Fetch-Site: same-origin` validation with a required custom header such as `X-Tymora-Client` vs double-submit CSRF cookie/header token).
+4. **Dependency Packaging & Pinning:** Confirm whether to split `requirements.txt` and `requirements-dev.txt` (or use `pyproject.toml`) and pin exact versions under Python 3.12.
