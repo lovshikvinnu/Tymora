@@ -44,6 +44,26 @@ class ConflictError(TymoraError):
         super().__init__(code=code, message=message, status_code=409, details=details)
 
 
+class ValidationError(TymoraError):
+    def __init__(
+        self,
+        message: str,
+        code: str = "VALIDATION_ERROR",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(code=code, message=message, status_code=422, details=details)
+
+
+class InternalError(TymoraError):
+    def __init__(
+        self,
+        message: str = "Internal server error.",
+        code: str = "INTERNAL_ERROR",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(code=code, message=message, status_code=500, details=details)
+
+
 def error_envelope(
     code: str,
     message: str,

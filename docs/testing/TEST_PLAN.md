@@ -41,12 +41,13 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
   - Server restart recovery sweep moves `active` sessions with open segments to `needs_review` while keeping `paused` sessions `paused`.
   - Active segment open `> 4 hours` (`14,400`s) transitions to `needs_review` and blocks `complete` (`HTTP 409`).
   - `POST /sessions/{id}/review` enforces mandatory `review_note`, supports `adjust_and_complete` & `discard_session`, and inserts immutable `focus_session_review_audits` records.
-- **Wallet Ledger & Expiry (`FEAT-005`):**
-  - Multi-lot earliest-expiring-first (`expires_at ASC`) deduction and `wallet_allocations` reconciliation.
-  - `48h` (`172,800`s) expiry boundary; expired lots cannot be spent.
-  - `GET /api/v1/wallet` and `GET /api/v1/wallet/transactions` execute zero DB writes.
-  - `Idempotency-Key` replay returns cached response; mismatched payload returns `HTTP 409`.
-  - Sign invariant enforcement (DB `CHECK` constraint + service validation): `earn` requires `amount_seconds > 0`; `spend` and `expire` require `amount_seconds < 0`.
+- **Wallet Ledger & Expiry (`FEAT-005`, Milestone 2 Stage 3 + Milestone 3):**
+  - **Stage 3 Implemented & Tested (`backend/tests/test_wallet.py`):**
+    - Earning issuance (`earn_credits`, `earn_credits_in_tx`) validating `focus_session_id` and `policy_id` as UUIDv4 prior to DB access (`422 VALIDATION_ERROR`), creating positive `earn` transaction and active `credit_lot`, verifying policy provenance (`focus_session.policy_id == policy_id`), partial & full cap clamping, zero-credit omission (no zero-value rows), negative & boolean reward rejection (`422 VALIDATION_ERROR`), missing valid-UUIDv4 session/policy `404`, and atomic rollback.
+    - Permanent positive-earning idempotency surviving 7-day `idempotency_records` cache pruning: same session + same key replay (preserving `credited_seconds` from ledger with `requested_reward_seconds=None` and `forfeited_seconds=None` even if retried with a different requested amount), same key + different session (`409 IDEMPOTENCY_KEY_CONFLICT`), same session + different key (`409 INVALID_STATE_TRANSITION`), `threading.Barrier(4)` concurrent duplicate & cross-session attempts, selective duplicate-constraint `IntegrityError` translation, and unrelated `IntegrityError` propagation.
+    - Expiry materialization (`materialize_expired_lots`): exact/`-1s`/`+1s` boundary checks, partially consumed lots, zero-remaining active lots marked expired without zero-value entries, distinct `expire` tx (`lot.expires_at`) vs `WalletAllocation` (`now_utc`) timestamps, repeated materialization idempotence, `threading.Barrier(4)` concurrent materialization, atomic rollback, expiry freeing cap headroom, and full pre/post-materialization ledger reconciliation.
+    - Strictly read-only `GET /api/v1/wallet` and `GET /api/v1/wallet/transactions`: excluding overdue unmaterialized lots, omitting `status` from `CreditLotResponse`, deterministic sorting (`expires_at ASC, created_at ASC, id ASC` / `created_at DESC, id DESC`), filtering, pagination, exact total count, zero `idempotency_key` exposure, zero DB writes or idempotency pruning, `500 INTERNAL_ERROR` on missing active policy, and security middleware protection.
+  - **Milestone 3 Pending:** Multi-lot FIFO deduction (`spend`) and entertainment settlement reconciliation.
 - **Timed Entertainment Sessions (`FEAT-006`):**
   - Single non-terminal entertainment session (`active` or `paused`) enforced (`HTTP 409`).
   - `start` with `0` available unexpired credits returns `HTTP 409`.

@@ -6,6 +6,15 @@ All notable user-facing changes to **Tymora** will be documented in this file.
 
 ## [Unreleased] — v0.1 Development
 
+### Added & Hardened (Milestone 2 Stage 3 — Including PR #4 Review Corrections)
+- Added `parse_uuidv4()` in `backend/app/core/ids.py` (reused by `idempotency_service` and `wallet_service`) and enforced UUIDv4 validation on `focus_session_id` and `policy_id` in `earn_credits_in_tx()` prior to database access (`422 VALIDATION_ERROR`).
+- Updated permanent ledger-only replay contract on `EarnCreditsResult` so replays after 7-day cache expiry preserve `credited_seconds` from `wallet_transactions` while returning `requested_reward_seconds = None` and `forfeited_seconds = None`.
+- Removed the redundant `status` field from `CreditLotResponse` in `backend/app/schemas/wallet.py` to match the approved `GET /api/v1/wallet` contract.
+- Implemented `backend/app/repositories/wallet_repository.py` for non-committing `WalletTransaction`, `CreditLot`, and `WalletAllocation` persistence, deterministic sorting, balance aggregation, and ledger reconciliation queries.
+- Implemented `backend/app/services/wallet_service.py` with atomic `materialize_expired_lots` (writing negative `expire` transactions at `lot.expires_at` and positive `WalletAllocation` rows at materialization time, and marking zero-remaining overdue lots expired without zero-value rows) and `earn_credits` / `earn_credits_in_tx` (verifying `focus_session.policy_id == policy_id`, enforcing permanent positive-earning idempotency after 7-day cache pruning, enforcing `max_balance_seconds` cap clamping, omitting ledger/lot inserts on zero-credit earnings, and selectively translating duplicate earning `IntegrityError`s).
+- Added strictly read-only `GET /api/v1/wallet` and `GET /api/v1/wallet/transactions` endpoints (`backend/app/api/v1/wallet.py`, `backend/app/schemas/wallet.py`) excluding overdue lots from live balance, omitting `idempotency_key` from history responses, and returning `500 INTERNAL_ERROR` if the active policy is unexpectedly missing.
+- Expanded automated test suite to `129` passing tests (`31` tests in `backend/tests/test_wallet.py`).
+
 ### Added & Hardened (Milestone 2 Stage 2)
 - Added FastAPI application `lifespan` in `backend/app/main.py` initializing one SQLAlchemy `Engine`, default `RewardPolicy`, and `sessionmaker` on `application.state` per app startup, and disposing the engine cleanly on shutdown or startup failure (without running schema migrations or `create_all()`).
 - Added FastAPI database dependencies (`get_db_engine`, `get_session_factory`, `get_db_session`) in `backend/app/database/dependencies.py` with clean session closing and no implicit commits on teardown.

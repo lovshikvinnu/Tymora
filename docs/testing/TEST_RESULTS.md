@@ -4,6 +4,99 @@
 
 ---
 
+## Run #11 — PR #4 Transaction-Boundary UUIDv4 Validation Fix (`2026-12-19`, Local)
+
+- **Branch / Interpreter:** `feat/004-milestone2-stage3-wallet-ledger` · Python `3.12.13` (`.venv`) · **Execution Environment:** Local only (no GitHub Actions CI checks configured on repository).
+- **Commands Executed:**
+  ```powershell
+  cd backend
+  ..\.venv\Scripts\pytest.exe -v tests/test_wallet.py
+  ..\.venv\Scripts\pytest.exe -v
+  ..\.venv\Scripts\pip.exe check
+  # Temporary SQLite DB online Alembic check (cleaned up afterward):
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ```
+- **Outcome:**
+  - Focused wallet suite (`tests/test_wallet.py`): **32 passed, 0 failed** (`65` expected warnings) in `3.67s`.
+  - Complete backend suite (`pytest -v`): **130 passed, 0 failed** (`119` expected warnings) in `6.02s`:
+    - `tests/test_core.py`: **36 passed**
+    - `tests/test_database.py`: **13 passed**
+    - `tests/test_idempotency.py`: **16 passed**
+    - `tests/test_lifespan_and_dependencies.py`: **11 passed**
+    - `tests/test_security.py`: **22 passed**
+    - `tests/test_wallet.py`: **32 passed** (proves `earn_credits()` rejects invalid/non-v4 `focus_session_id` and `policy_id` before `immediate_transaction` is entered, and `earn_credits_in_tx()` validates IDs before repository lookups).
+- **Dependency & Migration Verification (Local):**
+  - `..\.venv\Scripts\pip.exe check` → `No broken requirements found.` (`exit 0`)
+  - `..\.venv\Scripts\alembic.exe upgrade head` & `..\.venv\Scripts\alembic.exe check` against temporary SQLite DB → `No new upgrade operations detected.` (`exit 0`, zero new migrations).
+- **Warnings (`119` expected, non-blocking):**
+  - `1` × `StarletteDeprecationWarning` (`fastapi/testclient.py:1`: `httpx` vs `httpx2`).
+  - `110` × `SAWarning` (`contextlib.py:144`: `55` × `uq_entertainment_sessions_single_open` and `55` × `uq_focus_sessions_single_open` skipped reflection during SQLite `batch_alter_table` across test DB fixtures).
+  - `4` × `SAWarning` (`migrations/env.py:98`) and `4` × `UserWarning` (`alembic/ddl/impl.py:859`) during `alembic check`.
+
+---
+
+## Run #10 — Milestone 2 Stage 3 PR #4 Review Corrections Suite (`2026-12-19`, Local)
+
+- **Branch / Interpreter:** `feat/004-milestone2-stage3-wallet-ledger` · Python `3.12.13` (`.venv`) · **Execution Environment:** Local only (no GitHub Actions CI checks configured on repository).
+- **Commands Executed:**
+  ```powershell
+  cd backend
+  ..\.venv\Scripts\pytest.exe -v tests/test_wallet.py
+  ..\.venv\Scripts\pytest.exe -v
+  ..\.venv\Scripts\pip.exe check
+  # Temporary SQLite DB online Alembic check (cleaned up afterward):
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ```
+- **Outcome:**
+  - Focused wallet suite (`tests/test_wallet.py`): **31 passed, 0 failed** (`63` expected warnings) in `3.51s`.
+  - Complete backend suite (`pytest -v`): **129 passed, 0 failed** (`117` expected warnings) in `5.40s`:
+    - `tests/test_core.py`: **36 passed**
+    - `tests/test_database.py`: **13 passed**
+    - `tests/test_idempotency.py`: **16 passed**
+    - `tests/test_lifespan_and_dependencies.py`: **11 passed**
+    - `tests/test_security.py`: **22 passed**
+    - `tests/test_wallet.py`: **31 passed** (adds 10 parameterized malformed/non-v4 `focus_session_id`/`policy_id` pre-DB validation tests, changed-amount permanent replay consistency regression test, and `CreditLotResponse` `status`-omission check).
+- **Dependency & Migration Verification (Local):**
+  - `..\.venv\Scripts\pip.exe check` → `No broken requirements found.` (`exit 0`)
+  - `..\.venv\Scripts\alembic.exe upgrade head` & `..\.venv\Scripts\alembic.exe check` against temporary SQLite DB → `No new upgrade operations detected.` (`exit 0`, zero new migrations).
+- **Warnings (`117` expected, non-blocking):**
+  - `1` × `StarletteDeprecationWarning` (`fastapi/testclient.py:1`: `httpx` vs `httpx2`).
+  - `108` × `SAWarning` (`contextlib.py:144`: `54` × `uq_entertainment_sessions_single_open` and `54` × `uq_focus_sessions_single_open` skipped reflection during SQLite `batch_alter_table` across test DB fixtures).
+  - `4` × `SAWarning` (`migrations/env.py:98`) and `4` × `UserWarning` (`alembic/ddl/impl.py:859`) during `alembic check`.
+
+---
+
+## Run #9 — Milestone 2 Stage 3 Wallet Ledger, Earning, Expiry & Read-Only APIs Suite (`2026-12-19`)
+
+- **Branch / Interpreter:** `feat/004-milestone2-stage3-wallet-ledger` · Python `3.12.13` (`.venv`)
+- **Commands Executed:**
+  ```powershell
+  cd backend
+  ..\.venv\Scripts\pytest.exe -v
+  ..\.venv\Scripts\pip.exe check
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ```
+- **Outcome:**
+  - Complete backend suite: **119 passed, 0 failed** (`97` expected warnings) in `5.55s`
+    - `tests/test_core.py`: **36 passed**
+    - `tests/test_database.py`: **13 passed**
+    - `tests/test_idempotency.py`: **16 passed**
+    - `tests/test_lifespan_and_dependencies.py`: **11 passed**
+    - `tests/test_security.py`: **22 passed**
+    - `tests/test_wallet.py`: **21 passed** (earning, cap clamping, zero-credit omission, negative/bool rejection, policy provenance, atomic rollback, permanent idempotency across 7-day cache pruning, `threading.Barrier(4)` concurrent earn & expiry tests, selective `IntegrityError` translation vs unrelated `IntegrityError` propagation, expiry boundary/partial/zero-remaining tests, accounting reconciliation, strictly read-only `GET /api/v1/wallet` & `GET /api/v1/wallet/transactions` with zero DB writes/pruning, `500 INTERNAL_ERROR` on missing active policy, and security middleware protection)
+- **Dependency & Migration Verification:**
+  - `..\.venv\Scripts\pip.exe check` → `No broken requirements found.` (`exit 0`)
+  - `..\.venv\Scripts\alembic.exe upgrade head` & `..\.venv\Scripts\alembic.exe check` against temporary SQLite DB (`No new upgrade operations detected.`) exited `0`.
+- **Warnings (`97` expected, non-blocking):**
+  - `1` × `StarletteDeprecationWarning` (`fastapi/testclient.py:1`: `httpx` vs `httpx2`).
+  - `88` × `SAWarning` (`contextlib.py:144`: `44` × `uq_entertainment_sessions_single_open` and `44` × `uq_focus_sessions_single_open` skipped reflection during SQLite `batch_alter_table` across test DB fixtures).
+  - `4` × `SAWarning` (`migrations/env.py:98`) and `4` × `UserWarning` (`alembic/ddl/impl.py:859`) during `alembic check`.
+
+---
+
 ## Run #8 — PR #3 Concurrent Startup Test Correction Suite (`2026-12-19`)
 
 - **Branch / Interpreter:** `feat/003-milestone2-stage2-app-lifecycle-idempotency` · Python `3.12.13` (`.venv`)
