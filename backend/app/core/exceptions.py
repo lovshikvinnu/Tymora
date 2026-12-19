@@ -3,6 +3,7 @@
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -64,17 +65,25 @@ class InternalError(TymoraError):
         super().__init__(code=code, message=message, status_code=500, details=details)
 
 
+def to_json_safe_error_data(value: Any) -> Any:
+    """Convert nested error payloads (including BaseException ctx values) to JSON-safe data."""
+    return jsonable_encoder(
+        value,
+        custom_encoder={BaseException: lambda item: str(item)},
+    )
+
+
 def error_envelope(
     code: str,
     message: str,
     details: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build the standard API error response dictionary."""
+    """Build the standard JSON-safe API error response dictionary."""
     return {
         "error": {
             "code": code,
             "message": message,
-            "details": details or {},
+            "details": to_json_safe_error_data(details) if details else {},
         }
     }
 

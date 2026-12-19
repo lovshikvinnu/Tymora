@@ -1,9 +1,9 @@
 # Tymora API Specification (v0.1 Approved)
 
-> **Status:** Approved Contract Specification (Milestone 1 + Milestone 2 Stages 1–4 Implemented)  
+> **Status:** Approved Contract Specification (Milestone 1 + Milestone 2 Stages 1–5 Implemented)  
 > **Base URL:** `http://127.0.0.1:8000/api/v1`  
 > **Content Type:** `application/json; charset=utf-8`  
-> **Note:** Currently implemented endpoints: `GET /api/v1/health`, `GET /api/v1/wallet`, `GET /api/v1/wallet/transactions`, `GET /api/v1/policy`, and `PUT /api/v1/policy`. Remaining domain endpoints (`sessions`, `entertainment-sessions`) will be implemented in subsequent stages after approval.
+> **Note:** Currently implemented endpoints: `GET /api/v1/health`, `POST`/`GET /api/v1/sessions*`, `GET /api/v1/wallet`, `GET /api/v1/wallet/transactions`, `GET /api/v1/policy`, and `PUT /api/v1/policy`. Remaining entertainment-session endpoints (`entertainment-sessions`) are deferred to Milestone 3.
 
 ---
 
@@ -101,20 +101,31 @@
 
 ## 6. Key Endpoint Specifications
 
-### 6.1 Focus Sessions
+### 6.1 Focus Sessions (`Implemented in Stage 5`)
 
-#### `POST /api/v1/sessions`
-Starts a new manual focus session in `active` status and creates segment #1 in `focus_session_segments`. Returns `409 ACTIVE_SESSION_EXISTS` if any focus session is `active`, `paused`, or `needs_review`, and `409 CONFLICTING_ACTIVE_SESSION` if an entertainment session is currently `active`. Manual sessions are always `is_self_reported: true` and `verification_status: "self_reported"`.
+#### `POST /api/v1/sessions` (`201 Created`)
+Requires `X-Tymora-Request` (browser); `Idempotency-Key` is **optional** (UUIDv4 `<= 64` chars, retained **7 days** in `idempotency_records` with no permanent start-key guarantee after expiry).
+- Payload (`extra="forbid"`): `title` (`1..120` chars), `category` (`1..50` chars), optional `notes` (`<= 2,000` chars; whitespace-only normalized to `None`), optional `session_mode` (`"manual_online" | "manual_offline"`, defaulting to `"manual_online"` — mode label only, not offline sync).
+- Starts a new manual focus session in `active` status and creates segment `#1` (`ended_at: null`, `duration_seconds: null`).
+- Returns `409 ACTIVE_SESSION_EXISTS` if any focus session is `active`, `paused`, or `needs_review`, and `409 CONFLICTING_ACTIVE_SESSION` if an entertainment session is currently `active` (`ADR-010`). Manual sessions are always `is_self_reported: true` and `verification_status: "self_reported"`.
 
-#### `POST /api/v1/sessions/{session_id}/pause` & `/resume`
-- `pause` (`active` → `paused`): Closes the open `focus_session_segments` row. Paused sessions remain `paused` across server restarts and never earn rewards for paused time.
-- `resume` (`paused` → `active`): Checks that no entertainment session is currently `active` (`409 CONFLICTING_ACTIVE_SESSION` otherwise), then opens a new `focus_session_segments` row.
+#### `GET /api/v1/sessions`, `GET /api/v1/sessions/current`, and `GET /api/v1/sessions/{session_id}`
+Strictly read-only (`Host` check only; zero DB writes, zero expiry materialization, zero idempotency pruning):
+- `GET /api/v1/sessions`: Paginated (`limit` `1..100` default `20`; `offset >= 0` default `0`), optional `status` and `category` filters, ordered `started_at DESC, id DESC`.
+- `GET /api/v1/sessions/current`: Returns `200 OK` with `{"session": FocusSessionDetailResponse | null, "as_of": "<UTC Z>"}` (`session: null` when idle per `Q4`).
+- `GET /api/v1/sessions/{session_id}`: Validates UUIDv4 (`422 VALIDATION_ERROR` if malformed/non-v4; `404 SESSION_NOT_FOUND` if missing) and returns full detail including `segments` (`segment_index ASC`), `review_audits`, and `policy_audits` (`sequence_number ASC`).
+
+#### `POST /api/v1/sessions/{session_id}/pause`, `/resume`, and `/cancel`
+- `pause` (`active` → `paused`): Closes the open `focus_session_segments` row; if open segment `> 14,400`s, commits bounded `needs_review` state (`interruption_reason = "segment_exceeded_4h"`) before returning `409 SESSION_NEEDS_REVIEW`; if valid segment accumulation (`<= 14,400`s) would exceed `2,147,483,647`, rolls back and returns `422 VALIDATION_ERROR`. Paused sessions remain `paused` across server restarts and never earn rewards for paused time.
+- `resume` (`paused` → `active`): Checks inside `BEGIN IMMEDIATE` that no entertainment session is currently `active` (`409 CONFLICTING_ACTIVE_SESSION` otherwise), clears `paused_at`, and opens a new `focus_session_segments` row.
+- `cancel` (`active` | `paused` → `cancelled`): Disallowed from `needs_review` (`409 SESSION_NEEDS_REVIEW`, `Q2`; must use `/review` `discard_session`). On `active`, enforces the same `> 14,400`s Commit-Before-409 guard (`Q3-B`) and `<= 2,147,483,647` bound; otherwise sets `reward_seconds_granted: 0` without wallet mutations.
 
 #### `POST /api/v1/sessions/{session_id}/complete`
-Requires `Idempotency-Key` and `X-Tymora-Request`.
-- Rejects `needs_review` sessions with `409 SESSION_NEEDS_REVIEW`.
-- If the currently open segment exceeds 4 hours (`14,400`s), transitions the session to `needs_review` (`interruption_reason = "segment_exceeded_4h"`) and returns `409 SESSION_NEEDS_REVIEW` rather than silently granting credits.
-- Otherwise, closes the open segment, checks `total_active_seconds >= 60`, computes exact `total_active_seconds * 2` (default ratio), clamps against `10,800`s max cap (forfeiting excess), and creates an `earn` ledger entry + `48h` `credit_lot`.
+Requires `Idempotency-Key` (`400 MISSING_IDEMPOTENCY_KEY` if missing/blank; `422 VALIDATION_ERROR` if malformed/non-v4) and `X-Tymora-Request`.
+- Allowed from both `active` and `paused` (`Q1`).
+- Rejects `needs_review` sessions with `409 SESSION_NEEDS_REVIEW` and already-terminal sessions with `409 INVALID_STATE_TRANSITION` (closing Stage 3's zero-credit post-7d replay gap).
+- If `active` and open segment `> 14,400`s, commits bounded `needs_review` (`interruption_reason = "segment_exceeded_4h"`) and returns `409 SESSION_NEEDS_REVIEW`.
+- Otherwise, closes any open segment, computes reward via `reward_service.calculate_reward()` under the session's current `policy_id`, grants credits atomically via `wallet_service.earn_credits_in_tx()`, sets `status: "completed"` and `reward_seconds_granted`, and caches the `200 OK` response for 7 days in the same `BEGIN IMMEDIATE` transaction.
 
 #### `POST /api/v1/sessions/{session_id}/review` — Recovery Review (`needs_review`)
 Requires `Idempotency-Key` and `X-Tymora-Request`.
@@ -139,8 +150,8 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 **Validation Rules:**
 - Session must be in `needs_review` (`409 INVALID_STATE_TRANSITION` otherwise).
 - `review_note`: **mandatory** trimmed non-empty string (`1..1000` chars) for both actions.
-- `approved_active_seconds`: required integer `>= 0` for `adjust_and_complete` (cannot exceed raw elapsed seconds).
-- Writes an immutable row in `focus_session_review_audits`.
+- `approved_active_seconds`: required strict integer `0..raw_elapsed_seconds` (`<= 2,147,483,647`) for `adjust_and_complete`, and **forbidden** (`null` / omitted) for `discard_session`.
+- Writes an immutable row in `focus_session_review_audits`; `adjust_and_complete` settles reward and credits atomically, while `discard_session` moves the session to `cancelled` with `total_active_seconds: 0` and `reward_seconds_granted: 0`.
 
 ---
 

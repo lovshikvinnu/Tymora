@@ -40,12 +40,12 @@ All features follow Tymora's permanent documentation rules.
 - **Functional Requirements:** `start`, `pause`, `resume`, `complete`, `cancel`; single non-terminal session (`active`, `paused`, `needs_review`); mutual exclusion blocking `start`/`resume` if an entertainment session is `active` (`HTTP 409`); `focus_session_segments`; `needs_review` on server restart with open segment or open segment `> 4h` (`14,400`s); `paused` remains `paused` on restart; `adjust_and_complete` (explicit duration + mandatory review note) & `discard_session`; `focus_session_review_audits`; manual sessions tagged `self_reported`.
 - **Technical Design:** [API_SPEC.md](../api/API_SPEC.md), [DATABASE.md](../database/DATABASE.md), [ADR-004](../adr/ADR-004-focus-session-segments-and-recovery-review.md), [ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md), [ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md).
 - **Dependencies:** `FEAT-001`, `FEAT-002`.
-- **Implementation Tasks:** Models, repositories, startup recovery sweep, session state-machine service, `/api/v1/sessions*` routes.
-- **API & Database Changes:** `focus_sessions`, `focus_session_segments`, `focus_session_review_audits`, `/api/v1/sessions/*`.
-- **Testing Requirements:** State transitions, single-open `409`, restart & >4h `needs_review`, `paused` restart preservation, mandatory note & audit record checks.
-- **Acceptance Criteria:** Paused intervals never earn; interrupted sessions never earn silently; `complete` and `review` are idempotent.
-- **Implementation Status:** `Approved` *(not started)*
-- **Known Limitations:** Manual sessions are self-reported only.
+- **Implementation Tasks:** ORM duration bounds + `Migration 0004_focus_persisted_duration_bounds`, `schemas/focus.py`, `focus_repository.py`, `focus_service.py` (lifecycle, Commit-Before-409 4h guard, startup recovery + `FocusRecoveryIntegrityError`, `ADR-010` mutual exclusion, 7d idempotency + `reward_service`/`wallet_service` settlement), `/api/v1/sessions*` routes, `_lifespan` recovery integration.
+- **API & Database Changes:** `focus_sessions`, `focus_session_segments`, `focus_session_review_audits` (`<= 2,147,483,647` constraints preserving `NULL` on open segments via `Migration 0004`), `/api/v1/sessions/*`.
+- **Testing Requirements:** State transitions, single-open `409`, restart & >4h `needs_review` across `pause`/`complete`/`cancel`, startup integrity validation, `paused` restart preservation, mandatory note & audit record checks, valid-segment overflow rollback, zero-credit post-7d protection, `ADR-010` mutual exclusion, concurrency, and `Migration 0004` upgrade/downgrade tests.
+- **Acceptance Criteria:** Paused intervals never earn; interrupted sessions commit `needs_review` before 409; zero-credit completion cannot re-earn after 7d cache expiry; `complete` and `review` are idempotent.
+- **Implementation Status:** `Implemented & Tested (Awaiting PR Review — Milestone 2 Stage 5)`
+- **Known Limitations:** Manual sessions are self-reported only; `session_mode` supports `"manual_online" | "manual_offline"` as a label without offline sync (`FEAT-105`).
 
 ### `FEAT-004`: Reward Calculation Engine & Policy Configuration
 - **Priority:** `P0`

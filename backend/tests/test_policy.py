@@ -281,7 +281,8 @@ class TestPolicyVersioningReassignmentAuditAndCapLowering:
         engine = build_engine(db_url)
         try:
             p_id = policy_service.initialize_default_policy(engine)
-            _seed_focus_session(engine, policy_id=p_id, status="active")
+            # Paused sessions remain intact across lifespan startup recovery (ADR-008).
+            _seed_focus_session(engine, policy_id=p_id, status="paused")
             snapshot_before = _snapshot_all_tables(engine)
         finally:
             engine.dispose()

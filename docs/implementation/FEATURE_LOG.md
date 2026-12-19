@@ -4,6 +4,21 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 2 Stage 5 — Focus Session Lifecycle, Recovery & Persisted Duration Bounds (`FEAT-003`) (2026-12-19)
+
+- **Branch:** `feat/006-milestone2-stage5-focus-lifecycle` (branched from `main` at `b0b391235336fda78ff0d05a2827c1c33d757ccbbada7b934f9f45e4c85ba8a3`)
+- **Objective:** Implement manual focus session lifecycle endpoints (`/api/v1/sessions*`), startup recovery & `FocusRecoveryIntegrityError` invariant checks in FastAPI `_lifespan`, 4-hour (`> 14,400`s) Commit-Before-409 recovery guard across `pause`/`complete`/`cancel`, `ADR-010` mutual exclusion inside `BEGIN IMMEDIATE`, atomic `reward_service` + `wallet_service` + 7-day idempotency integration closing zero-credit post-7d replay gaps, and `Migration 0004_focus_persisted_duration_bounds` following owner-approved Stage 5 architecture (`Q1`–`Q6`).
+- **What Was Implemented:**
+  - `backend/app/models/focus.py` & `backend/migrations/versions/0004_focus_persisted_duration_bounds.py`: Added 4 portable `<= POSTGRES_INT32_MAX` `CheckConstraint`s across `FocusSession.total_active_seconds`, non-`NULL` `FocusSessionSegment.duration_seconds` (`NULL` preserved for open segments), `FocusSessionReviewAudit.raw_elapsed_seconds`, and `FocusSessionReviewAudit.approved_active_seconds`; implemented online-only Migration `0004` embedding frozen `_FROZEN_INT32_MAX = 2147483647`, historical preflight across all 3 tables, offline `--sql` guard, and explicit restoration of `uq_focus_sessions_single_open` and `uq_focus_segment_single_open` partial unique indexes across SQLite batch rebuilds.
+  - `backend/app/core/exceptions.py`: Extracted shared `to_json_safe_error_data()` into `error_envelope()` so both `TymoraError` and `RequestValidationError` handlers safely serialize nested `BaseException` values (also applied in `focus_service.py` `_validate_start_request` and `_validate_review_request`).
+  - `backend/app/schemas/focus.py`, `backend/app/repositories/focus_repository.py`, `backend/app/services/focus_service.py`: Added strict schemas (`2,000`-char `notes`, `1,000`-char `review_note`, `StrictInt`/`StrictStr`, `extra="forbid"`, `UtcDateTime`), non-committing repository queries, and transaction-owning `focus_service` implementing `Q1`–`Q6`, Commit-Before-409 outcome pattern, valid-segment cumulative overflow rollback (`422 VALIDATION_ERROR`), bounded recovery baselines on extreme jumps, `ADR-010` entertainment conflict checks, startup recovery, and strictly read-only GETs.
+  - `backend/app/api/v1/sessions.py`, `backend/app/api/v1/router.py`, `backend/app/main.py`: Registered `/sessions/current` strictly before `/sessions/{session_id}`, mounted all 9 focus endpoints, and integrated `recover_interrupted_focus_sessions(engine)` into `_lifespan` after `initialize_default_policy(engine)`.
+  - Tests: Added `backend/tests/test_focus_sessions.py` (`29` tests), extended `backend/tests/test_database.py` (`19` tests including `Migration 0004` upgrade/downgrade/offline/preflight), and updated `test_policy.py::test_identical_policy_submission_is_zero_write_noop` to seed `"paused"` across lifespan restart per `ADR-008`.
+- **Tests & Checks Executed (Local):** Latest PR `#8` verification: `pytest -v tests/test_focus_sessions.py` → **29 passed** (`59` expected warnings, `4.35s`); full `pytest -v` → **239 passed, 0 failed** (`259` expected warnings) in `14.62s`; `pip check` → `No broken requirements found.`; temporary-DB Alembic `upgrade head` & `check` → `No new upgrade operations detected.` (`exit 0`; prior Run #13 verified `downgrade -1` and re-`upgrade head`).
+- **Remaining Work:** Open Stage 5 implementation PR into `main` (unmerged) for architecture review; await Milestone 2 Stage 6 final integration/regression sign-off.
+
+---
+
 ## Milestone 2 Stage 4 — Reward Calculation Engine, Policy Config APIs & Reassignment Audit (`FEAT-004`) (2026-12-19)
 
 - **Branch:** `feat/005-milestone2-stage4-reward-policy` (branched from `main` at `16a7a43dad0b7b017bbd9048682f2ec59a0d508f8ca114b1fb2fa8ef100deba2`)

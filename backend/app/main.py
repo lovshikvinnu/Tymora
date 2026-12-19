@@ -11,6 +11,7 @@ from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.security import configure_security
 from app.database.session import build_engine, create_session_factory
+from app.services.focus_service import recover_interrupted_focus_sessions
 from app.services.policy_service import initialize_default_policy
 
 
@@ -30,6 +31,7 @@ async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
     )
     try:
         default_policy_id = initialize_default_policy(engine)
+        recover_interrupted_focus_sessions(engine)
         session_factory = create_session_factory(engine)
         application.state.db_engine = engine
         application.state.db_session_factory = session_factory
