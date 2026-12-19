@@ -321,7 +321,7 @@ sequenceDiagram
 ## 6. Reward Engine Integration & Idempotency
 
 ### 6.1 Atomic 7-Step Completion Sequence (`complete` & `review/adjust_and_complete`)
-After validating path `session_id`, `Idempotency-Key` header, and request payload **before** opening SQLite connections:
+After validating path `session_id` (`parse_uuidv4`), validating/normalizing the `Idempotency-Key` header (`validate_idempotency_key`), validating the request payload, and computing `request_hash = idempotency_service.compute_request_hash(operation=..., target_resource_id=validated_session_id, payload=...)` **before** opening SQLite connections:
 
 Inside `with immediate_transaction(engine) as session:`:
 1. **7-Day Idempotency Lookup:** Call `idempotency_service.lookup_cached_response(session, operation=..., idempotency_key=normalized_key, request_hash=request_hash, now_utc=resolved_now, prune_expired=True)`.
@@ -357,9 +357,14 @@ Inside `with immediate_transaction(engine) as session:`:
 
 ### 6.3 Start Idempotency (`POST /api/v1/sessions`) — 7-Day Retention & Post-Expiry Behavior (`Q6` Approved)
 - When `Idempotency-Key` is **omitted** on `POST /api/v1/sessions`, no `idempotency_records` row is checked or stored; the endpoint creates a new focus session (or fails with `409 ACTIVE_SESSION_EXISTS` / `409 CONFLICTING_ACTIVE_SESSION`).
-- When `Idempotency-Key` is **provided** on `POST /api/v1/sessions`:
-  - **Within 7 days (`expires_at > now_utc`):** `idempotency_service.lookup_cached_response(..., operation="focus_session_start", target_resource_id=None)` checks the canonical SHA-256 request hash (`title`, `category`, `notes`, `session_mode`). An identical retry replays the cached `201 Created` payload (preventing a false `409 ACTIVE_SESSION_EXISTS` on network-timeout retries); a mismatched payload raises `409 IDEMPOTENCY_KEY_CONFLICT`. On first success, `store_cached_response(..., response_status=201)` persists the record for `7` days inside the same `BEGIN IMMEDIATE` transaction.
-  - **After 7 days (`expires_at <= now_utc`):** There is **no permanent start-key table, column, or permanent start-key guarantee**. Once expired, `lookup_cached_response(..., prune_expired=True)` deletes the stale `idempotency_records` entry and processes the call as a **new start request**: if a non-terminal focus session exists, it returns `409 ACTIVE_SESSION_EXISTS`; if an entertainment session is active, it returns `409 CONFLICTING_ACTIVE_SESSION`; otherwise it starts a new focus session (`201 Created`) and records a fresh 7-day `idempotency_records` row.
+- When `Idempotency-Key` is **provided** on `POST /api/v1/sessions` (pre-validated with `validate_idempotency_key` before opening a transaction):
+  - **Two-step fingerprinting & lookup sequence (matching Stage 2 `idempotency_service.py`):**
+    1. Before opening `immediate_transaction(engine)` (or prior to lookup), compute:
+       `request_hash = idempotency_service.compute_request_hash(operation="focus_session_start", target_resource_id=None, payload=normalized_start_payload)` *(over normalized `title`, `category`, `notes`, `session_mode`)*.
+    2. Inside `immediate_transaction(engine)`, call:
+       `idempotency_service.lookup_cached_response(session, operation="focus_session_start", idempotency_key=normalized_key, request_hash=request_hash, now_utc=resolved_now, prune_expired=True)`.
+  - **Within 7 days (`expires_at > now_utc`):** An identical retry matches `request_hash` and replays the cached `201 Created` payload (preventing a false `409 ACTIVE_SESSION_EXISTS` on network-timeout retries); a mismatched payload raises `409 IDEMPOTENCY_KEY_CONFLICT`. On first success, `idempotency_service.store_cached_response(session, operation="focus_session_start", idempotency_key=normalized_key, request_hash=request_hash, response_status=201, response_body=..., now_utc=resolved_now)` persists the record for `7` days inside the same `BEGIN IMMEDIATE` transaction.
+  - **After 7 days (`expires_at <= now_utc`):** There is **no permanent start-key table, column, or permanent start-key guarantee**. Once expired, `lookup_cached_response(..., prune_expired=True)` deletes the stale `idempotency_records` entry and returns `None`, so the call proceeds as a **new start request**: if a non-terminal focus session exists, it returns `409 ACTIVE_SESSION_EXISTS`; if an entertainment session is active, it returns `409 CONFLICTING_ACTIVE_SESSION`; otherwise it starts a new focus session (`201 Created`) and records a fresh 7-day `idempotency_records` row.
 
 *(Note: Why cache only terminal `200 OK` completions/reviews and `201 Created` starts—not `409 SESSION_NEEDS_REVIEW`? Caching a `409` under `K1` isn't needed because `/review` uses a separate operation `"focus_session_review"`, and retrying `/complete` without resolving `/review` deterministically hits `status == 'needs_review'` in Step 2 and returns `409 SESSION_NEEDS_REVIEW` anyway.)*
 
