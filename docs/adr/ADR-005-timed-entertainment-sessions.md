@@ -26,4 +26,4 @@ Adopt **timed entertainment sessions** (`entertainment_sessions`) as the spendin
 ## Consequences and Trade-Offs
 
 - **Positive:** Accurate duration-based spending and seamless path toward future automated tracking.
-- **Trade-off:** Introduces an overdraft edge case if a user stops a session after exceeding their available wallet balance (tracked in Pending Decisions).
+- **Trade-off:** Requires clear lifecycle and overdraft settlement rules when elapsed time exceeds available balance (finalized in [ADR-007](ADR-007-entertainment-overdraft-and-session-lifecycle.md)).

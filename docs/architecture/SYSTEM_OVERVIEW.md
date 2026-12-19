@@ -1,7 +1,7 @@
 # Tymora System Overview
 
-> **Status:** Approved Architecture (v0.1 Design Stage — Not Yet Implemented)  
-> **Related:** [ARCHITECTURE.md](ARCHITECTURE.md) · [COMPONENTS.md](COMPONENTS.md) · [ADR-001](../decisions/ADR/ADR-001-modular-monolith-and-server-independence.md)
+> **Status:** Approved Architecture (v0.1 Design — Ready for Implementation Approval)  
+> **Related:** [ARCHITECTURE.md](ARCHITECTURE.md) · [COMPONENTS.md](COMPONENTS.md) · [ADR-001](../adr/ADR-001-modular-monolith-and-server-independence.md)
 
 ---
 
@@ -11,7 +11,7 @@ Tymora is a personal time-intelligence and productivity reward system built on t
 
 **Work → Earn → Enjoy**
 
-Users complete productive focus sessions to earn entertainment credits into a server-authoritative wallet and spend those credits through timed entertainment sessions.
+Users complete productive focus sessions to earn entertainment credits into a server-authoritative wallet and spend those credits through manually controlled timed entertainment sessions.
 
 ---
 
@@ -27,7 +27,7 @@ flowchart LR
             PROXY["Vite Dev Proxy (/api -> 127.0.0.1:8000)"]
         end
         subgraph Backend["Tymora Backend (FastAPI, 127.0.0.1:8000)"]
-            SEC["Host / Origin / CORS / CSRF Middleware"]
+            SEC["Host / Origin / Sec-Fetch-Site / X-Tymora-Request / CORS Middleware"]
             API["API Layer (api/v1/ + schemas/)"]
             SVC["Service Layer (services/)"]
             REPO["Repository Layer (repositories/)"]
@@ -43,8 +43,8 @@ flowchart LR
     end
 
     UI --> PROXY -->|REST JSON /api/v1| SEC --> API --> SVC --> REPO --> ORM --> DB
-    WIN -.->|Planned| SEC
-    EXT -.->|Planned| SEC
+    WIN -.->|Planned trusted local/device client| SEC
+    EXT -.->|Planned browser extension| SEC
     AND -.->|Planned via secure tunnel| SEC
 ```
 

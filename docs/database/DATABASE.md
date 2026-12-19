@@ -1,20 +1,20 @@
-# Tymora Database Design Specification (v0.1 Approved Direction)
+# Tymora Database Design Specification (v0.1 Approved)
 
-> **Status:** Updated with Approved Architecture Decisions (Tymora v0.1)  
+> **Status:** Approved Schema Design (Ready for Implementation Approval)  
 > **Engine:** SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`) via **synchronous SQLAlchemy 2.x** and **Alembic** migrations. Designed for clean future portability to PostgreSQL.
 
 ---
 
 ## 1. Approved Database Foundations
 
-1. **Synchronous SQLAlchemy 2.x:** Uses Python's synchronous `sqlite3` DBAPI (`Session`, `sessionmaker`) rather than `aiosqlite`.
+1. **Synchronous SQLAlchemy 2.x:** Uses Python's synchronous `sqlite3` DBAPI (`Session`, `sessionmaker`) rather than `aiosqlite` ([ADR-002](../adr/ADR-002-synchronous-sqlalchemy-sqlite-wal.md)).
 2. **SQLite Connection Pragmas (enforced on every connection):**
    - `PRAGMA journal_mode = WAL;`
    - `PRAGMA foreign_keys = ON;`
    - `PRAGMA busy_timeout = 5000;`
-3. **Atomic Transactions:** All wallet and session mutations execute inside explicit atomic transactions (`BEGIN IMMEDIATE` on SQLite write sessions) to eliminate write-skew and concurrent double-spend races.
+3. **Atomic Transactions:** All wallet and session mutations execute inside explicit atomic transactions (`BEGIN IMMEDIATE` on SQLite write sessions).
 4. **UUID Primary Keys & UTC Timestamps:** All primary keys use UUIDv4 (`Uuid` / `CHAR(36)`), and all datetime columns store UTC timestamps (`DateTime(timezone=True)`).
-5. **Integer Seconds Everywhere:** All durations, balances, caps, and credit amounts are stored as `INTEGER` seconds.
+5. **Integer Seconds Everywhere:** All durations, balances, caps, overdrafts, and credit amounts are stored as `INTEGER` seconds.
 6. **Non-Mutating GET Reads:** `GET` queries never insert `expire` ledger entries or update `credit_lots`. Live available balance during reads filters `expires_at > now_utc`.
 
 ---
@@ -25,7 +25,9 @@
 erDiagram
     REWARD_POLICIES ||--o{ FOCUS_SESSIONS : "governs"
     FOCUS_SESSIONS ||--|{ FOCUS_SESSION_SEGMENTS : "tracks active work"
+    FOCUS_SESSIONS ||--o{ FOCUS_SESSION_REVIEW_AUDITS : "audited by"
     FOCUS_SESSIONS ||--o| WALLET_TRANSACTIONS : "earns"
+    ENTERTAINMENT_SESSIONS ||--|{ ENTERTAINMENT_SESSION_SEGMENTS : "tracks active spend"
     ENTERTAINMENT_SESSIONS ||--o| WALLET_TRANSACTIONS : "spends"
     WALLET_TRANSACTIONS ||--o| CREDIT_LOTS : "creates (for earn)"
     WALLET_TRANSACTIONS ||--o{ WALLET_ALLOCATIONS : "debits (for spend/expire)"
@@ -71,17 +73,41 @@ erDiagram
         datetime created_at
     }
 
+    FOCUS_SESSION_REVIEW_AUDITS {
+        uuid id PK
+        uuid focus_session_id FK
+        string action
+        string previous_status
+        int raw_elapsed_seconds
+        int approved_active_seconds
+        text review_note
+        datetime reviewed_at
+        datetime created_at
+    }
+
     ENTERTAINMENT_SESSIONS {
         uuid id PK
         string activity_label
         text notes
         string status
         datetime started_at
+        datetime paused_at
         datetime ended_at
-        int duration_seconds
+        int total_active_seconds
         int credits_deducted_seconds
+        int overdraft_seconds
         datetime created_at
         datetime updated_at
+    }
+
+    ENTERTAINMENT_SESSION_SEGMENTS {
+        uuid id PK
+        uuid entertainment_session_id FK
+        int segment_index
+        datetime started_at
+        datetime ended_at
+        int duration_seconds
+        datetime created_at
     }
 
     WALLET_TRANSACTIONS {
@@ -139,7 +165,7 @@ Versioned reward policies. Updating the policy creates a new active row and mark
 | --- | --- | --- | --- | --- |
 | `id` | `Uuid` | `CHAR(36)` | `PRIMARY KEY` | UUIDv4 |
 | `earn_ratio_numerator` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (earn_ratio_numerator >= 1)` | Default `2` |
-| `earn_ratio_denominator` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (earn_ratio_denominator >= 1)` | Default `1` (1 min work = 2 min entertainment) |
+| `earn_ratio_denominator` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (earn_ratio_denominator >= 1)` | Default `1` (`1:2` work:entertainment) |
 | `max_balance_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (max_balance_seconds >= 60)` | Default `10800` (180 min) |
 | `credit_expiry_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (credit_expiry_seconds >= 60)` | Default `172800` (48 hours) |
 | `min_earning_interval_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (min_earning_interval_seconds >= 1)` | Default `60` |
@@ -169,15 +195,15 @@ Tracks manual focus sessions. Only **one non-terminal session** (`active`, `paus
 | `started_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 | `paused_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC; populated when paused |
 | `ended_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC; populated when terminal (`completed`/`cancelled`) |
-| `total_active_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (total_active_seconds >= 0)` | Sum of finalized active segments (0 until segments close) |
+| `total_active_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (total_active_seconds >= 0)` | Sum of finalized active segments (or approved duration after review) |
 | `reward_seconds_granted` | `Integer` | `INTEGER` | `NULL`, `CHECK (reward_seconds_granted >= 0)` | Populated on terminal state |
-| `interruption_reason` | `String(120)` | `VARCHAR(120)` | `NULL` | Populated if transitioned to `needs_review` |
+| `interruption_reason` | `String(120)` | `VARCHAR(120)` | `NULL` | e.g., `server_restart_open_segment` \| `segment_exceeded_4h` |
 | `reviewed_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC; populated when recovery review resolved |
 | `created_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 | `updated_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 
 **Constraints & Indexes:**
-- `UNIQUE INDEX uq_focus_sessions_single_open ON focus_sessions ((1)) WHERE status IN ('active', 'paused', 'needs_review')` — enforces the single non-terminal focus session invariant at the database level.
+- `UNIQUE INDEX uq_focus_sessions_single_open ON focus_sessions ((1)) WHERE status IN ('active', 'paused', 'needs_review')`
 - `ix_focus_sessions_status` on `(status)`
 - `ix_focus_sessions_started_at` on `(started_at DESC)`
 
@@ -191,42 +217,86 @@ Records each continuous active work interval for a `focus_sessions` row. Paused 
 | --- | --- | --- | --- | --- |
 | `id` | `Uuid` | `CHAR(36)` | `PRIMARY KEY` | UUIDv4 |
 | `focus_session_id` | `Uuid` | `CHAR(36)` | `NOT NULL`, `FOREIGN KEY -> focus_sessions(id) ON DELETE CASCADE` | Parent session |
-| `segment_index` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (segment_index >= 1)` | 1-based monotonic index within session |
-| `started_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC segment start (on session start or resume) |
-| `ended_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC segment end (on pause, complete, cancel, or review resolution) |
-| `duration_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (duration_seconds >= 0)` | `int((ended_at - started_at).total_seconds())` or reviewed duration |
+| `segment_index` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (segment_index >= 1)` | 1-based monotonic index |
+| `started_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC segment start |
+| `ended_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC segment end (null while active) |
+| `duration_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (duration_seconds >= 0)` | Integer seconds when closed |
 | `created_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 
 **Constraints & Indexes:**
 - `UNIQUE (focus_session_id, segment_index)`
-- `UNIQUE INDEX uq_focus_segment_single_open ON focus_session_segments (focus_session_id) WHERE ended_at IS NULL` — at most one open segment per session.
+- `UNIQUE INDEX uq_focus_segment_single_open ON focus_session_segments (focus_session_id) WHERE ended_at IS NULL`
 
 ---
 
-### 3.4 `entertainment_sessions`
+### 3.4 `focus_session_review_audits`
 
-Tracks manually controlled timed entertainment sessions that consume wallet credits upon completion (`stop`).
+Immutable audit log created whenever an interrupted (`needs_review`) focus session is reviewed ([ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md)).
+
+| Column | SQLAlchemy Type | SQLite Type | Constraints | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | `Uuid` | `CHAR(36)` | `PRIMARY KEY` | UUIDv4 |
+| `focus_session_id` | `Uuid` | `CHAR(36)` | `NOT NULL`, `FOREIGN KEY -> focus_sessions(id)` | Reviewed session |
+| `action` | `String(32)` | `VARCHAR(32)` | `NOT NULL` | `adjust_and_complete` \| `discard_session` |
+| `previous_status` | `String(20)` | `VARCHAR(20)` | `NOT NULL` | `needs_review` |
+| `raw_elapsed_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (raw_elapsed_seconds >= 0)` | Unreviewed active + open-segment elapsed seconds |
+| `approved_active_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (approved_active_seconds >= 0)` | User-confirmed active seconds (`0` for `discard_session`) |
+| `review_note` | `Text` | `TEXT` | `NOT NULL` | Mandatory explanation from user |
+| `reviewed_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
+| `created_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
+
+**Indexes:**
+- `ix_focus_review_audits_session` on `(focus_session_id, created_at DESC)`
+
+---
+
+### 3.5 `entertainment_sessions`
+
+Tracks manually controlled timed entertainment sessions (`start`, `pause`, `resume`, `stop`; **no cancel** in v0.1). Only **one non-terminal entertainment session** (`active` or `paused`) may exist at a time ([ADR-007](../adr/ADR-007-entertainment-overdraft-and-session-lifecycle.md)).
 
 | Column | SQLAlchemy Type | SQLite Type | Constraints | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | `Uuid` | `CHAR(36)` | `PRIMARY KEY` | UUIDv4 |
 | `activity_label` | `String(80)` | `VARCHAR(80)` | `NOT NULL` | e.g., `YouTube`, `Gaming`, `Netflix` |
 | `notes` | `Text` | `TEXT` | `NULL` | Optional user notes |
-| `status` | `String(20)` | `VARCHAR(20)` | `NOT NULL` | `active` \| `completed` \| `cancelled` |
+| `status` | `String(20)` | `VARCHAR(20)` | `NOT NULL` | `active` \| `paused` \| `completed` |
 | `started_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
-| `ended_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC |
-| `duration_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (duration_seconds >= 0)` | Actual elapsed integer seconds |
-| `credits_deducted_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (credits_deducted_seconds >= 0)` | Actual credits deducted from wallet |
+| `paused_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC; populated when paused |
+| `ended_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC; populated on `stop` |
+| `total_active_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (total_active_seconds >= 0)` | Actual elapsed active entertainment seconds |
+| `credits_deducted_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (credits_deducted_seconds >= 0)` | Unexpired credits actually deducted on `stop` |
+| `overdraft_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (overdraft_seconds >= 0)` | `max(0, total_active_seconds - credits_deducted_seconds)` |
 | `created_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 | `updated_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 
 **Constraints & Indexes:**
+- `UNIQUE INDEX uq_entertainment_sessions_single_open ON entertainment_sessions ((1)) WHERE status IN ('active', 'paused')`
 - `ix_entertainment_sessions_status` on `(status)`
 - `ix_entertainment_sessions_started_at` on `(started_at DESC)`
 
 ---
 
-### 3.5 `wallet_transactions`
+### 3.6 `entertainment_session_segments`
+
+Records each continuous active entertainment interval so paused periods never consume credits and prior consumption is never erased.
+
+| Column | SQLAlchemy Type | SQLite Type | Constraints | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | `Uuid` | `CHAR(36)` | `PRIMARY KEY` | UUIDv4 |
+| `entertainment_session_id` | `Uuid` | `CHAR(36)` | `NOT NULL`, `FOREIGN KEY -> entertainment_sessions(id) ON DELETE CASCADE` | Parent entertainment session |
+| `segment_index` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (segment_index >= 1)` | 1-based monotonic index |
+| `started_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC segment start |
+| `ended_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC segment end (null while active) |
+| `duration_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (duration_seconds >= 0)` | Integer seconds when closed |
+| `created_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
+
+**Constraints & Indexes:**
+- `UNIQUE (entertainment_session_id, segment_index)`
+- `UNIQUE INDEX uq_entertainment_segment_single_open ON entertainment_session_segments (entertainment_session_id) WHERE ended_at IS NULL`
+
+---
+
+### 3.7 `wallet_transactions`
 
 Immutable append-only ledger of all balance-affecting events.
 
@@ -250,7 +320,7 @@ Immutable append-only ledger of all balance-affecting events.
 
 ---
 
-### 3.6 `credit_lots`
+### 3.8 `credit_lots`
 
 Each `earn` transaction (> 0 credited seconds) creates one `credit_lot` expiring 48 hours (`172,800`s) after earning.
 
@@ -270,7 +340,7 @@ Each `earn` transaction (> 0 credited seconds) creates one `credit_lot` expiring
 
 ---
 
-### 3.7 `wallet_allocations`
+### 3.9 `wallet_allocations`
 
 Audit bridge linking every `spend` or `expire` transaction to the `credit_lots` it deducted from.
 
@@ -288,14 +358,14 @@ Audit bridge linking every `spend` or `expire` transaction to the `credit_lots` 
 
 ---
 
-### 3.8 `idempotency_records`
+### 3.10 `idempotency_records`
 
 Stores completed mutation results keyed by `(operation, idempotency_key)`. Replaying the same key with a matching `request_hash` returns the cached response; replaying with a different `request_hash` returns `HTTP 409 Conflict`.
 
 | Column | SQLAlchemy Type | SQLite Type | Constraints | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | `Uuid` | `CHAR(36)` | `PRIMARY KEY` | UUIDv4 |
-| `operation` | `String(40)` | `VARCHAR(40)` | `NOT NULL` | e.g., `focus_complete`, `entertainment_stop` |
+| `operation` | `String(40)` | `VARCHAR(40)` | `NOT NULL` | e.g., `focus_complete`, `focus_review`, `entertainment_stop` |
 | `idempotency_key` | `String(64)` | `VARCHAR(64)` | `NOT NULL` | Client UUID header |
 | `request_hash` | `String(64)` | `VARCHAR(64)` | `NOT NULL` | SHA-256 of canonical request + target ID |
 | `response_status` | `Integer` | `INTEGER` | `NOT NULL` | Cached HTTP status code |
@@ -308,55 +378,42 @@ Stores completed mutation results keyed by `(operation, idempotency_key)`. Repla
 
 ---
 
-## 4. Wallet Ledger, Reward, and Expiry Semantics
+## 4. Wallet Ledger, Reward, Expiry & Overdraft Logic
 
 ### 4.1 Read-Only Balance Calculation (`GET` Paths)
 
-`GET` endpoints **never** write to the database. To compute the live spendable balance:
+`GET` endpoints **never** write to the database:
 
 $$\text{available\_balance\_seconds} = \sum_{\substack{\text{status='active'} \\ \text{expires\_at} > \text{now\_utc}}} \text{credit\_lots.remaining\_seconds}$$
 
-When all overdue lots have been materialized on write paths, this value equals $\sum \text{wallet\_transactions.amount\_seconds}$ minus any newly elapsed unexpired-flag lots.
-
 ### 4.2 Expiry Materialization (Write Paths Only)
 
-At the start of any wallet-mutating transaction (`focus_complete`, `entertainment_stop`, or future scheduled maintenance write job) inside `BEGIN IMMEDIATE`:
+At the start of any wallet-mutating write transaction inside `BEGIN IMMEDIATE`:
+1. Select `credit_lots` where `status = 'active'`, `expires_at <= now_utc`, and `remaining_seconds > 0`.
+2. For each overdue lot, append `wallet_transactions` (`expire`, `-lot.remaining_seconds`), append `wallet_allocations`, and set `lot.remaining_seconds = 0`, `lot.status = 'expired'`.
 
-1. Find `credit_lots` where `status = 'active'` AND `expires_at <= now_utc` AND `remaining_seconds > 0`.
-2. For each overdue lot:
-   - Append `wallet_transactions` (`transaction_type = 'expire'`, `amount_seconds = -lot.remaining_seconds`).
-   - Append `wallet_allocations(transaction_id, lot.id, lot.remaining_seconds)`.
-   - Set `lot.remaining_seconds = 0`, `lot.status = 'expired'`, `lot.updated_at = now_utc`.
+### 4.3 Focus Session Reward Calculation
 
-### 4.3 Reward Calculation on Focus Session Completion
+1. If interrupted (server restart with open segment, or open segment `> 14,400s`), transition to `needs_review` and block `complete` until reviewed via `focus_session_review_audits`.
+2. On completion (or `adjust_and_complete`):
+   - `total_active_seconds < 60` → `raw_reward_seconds = 0`.
+   - `total_active_seconds >= 60` → `raw_reward_seconds = (total_active_seconds * earn_ratio_numerator) // earn_ratio_denominator` (exact integer seconds).
+3. Clamp to cap (`10,800`s): `credited_seconds = min(raw_reward_seconds, max(0, max_balance_seconds - current_balance))`; excess is forfeited at grant time.
+4. If `credited_seconds > 0`, insert `earn` transaction and `credit_lot` (`expires_at = now_utc + 172800s`).
 
-Inside an atomic write transaction:
+### 4.4 Entertainment Session Settlement & Overdraft (`stop`)
 
-1. Materialize any overdue expired lots first.
-2. Close any open `focus_session_segments` row (`ended_at = now_utc`, `duration_seconds = int((now_utc - started_at).total_seconds())`).
-3. Compute `total_active_seconds = sum(segment.duration_seconds for segment in session.segments)`.
-4. Evaluate against policy:
-   - If `total_active_seconds < policy.min_earning_interval_seconds` (`60`s): `raw_reward_seconds = 0`.
-   - Else: `raw_reward_seconds = (total_active_seconds * policy.earn_ratio_numerator) // policy.earn_ratio_denominator` (exact integer seconds; with `2/1`, `90s` → `180s`).
-5. Compute `current_balance = SUM(active non-expired credit_lots.remaining_seconds)`.
-6. Compute `headroom = max(0, policy.max_balance_seconds - current_balance)` (`max_balance_seconds = 10800`).
-7. `credited_seconds = min(raw_reward_seconds, headroom)`. Excess `(raw_reward_seconds - credited_seconds)` is forfeited at grant time.
-8. If `credited_seconds > 0`, insert `wallet_transactions` (`earn`, `+credited_seconds`) and `credit_lots` (`expires_at = now_utc + policy.credit_expiry_seconds`).
-
-### 4.4 Earliest-Expiring-First Deduction on Entertainment Stop
-
-Inside an atomic write transaction:
-
-1. Materialize any overdue expired lots first.
-2. Compute `duration_seconds = int((now_utc - entertainment_session.started_at).total_seconds())`.
-3. Verify `available_balance >= duration_seconds`; if insufficient (subject to overdraft settlement rule in Section 5), fail cleanly with `HTTP 409 Conflict` (`INSUFFICIENT_CREDITS`) without mutating ledger rows.
-4. Select `credit_lots` where `status = 'active'` and `remaining_seconds > 0` ordered by `expires_at ASC, created_at ASC`.
-5. Insert `wallet_transactions` (`spend`, `-deducted_seconds`, `entertainment_session_id = session.id`).
-6. Deduct across lots earliest-expiring-first, inserting `wallet_allocations` and marking depleted lots `status = 'depleted'`.
+Inside an atomic `BEGIN IMMEDIATE` transaction on `stop`:
+1. Check `idempotency_records`.
+2. Materialize overdue expired lots.
+3. Close any open `entertainment_session_segments` row and sum `total_active_seconds`.
+4. Compute `available_balance = SUM(active non-expired credit_lots.remaining_seconds)`.
+5. Compute `deducted = min(total_active_seconds, available_balance)` and `overdraft_seconds = max(0, total_active_seconds - deducted)`.
+6. If `deducted > 0`, insert `spend` ledger transaction (`-deducted`) and deduct across `credit_lots` ordered by `expires_at ASC, created_at ASC`, writing `wallet_allocations`.
+7. Close `entertainment_sessions` (`status = 'completed'`, `credits_deducted_seconds = deducted`, `overdraft_seconds = overdraft_seconds`). Wallet balance remains `>= 0`.
 
 ---
 
-## 5. Related Decisions & References
+## 5. Related Decisions
 
-- **Approved Decisions:** [ADR-002](../decisions/ADR/ADR-002-synchronous-sqlalchemy-sqlite-wal.md), [ADR-003](../decisions/ADR/ADR-003-ledger-credit-lots-and-fifo-expiry.md), [ADR-004](../decisions/ADR/ADR-004-focus-session-segments-and-recovery-review.md), [ADR-005](../decisions/ADR/ADR-005-timed-entertainment-sessions.md)
-- **Unresolved Edge Decisions:** See [Pending Architecture Decisions](../decisions/PENDING_DECISIONS.md) (`PD-001`, `PD-002`, `PD-003`).
+See [ADR Index](../adr/README.md) (`ADR-002`, `ADR-003`, `ADR-004`, `ADR-005`, `ADR-007`, `ADR-008`).

@@ -1,12 +1,7 @@
-# Core approved backend dependencies (Tymora v0.1 initialization)
-# Note: Splitting runtime vs dev/test dependencies and pinning exact versions
-# is listed under Pending Architecture Decisions.
+# Runtime dependencies for Tymora backend (Python 3.12 baseline)
+# Exact versions (==) will be pinned after validating compatibility in a Python 3.12 venv.
 fastapi
 uvicorn[standard]
 sqlalchemy>=2.0,<3.0
 alembic
 pydantic-settings
-
-# Test tooling
-pytest
-httpx

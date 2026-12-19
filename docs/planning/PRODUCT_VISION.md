@@ -2,26 +2,36 @@
 
 ---
 
-## 1. Core Philosophy
+## 1. What Tymora Is
+
+Tymora is a personal time-intelligence and productivity reward system that turns focused, productive effort into earned entertainment time stored in a transparent, server-authoritative credit wallet.
+
+---
+
+## 2. The Problem It Solves
+
+Digital entertainment is always one click away, making willpower alone an unreliable defense against distraction. Without a concrete feedback loop connecting productive effort to leisure, entertainment silently erodes deep work while leisure itself feels guilt-ridden.
+
+---
+
+## 3. Product Philosophy
 
 **Work → Earn → Enjoy**
 
-Most productivity tools rely solely on willpower, guilt, or rigid restriction. Tymora replaces willpower-only restraint with an explicit, measurable reward loop:
-
-1. **Work:** Complete focused, productive sessions.
-2. **Earn:** Convert productive time into entertainment credits stored in a personal wallet.
-3. **Enjoy:** Spend earned credits intentionally on entertainment without guilt.
+1. **Work:** Invest focused, intentional time in productive activities.
+2. **Earn:** Convert completed productive seconds into time-bounded entertainment credits according to transparent policy rules.
+3. **Enjoy:** Spend earned credits intentionally on timed entertainment sessions without guilt.
 
 ---
 
-## 2. Problem Being Solved
+## 4. Target Users
 
-Unstructured digital entertainment easily displaces deep work when there is no tangible feedback loop between effort invested and leisure earned. Tymora treats leisure as an earned resource governed by transparent rules.
+- **Initial Primary User (v0.1–v0.x):** The project owner, running Tymora as a personal productivity-and-reward system inside **Lovshik Hub** across laptop, browser, and mobile workflows.
+- **Future Target Users (v1.0+ / Potential Commercialization):** Knowledge workers, students, and self-directed builders seeking an enforceable, reward-driven alternative to purely restrictive app blockers.
 
 ---
 
-## 3. Long-Term Vision
+## 5. Long-Term Vision
 
-- **Stage 1 (v0.1 — Personal Foundation):** Establish a trustworthy, server-authoritative ledger wallet, manual focus sessions with recovery safety, timed entertainment sessions, and a clean web dashboard inside Lovshik Hub.
-- **Stage 2+ (Future Cross-Device Enforcement):** Expand with a Windows desktop activity monitor/blocker, Chrome/Edge MV3 browser tracker/blocker, and Kotlin Android companion app synchronized across devices through a host-independent Lovshik Hub server.
-- **Commercialization Potential:** Initially a personal system for the owner; multi-user/commercialization considerations may follow in a future phase after personal validation.
+- **v0.1 Foundation:** Reliable manual focus tracking (with recovery review), ledger wallet, timed entertainment sessions, and dashboard UI.
+- **Automated Cross-Device Ecosystem (v0.2–v1.0):** Automated Windows activity tracking, Chrome/Edge MV3 browser monitoring, active app/website blocking when credits hit zero, Kotlin Android companion app, offline resilience, and Lovshik Hub hosting on a dedicated always-on mini PC or server.

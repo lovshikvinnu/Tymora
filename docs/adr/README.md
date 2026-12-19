@@ -4,8 +4,8 @@ This directory contains immutable records of significant architectural decisions
 
 ## Governance Rules
 
-- Never silently alter an `accepted` ADR. If a decision must change, create a new ADR that supersedes the old one and explain why.
-- Every ADR must record:
+- Never silently alter an `accepted` ADR. If a decision needs to change or be refined, create a new ADR explaining why and mark the prior one `superseded` if replaced.
+- Every ADR must include:
   1. Decision ID
   2. Title
   3. Date
@@ -15,7 +15,6 @@ This directory contains immutable records of significant architectural decisions
   7. Decision taken
   8. Reasoning
   9. Consequences and trade-offs
-- Unresolved questions live separately in [Pending Architecture Decisions](../PENDING_DECISIONS.md).
 
 ## ADR Index
 
@@ -27,3 +26,6 @@ This directory contains immutable records of significant architectural decisions
 | [ADR-004](ADR-004-focus-session-segments-and-recovery-review.md) | Single Non-Terminal Focus Session, Segments Table, and Recovery Review | 2026-12-19 | Accepted |
 | [ADR-005](ADR-005-timed-entertainment-sessions.md) | Timed Entertainment Sessions as the Spending Model | 2026-12-19 | Accepted |
 | [ADR-006](ADR-006-localhost-security-and-csrf-protection.md) | Localhost Binding, Header Validation, and Secret-Free CSRF Protection | 2026-12-19 | Accepted |
+| [ADR-007](ADR-007-entertainment-overdraft-and-session-lifecycle.md) | Entertainment Session Lifecycle and v0.1 Overdraft Settlement | 2026-12-19 | Accepted |
+| [ADR-008](ADR-008-interrupted-focus-recovery-and-audit.md) | Interrupted Focus Session Recovery Triggers and Audit Trail | 2026-12-19 | Accepted |
+| [ADR-009](ADR-009-dependency-management-and-lockfiles.md) | Dependency Separation, Python 3.12 Pinning, and Lockfile Governance | 2026-12-19 | Accepted |

@@ -1,27 +1,26 @@
 # Tymora Testing Strategy
 
-> **Verification Rule:** Never claim a test passed unless it was actually executed after the final edit and its output was observed.
+> **Verification Rule:** Never claim a test passed or functionality works unless the test was actually executed and its output was observed.
 
 ---
 
 ## 1. Test Pyramid (v0.1)
 
 1. **Unit Tests (`backend/tests/unit/`):**
-   - Pure reward math (`< 60s` threshold → `0`, `>= 60s` exact active seconds × 2, `10,800s` max balance cap clamping).
-   - Integer-second elapsed duration calculations and earliest-expiring-first lot allocation logic.
-2. **Service & Repository Integration Tests (`backend/tests/integration/`):**
-   - Real SQLite database (with `WAL`, `foreign_keys = ON`, `busy_timeout`, and Alembic migrations applied).
-   - Focus session lifecycle (`start`, `pause`, `resume`, `complete`, `cancel`), single non-terminal session enforcement (`409`), `focus_session_segments` accuracy, and `needs_review` recovery review.
-   - Timed entertainment session lifecycle (`start`, `stop`), FIFO credit lot deduction, `48h` expiry boundary (`expires_at <= now`), and ledger invariant verification.
-   - Read-only `GET` endpoint assertion (confirming zero DB writes on `GET /api/v1/wallet`).
-   - Idempotency key replay (identical payload returns cached response; mismatched payload returns `HTTP 409`).
-3. **API & Security Tests (`backend/tests/api/`):**
-   - `httpx` / FastAPI `TestClient` tests verifying status codes, error envelopes, `Host`/`Origin` validation, restricted CORS, and CSRF rejection on state-changing requests.
-4. **Frontend Build & Smoke Verification (`dashboard/`):**
-   - `tsc --noEmit` and `npm run build` clean exit.
+   - Reward calculation (`< 60s` → `0`, `>= 60s` exact active seconds × 2, `10,800s` max balance clamping).
+   - Integer-second segment math and earliest-expiring-first allocation logic.
+2. **Integration Tests (`backend/tests/integration/`):**
+   - Real SQLite database (`WAL`, `foreign_keys = ON`, `busy_timeout`, Alembic migrations).
+   - Focus sessions: `start`/`pause`/`resume`/`complete`/`cancel`, single non-terminal session (`409`), restart-with-open-segment & `> 4h` `needs_review` triggers, `paused` surviving restart, mandatory review note & `focus_session_review_audits` records.
+   - Timed entertainment sessions: single non-terminal session (`409`), `start` with `0` balance (`409`), `pause`/`resume` exclusion, no `cancel` endpoint, `stop` overdraft settlement (`overdraft_seconds`, non-negative wallet balance).
+   - Wallet ledger: multi-lot FIFO deduction, `48h` (`172,800s`) expiry, zero DB writes on `GET`, `409` idempotency payload mismatch.
+3. **Security Tests (`backend/tests/api/test_security.py`):**
+   - Spoofed `Host` (`403`), disallowed `Origin` (`403`), invalid `Sec-Fetch-Site` (`403`), missing `X-Tymora-Request` (`403`), CORS allowlist checks.
+4. **End-to-End & Frontend Tests:**
+   - Full workflow test (focus start → pause → resume → complete → wallet check → entertainment start → pause → resume → stop → ledger check) against local backend + `tsc --noEmit` + `npm run build` for `dashboard/`.
 
 ---
 
 ## 2. Recording Results
 
-All executed test runs must be recorded honestly (command, scope, pass/fail counts, date) in [TEST_RESULTS.md](../testing/TEST_RESULTS.md).
+Every executed test run must be recorded in [TEST_RESULTS.md](../testing/TEST_RESULTS.md) with exact command, scope, and observed output.

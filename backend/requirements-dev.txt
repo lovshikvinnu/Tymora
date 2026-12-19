@@ -1,0 +1,5 @@
+# Development and testing dependencies (includes runtime requirements)
+# Exact versions (==) will be pinned after validating compatibility in a Python 3.12 venv.
+-r requirements.txt
+pytest
+httpx

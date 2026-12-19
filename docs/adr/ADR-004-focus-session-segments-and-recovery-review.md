@@ -27,4 +27,4 @@ Allow at most **one non-terminal focus session** (`active`, `paused`, or `needs_
 ## Consequences and Trade-Offs
 
 - **Positive:** Auditable active-time accounting and protection against accidental over-rewarding.
-- **Trade-off:** Requires defining interruption detection thresholds and a recovery-review UI/endpoint before v0.1 completion.
+- **Trade-off:** Requires defining interruption detection thresholds and a recovery-review UI/endpoint before v0.1 completion (finalized in [ADR-008](ADR-008-interrupted-focus-recovery-and-audit.md)).

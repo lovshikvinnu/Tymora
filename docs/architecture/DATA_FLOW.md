@@ -1,6 +1,6 @@
 # Tymora Core Data Flows
 
-> **Related:** [API_SPEC.md](../api/API_SPEC.md) · [DATABASE.md](../database/DATABASE.md) · [ADR-003](../decisions/ADR/ADR-003-ledger-credit-lots-and-fifo-expiry.md) · [ADR-004](../decisions/ADR/ADR-004-focus-session-segments-and-recovery-review.md) · [ADR-005](../decisions/ADR/ADR-005-timed-entertainment-sessions.md)
+> **Related:** [API_SPEC.md](../api/API_SPEC.md) · [DATABASE.md](../database/DATABASE.md) · [ADR-003](../adr/ADR-003-ledger-credit-lots-and-fifo-expiry.md) · [ADR-004](../adr/ADR-004-focus-session-segments-and-recovery-review.md) · [ADR-007](../adr/ADR-007-entertainment-overdraft-and-session-lifecycle.md) · [ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md)
 
 ---
 
@@ -30,18 +30,23 @@ sequenceDiagram
 
     U->>API: POST /sessions/{id}/complete (Idempotency-Key)
     API->>SVC: complete_focus_session()
-    SVC->>DB: BEGIN IMMEDIATE; check idempotency; materialize expired lots; close segment; compute exact seconds (>=60s) * 2; clamp to 10800s; insert earn tx + 48h credit_lot
+    SVC->>DB: BEGIN IMMEDIATE; check idempotency; verify segment <= 4h; materialize expired lots; close segment; compute exact seconds (>=60s) * 2; clamp to 10800s; insert earn tx + 48h credit_lot
     DB-->>API: 200 OK (reward summary + wallet balance)
 ```
 
-### Interrupted Session Recovery Flow
-1. If an `active` session is interrupted (e.g., server restart with an open segment or exceeding safe segment duration), it transitions to `needs_review`.
-2. Direct `POST /sessions/{id}/complete` is rejected with `409 SESSION_NEEDS_REVIEW`.
-3. The user resolves it explicitly via `POST /sessions/{id}/review` (`adjust_and_complete` or `discard_session`), ensuring interrupted sessions never silently earn unverified credits.
+### Interrupted Session Recovery Flow (`ADR-008`)
+1. A session transitions to `needs_review` if:
+   - The server restarts while a `focus_session_segments` row has `ended_at IS NULL` (startup sweep), OR
+   - An active segment remains open beyond **4 hours** (`14,400`s).
+2. Sessions in `paused` status have no open segment and remain `paused` across restarts.
+3. Direct `POST /sessions/{id}/complete` on a `needs_review` session is rejected with `409 SESSION_NEEDS_REVIEW`.
+4. The user resolves it via `POST /sessions/{id}/review`:
+   - `adjust_and_complete`: requires explicit `approved_active_seconds` + mandatory `review_note`; writes an immutable row in `focus_session_review_audits`, calculates reward from `approved_active_seconds`, and completes the session.
+   - `discard_session`: writes an immutable row in `focus_session_review_audits` and marks the session `cancelled` with `0` reward.
 
 ---
 
-## 2. Timed Entertainment Spending & FIFO Lot Allocation
+## 2. Timed Entertainment Session & Overdraft Settlement (`ADR-007`)
 
 ```mermaid
 sequenceDiagram
@@ -52,14 +57,28 @@ sequenceDiagram
 
     U->>API: POST /entertainment-sessions (start)
     API->>SVC: start_entertainment_session()
-    SVC->>DB: Read active non-expired balance > 0; insert entertainment_sessions (active)
+    SVC->>DB: Verify no non-terminal entertainment session & unexpired balance > 0; insert session + segment #1
     DB-->>API: 201 Created
+
+    U->>API: POST /entertainment-sessions/{id}/pause
+    API->>SVC: pause_entertainment_session()
+    SVC->>DB: BEGIN IMMEDIATE; close open segment; update total_active_seconds; status=paused
+    DB-->>API: 200 OK
+
+    U->>API: POST /entertainment-sessions/{id}/resume
+    API->>SVC: resume_entertainment_session()
+    SVC->>DB: BEGIN IMMEDIATE; insert segment #2; status=active
+    DB-->>API: 200 OK
 
     U->>API: POST /entertainment-sessions/{id}/stop (Idempotency-Key)
     API->>SVC: stop_entertainment_session()
-    SVC->>DB: BEGIN IMMEDIATE; check idempotency; materialize expired lots; compute duration_seconds; deduct active lots ORDER BY expires_at ASC, created_at ASC; insert spend tx + wallet_allocations
-    DB-->>API: 200 OK (or 409 INSUFFICIENT_CREDITS)
+    SVC->>DB: BEGIN IMMEDIATE; check idempotency; materialize expired lots; close open segment; sum total_active_seconds; deduct min(total_active_seconds, available_balance) FIFO; record overdraft_seconds = max(0, total_active_seconds - deducted); status=completed
+    DB-->>API: 200 OK (deducted + overdraft_seconds + balance >= 0)
 ```
+
+- Paused entertainment intervals do not create segments and do not consume credits.
+- No `cancel` operation exists in v0.1; previous consumption is never erased.
+- Wallet balance is never negative (`>= 0`), and `stop` never leaves the session trapped open due to insufficient credits.
 
 ---
 

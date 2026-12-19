@@ -1,17 +1,57 @@
-# Tymora Test Plan (v0.1 Planned)
+# Tymora Test Plan (v0.1)
 
-> **Status:** Planned — Automated tests will be written and executed as each v0.1 feature is implemented.
+> **Status:** Planned — Automated tests will be written alongside each v0.1 implementation milestone and results recorded in [TEST_RESULTS.md](TEST_RESULTS.md).
 
 ---
 
-## Planned Test Suites
+## 1. Unit Testing Expectations (`backend/tests/unit/`)
 
-| Suite / Area | Feature ID | Key Test Cases | Target Location |
-| --- | --- | --- | --- |
-| DB Engine & Migrations | `FEAT-001` | `alembic upgrade head` & `downgrade`; `PRAGMA journal_mode == wal`; `PRAGMA foreign_keys == 1`; `PRAGMA busy_timeout`; unique/check constraints | `backend/tests/integration/test_database.py` |
-| Host, Origin, CORS & CSRF | `FEAT-002` | Reject invalid `Host` (`403`); reject disallowed `Origin` (`403`); reject state-changing request missing CSRF check (`403`); allow valid proxy/same-origin requests | `backend/tests/api/test_security.py` |
-| Focus Sessions & Segments | `FEAT-003` | `start` creates segment #1; `pause` closes segment; `resume` opens segment #2; paused time excluded; single non-terminal session returns `409`; interrupted session enters `needs_review`; `/review` resolves `needs_review`; `complete` rejects `needs_review` (`409`); manual sessions tagged `self_reported` | `backend/tests/integration/test_focus_sessions.py` |
-| Reward Engine & Policy | `FEAT-004` | `59s` → `0` reward; `60s` → `120s`; `90s` → `180s`; cap clamping at `10,800s` (excess forfeited); `GET`/`PUT /api/v1/policy` preserves historical policy provenance | `backend/tests/unit/test_reward_engine.py` |
-| Wallet Ledger, Lots & Expiry | `FEAT-005` | Multi-lot FIFO (`expires_at ASC`); `48h` (`172,800s`) boundary expiry; expired lots cannot be spent; `GET /api/v1/wallet` writes zero DB rows; duplicate `Idempotency-Key` replay vs `409` payload mismatch; ledger sum invariant | `backend/tests/integration/test_wallet_ledger.py` |
-| Timed Entertainment Sessions | `FEAT-006` | `start` fails with `409` if balance `<= 0`; `stop` computes server UTC duration and deducts FIFO; idempotent `stop`; overdraft behavior per `PD-001` | `backend/tests/integration/test_entertainment_sessions.py` |
-| Dashboard Frontend | `FEAT-007` | `tsc --noEmit`; `npm run build`; Vite `/api` proxy smoke test; no hardcoded secrets in bundle | `dashboard/` |
+- **Reward Engine (`FEAT-004`):**
+  - `< 60s` cumulative active seconds (e.g., `0s`, `59s`) → `0` reward.
+  - `>= 60s` cumulative active seconds (`60s` → `120s`, `90s` → `180s`, exact active integer seconds).
+  - Maximum wallet balance (`10,800s`): partial clamping forfeits excess at grant time; full wallet grants `0`.
+  - Zero floating-point arithmetic used in reward or ratio math.
+- **Segment & Overdraft Math (`FEAT-003`, `FEAT-006`):**
+  - Focus/entertainment segment integer-second duration calculation (`paused` intervals excluded).
+  - Overdraft settlement math (`deducted = min(active, available)`, `overdraft_seconds = max(0, active - deducted)`).
+
+---
+
+## 2. Integration Testing Expectations (`backend/tests/integration/`)
+
+Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout`, Alembic migrations applied):
+
+- **Database & Migrations (`FEAT-001`):** `alembic upgrade head` & `downgrade`; pragma verification; partial unique index enforcement.
+- **Focus Sessions & Recovery (`FEAT-003`):**
+  - `start` creates segment #1; `pause` closes segment; `resume` opens segment #2; `complete` grants reward.
+  - Single non-terminal session (`active`, `paused`, `needs_review`) returns `HTTP 409` on second `start`.
+  - Server restart recovery sweep moves `active` sessions with open segments to `needs_review` while keeping `paused` sessions `paused`.
+  - Active segment open `> 4 hours` (`14,400`s) transitions to `needs_review` and blocks `complete` (`HTTP 409`).
+  - `POST /sessions/{id}/review` enforces mandatory `review_note`, supports `adjust_and_complete` & `discard_session`, and inserts immutable `focus_session_review_audits` records.
+- **Wallet Ledger & Expiry (`FEAT-005`):**
+  - Multi-lot earliest-expiring-first (`expires_at ASC`) deduction and `wallet_allocations` reconciliation.
+  - `48h` (`172,800`s) expiry boundary; expired lots cannot be spent.
+  - `GET /api/v1/wallet` and `GET /api/v1/wallet/transactions` execute zero DB writes.
+  - `Idempotency-Key` replay returns cached response; mismatched payload returns `HTTP 409`.
+- **Timed Entertainment Sessions (`FEAT-006`):**
+  - Single non-terminal entertainment session (`active` or `paused`) enforced (`HTTP 409`).
+  - `start` with `0` available unexpired credits returns `HTTP 409`.
+  - `pause` / `resume` exclude paused intervals; no `cancel` endpoint exists.
+  - `stop` settles consumed credits; when duration exceeds available balance, deducts available unexpired balance, closes `completed`, records `overdraft_seconds`, and keeps wallet balance `>= 0`.
+
+---
+
+## 3. Security Testing Expectations (`backend/tests/api/test_security.py`)
+
+- Reject spoofed `Host` headers (`403`) to prevent DNS rebinding.
+- Reject disallowed `Origin` and `Sec-Fetch-Site: cross-site` headers (`403`) on state-changing requests.
+- Reject state-changing browser requests missing `X-Tymora-Request` (`403`).
+- Verify strict CORS allowlist headers and confirm no secrets exist in built frontend assets.
+
+---
+
+## 4. End-to-End Testing Expectations
+
+- Full local workflow (`backend` on `127.0.0.1:8000` + `dashboard` via Vite `/api` proxy):
+  - Start/pause/resume/complete focus session → verify wallet balance & lot expiry → start/pause/resume/stop entertainment session → verify FIFO deduction & ledger history → update policy → test `needs_review` recovery flow.
+- Frontend checks: `tsc --noEmit` and `npm run build` succeed cleanly.

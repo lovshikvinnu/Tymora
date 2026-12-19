@@ -1,105 +1,112 @@
 # Tymora Feature Backlog & Lifecycle Tracker
 
-All features follow the standardized lifecycle defined by Tymora's Documentation-First directive.  
-**Allowed Statuses:** `Proposed` · `Under Architecture Review` · `Approved` · `In Progress` · `Under Testing` · `Completed` · `Deferred` · `Rejected`
+All features follow Tymora's permanent documentation rules.  
+**Allowed Statuses:** `Proposed` · `Under Architecture Review` · `Approved` · `In Progress` · `Under Testing` · `Completed` · `Deferred` · `Rejected`  
+**Priorities:** `P0` (Critical v0.1 foundation) · `P1` (Core v0.1 user workflow) · `P2` (Post-v0.1 roadmap)
 
 ---
 
-## v0.1 Features
+## v0.1 Features (Approved)
 
 ### `FEAT-001`: Database Foundation, SQLite WAL & Alembic Setup
+- **Priority:** `P0`
 - **Problem:** Need persistent, transactional SQLite storage compatible with future PostgreSQL migration.
-- **Functional Requirements:** Synchronous SQLAlchemy 2.x engine; `WAL`, `foreign_keys=ON`, `busy_timeout`; Alembic migrations for all v0.1 tables.
-- **Technical Design:** [DATABASE.md](../database/DATABASE.md), [ADR-002](../decisions/ADR/ADR-002-synchronous-sqlalchemy-sqlite-wal.md).
-- **Dependencies:** Python `3.12` venv, approved schema.
-- **Implementation Tasks:** Configure `database/` engine/session/transaction helpers; author ORM models; generate initial Alembic migration.
+- **Functional Requirements:** Synchronous SQLAlchemy 2.x engine on Python `3.12`; `WAL`, `foreign_keys=ON`, `busy_timeout`; Alembic migrations for all v0.1 tables; `requirements.txt` & `requirements-dev.txt` pinned after Python 3.12 validation.
+- **Technical Design:** [DATABASE.md](../database/DATABASE.md), [ADR-002](../adr/ADR-002-synchronous-sqlalchemy-sqlite-wal.md), [ADR-009](../adr/ADR-009-dependency-management-and-lockfiles.md).
+- **Dependencies:** Python `3.12` virtual environment.
+- **Implementation Tasks:** Configure `database/` engine/session/`BEGIN IMMEDIATE` helpers; author ORM models; create initial Alembic migration.
 - **API & Database Changes:** Creates all v0.1 schema tables.
-- **Testing Requirements:** Migration upgrade/downgrade test; FK & WAL pragma verification; concurrent write locking test.
-- **Acceptance Criteria:** `alembic upgrade head` creates schema cleanly; `PRAGMA foreign_keys` and `journal_mode=wal` verified.
+- **Testing Requirements:** Migration upgrade/downgrade; `WAL`/`foreign_keys`/`busy_timeout` pragma assertions; constraint tests.
+- **Acceptance Criteria:** `alembic upgrade head` builds schema cleanly; pragmas verified on every connection.
 - **Implementation Status:** `Approved` *(not started)*
-- **Known Limitations:** Single-writer SQLite throughput (acceptable for v0.1).
+- **Known Limitations:** Single-writer SQLite throughput (sufficient for v0.1).
 
 ### `FEAT-002`: Localhost Security & CSRF Protection Middleware
+- **Priority:** `P0`
 - **Problem:** Protect `127.0.0.1:8000` endpoints from DNS rebinding and browser-based CSRF without embedding secrets in frontend bundles.
-- **Functional Requirements:** `127.0.0.1` binding; `Host`/`Origin` validation; restricted CORS; CSRF enforcement on mutating routes.
-- **Technical Design:** [SECURITY.md](../architecture/SECURITY.md), [ADR-006](../decisions/ADR/ADR-006-localhost-security-and-csrf-protection.md).
-- **Dependencies:** Resolution of `PD-004` (exact CSRF mechanism).
-- **Implementation Tasks:** Middleware implementation in `core/`; configuration in `.env`; FastAPI integration tests.
-- **API & Database Changes:** `403 Forbidden` responses on invalid Host/Origin/CSRF.
-- **Testing Requirements:** Invalid `Host`, disallowed `Origin`, missing CSRF rejection tests.
-- **Acceptance Criteria:** All state-changing requests reject cross-origin/rebinding attempts; no secrets in `dashboard/`.
-- **Implementation Status:** `Under Architecture Review` *(awaiting `PD-004`)*
-- **Known Limitations:** Assumes loopback-only deployment in v0.1.
+- **Functional Requirements:** `127.0.0.1` binding; `Host`, `Origin`, `Sec-Fetch-Site` validation; required `X-Tymora-Request` header on state-changing browser requests; strict CORS allowlist; `403` CSRF rejections.
+- **Technical Design:** [SECURITY.md](../architecture/SECURITY.md), [ADR-006](../adr/ADR-006-localhost-security-and-csrf-protection.md).
+- **Dependencies:** FastAPI app core.
+- **Implementation Tasks:** Security middleware in `core/`, config settings, API security tests.
+- **API & Database Changes:** Enforces `403 Forbidden` on invalid Host/Origin/Sec-Fetch-Site/missing `X-Tymora-Request`.
+- **Testing Requirements:** Reject spoofed `Host`, disallowed `Origin`, `cross-site` `Sec-Fetch-Site`, and missing `X-Tymora-Request`.
+- **Acceptance Criteria:** All state-changing browser protections verified; zero permanent secrets in frontend bundles.
+- **Implementation Status:** `Approved` *(not started)*
+- **Known Limitations:** Assumes loopback-only v0.1 deployment.
 
-### `FEAT-003`: Manual Focus Sessions, Segments & Recovery Review
+### `FEAT-003`: Manual Focus Sessions, Segments & Audited Recovery Review
+- **Priority:** `P0`
 - **Problem:** Track productive sessions accurately across pauses while preventing silent credit grants on interrupted sessions.
-- **Functional Requirements:** `start`, `pause`, `resume`, `complete`, `cancel`; single non-terminal session; `focus_session_segments`; `needs_review` recovery flow; manual sessions tagged `self_reported`.
-- **Technical Design:** [API_SPEC.md](../api/API_SPEC.md), [DATABASE.md](../database/DATABASE.md), [ADR-004](../decisions/ADR/ADR-004-focus-session-segments-and-recovery-review.md).
-- **Dependencies:** `FEAT-001`, resolution of `PD-003`.
-- **Implementation Tasks:** Models, repositories, session state-machine service, `/api/v1/sessions` routes, idempotency integration.
-- **API & Database Changes:** `focus_sessions`, `focus_session_segments`, `/api/v1/sessions/*`.
-- **Testing Requirements:** State transition matrix, single-open constraint (`409`), pause exclusion, recovery review flow.
-- **Acceptance Criteria:** Paused intervals never earn; interrupted sessions enter `needs_review`; `complete` is idempotent.
-- **Implementation Status:** `Under Architecture Review` *(awaiting `PD-003`)*
+- **Functional Requirements:** `start`, `pause`, `resume`, `complete`, `cancel`; single non-terminal session (`active`, `paused`, `needs_review`); `focus_session_segments`; `needs_review` on server restart with open segment or open segment `> 4h` (`14,400`s); `paused` remains `paused` on restart; `adjust_and_complete` (explicit duration + mandatory review note) & `discard_session`; `focus_session_review_audits`; manual sessions tagged `self_reported`.
+- **Technical Design:** [API_SPEC.md](../api/API_SPEC.md), [DATABASE.md](../database/DATABASE.md), [ADR-004](../adr/ADR-004-focus-session-segments-and-recovery-review.md), [ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md).
+- **Dependencies:** `FEAT-001`, `FEAT-002`.
+- **Implementation Tasks:** Models, repositories, startup recovery sweep, session state-machine service, `/api/v1/sessions*` routes.
+- **API & Database Changes:** `focus_sessions`, `focus_session_segments`, `focus_session_review_audits`, `/api/v1/sessions/*`.
+- **Testing Requirements:** State transitions, single-open `409`, restart & >4h `needs_review`, `paused` restart preservation, mandatory note & audit record checks.
+- **Acceptance Criteria:** Paused intervals never earn; interrupted sessions never earn silently; `complete` and `review` are idempotent.
+- **Implementation Status:** `Approved` *(not started)*
 - **Known Limitations:** Manual sessions are self-reported only.
 
 ### `FEAT-004`: Reward Calculation Engine & Policy Configuration
-- **Problem:** Convert verified/completed focus time into entertainment credits according to configurable rules.
-- **Functional Requirements:** `1:2` default ratio; `60s` cumulative minimum threshold; exact integer seconds above threshold; `10,800s` max cap with excess forfeited at grant time; `GET`/`PUT /api/v1/policy`.
-- **Technical Design:** [DATABASE.md](../database/DATABASE.md), [API_SPEC.md](../api/API_SPEC.md), [ADR-003](../decisions/ADR/ADR-003-ledger-credit-lots-and-fifo-expiry.md).
+- **Priority:** `P0`
+- **Problem:** Convert completed active focus seconds into entertainment credits using configurable rules.
+- **Functional Requirements:** `1:2` default ratio; `60s` cumulative minimum threshold; exact integer seconds above threshold; `10,800s` max wallet cap with excess forfeited at grant time; `GET`/`PUT /api/v1/policy`.
+- **Technical Design:** [DATABASE.md](../database/DATABASE.md), [API_SPEC.md](../api/API_SPEC.md), [ADR-003](../adr/ADR-003-ledger-credit-lots-and-fifo-expiry.md).
 - **Dependencies:** `FEAT-001`, `FEAT-003`.
 - **Implementation Tasks:** Policy model/repo/service, reward calculator service, `/api/v1/policy` routes.
 - **API & Database Changes:** `reward_policies`, `/api/v1/policy`.
-- **Testing Requirements:** Boundary tests at `59s`, `60s`, `61s`, `90s`, and cap clamping around `10,800s`.
-- **Acceptance Criteria:** Zero float arithmetic; policy updates preserve historical session/lot provenance.
+- **Testing Requirements:** Boundary tests (`59s`→`0`, `60s`→`120s`, `90s`→`180s`), cap clamping at `10,800s`, policy versioning tests.
+- **Acceptance Criteria:** Exact integer arithmetic; updating policy preserves historical sessions and existing lots.
 - **Implementation Status:** `Approved` *(not started)*
-- **Known Limitations:** None identified.
+- **Known Limitations:** None.
 
 ### `FEAT-005`: Ledger Wallet, Credit Lots, Expiry & Transaction History
+- **Priority:** `P0`
 - **Problem:** Store, expire, and audit entertainment credits reliably with earliest-expiring-first consumption.
-- **Functional Requirements:** `wallet_transactions`, `credit_lots` (`48h` expiry), `wallet_allocations`, FIFO expiry spending, read-only `GET /api/v1/wallet`, paginated `/api/v1/wallet/transactions`, `409` on insufficient balance or idempotency mismatch.
-- **Technical Design:** [DATABASE.md](../database/DATABASE.md), [ADR-003](../decisions/ADR/ADR-003-ledger-credit-lots-and-fifo-expiry.md).
+- **Functional Requirements:** `wallet_transactions`, `credit_lots` (`48h` / `172,800s` expiry), `wallet_allocations`, FIFO expiry spending, non-mutating `GET /api/v1/wallet`, paginated `/api/v1/wallet/transactions`, `409` on insufficient balance or idempotency payload mismatch.
+- **Technical Design:** [DATABASE.md](../database/DATABASE.md), [ADR-003](../adr/ADR-003-ledger-credit-lots-and-fifo-expiry.md).
 - **Dependencies:** `FEAT-001`, `FEAT-004`.
-- **Implementation Tasks:** Ledger/lot/allocation models & repos, atomic expiry materialization on write paths, read-only wallet query service.
+- **Implementation Tasks:** Ledger/lot/allocation models & repos, atomic write-path expiry materialization, read-only wallet queries.
 - **API & Database Changes:** `wallet_transactions`, `credit_lots`, `wallet_allocations`, `idempotency_records`, `/api/v1/wallet*`.
-- **Testing Requirements:** Multi-lot FIFO deduction, 48h boundary expiry, read-only `GET` verification, `409` idempotency conflict.
-- **Acceptance Criteria:** Ledger invariants hold across all earn/spend/expire sequences; `GET` never writes to DB.
+- **Testing Requirements:** Multi-lot FIFO deduction, 48h boundary expiry, zero DB writes on `GET`, `409` idempotency conflicts.
+- **Acceptance Criteria:** Ledger sum equals active unexpired lot sum; wallet balance never negative.
 - **Implementation Status:** `Approved` *(not started)*
-- **Known Limitations:** None identified.
+- **Known Limitations:** None.
 
-### `FEAT-006`: Timed Entertainment Sessions
-- **Problem:** Allow users to manually spend wallet credits in real time via timed entertainment sessions.
-- **Functional Requirements:** Start and stop manually controlled entertainment sessions; record actual elapsed duration; deduct credits FIFO from wallet.
-- **Technical Design:** [API_SPEC.md](../api/API_SPEC.md), [DATABASE.md](../database/DATABASE.md), [ADR-005](../decisions/ADR/ADR-005-timed-entertainment-sessions.md).
-- **Dependencies:** `FEAT-005`, resolution of `PD-001` and `PD-002`.
-- **Implementation Tasks:** `entertainment_sessions` model/repo/service, `/api/v1/entertainment-sessions*` routes.
-- **API & Database Changes:** `entertainment_sessions`, `/api/v1/entertainment-sessions/*`.
-- **Testing Requirements:** Start with 0 balance (`409`), stop deduction, idempotent stop, overdraft rule once `PD-001` finalized.
-- **Acceptance Criteria:** Elapsed seconds match server UTC timestamps and deduct earliest-expiring lots atomically.
-- **Implementation Status:** `Under Architecture Review` *(awaiting `PD-001`, `PD-002`)*
-- **Known Limitations:** Manual start/stop only in v0.1; no app/site enforcement.
+### `FEAT-006`: Timed Entertainment Sessions & Overdraft Settlement
+- **Priority:** `P1`
+- **Problem:** Allow users to spend credits manually in real time without trapping sessions open if elapsed time exceeds balance.
+- **Functional Requirements:** Single non-terminal entertainment session (`active`, `paused`); `start` (requires balance > 0), `pause`, `resume`, `stop` (no `cancel` in v0.1); `entertainment_session_segments` so paused time never consumes credits; on `stop`, deduct `min(total_active_seconds, available_balance)`, close session `completed`, record `overdraft_seconds`, never allow negative balance.
+- **Technical Design:** [API_SPEC.md](../api/API_SPEC.md), [DATABASE.md](../database/DATABASE.md), [ADR-005](../adr/ADR-005-timed-entertainment-sessions.md), [ADR-007](../adr/ADR-007-entertainment-overdraft-and-session-lifecycle.md).
+- **Dependencies:** `FEAT-005`.
+- **Implementation Tasks:** `entertainment_sessions` & `entertainment_session_segments` models/repos/service, `/api/v1/entertainment-sessions*` routes.
+- **API & Database Changes:** `entertainment_sessions`, `entertainment_session_segments`, `/api/v1/entertainment-sessions/*`.
+- **Testing Requirements:** Start with `0` balance (`409`), single-open `409`, pause/resume exclusion, idempotent stop, overdraft settlement (`overdraft_seconds > 0`, balance `== 0`), absence of cancel.
+- **Acceptance Criteria:** Previous consumption is never erased; `stop` always settles cleanly with non-negative wallet balance.
+- **Implementation Status:** `Approved` *(not started)*
+- **Known Limitations:** Manual control only; automatic cutoff enforcement deferred to `v0.4`.
 
-### `FEAT-007`: Basic Web Dashboard UI
-- **Problem:** Provide a clean browser UI for managing focus sessions, entertainment sessions, wallet status, history, and policy config.
-- **Functional Requirements:** Vite + React + TypeScript + Tailwind CSS; Vite `/api` proxy; live timer display; recovery review prompt; wallet/lot expiry view; transaction history; policy editor.
-- **Technical Design:** [COMPONENTS.md](../architecture/COMPONENTS.md), [API_SPEC.md](../api/API_SPEC.md).
-- **Dependencies:** `FEAT-002` through `FEAT-006`, resolution of `PD-005`.
-- **Implementation Tasks:** Scaffold Vite/React/TS/Tailwind app in `dashboard/`, build API client, pages/components, basic UI tests/build check.
+### `FEAT-007`: Basic Web Dashboard UI (`dashboard/`)
+- **Priority:** `P1`
+- **Problem:** Provide a responsive local UI for all v0.1 workflows.
+- **Functional Requirements:** Vite + React + TypeScript + Tailwind CSS; Vite `/api` proxy; `package-lock.json` committed; attach `X-Tymora-Request` on mutations; focus & entertainment timers; recovery review modal/form with mandatory note; wallet/lots/history/policy views.
+- **Technical Design:** [COMPONENTS.md](../architecture/COMPONENTS.md), [API_SPEC.md](../api/API_SPEC.md), [ADR-009](../adr/ADR-009-dependency-management-and-lockfiles.md).
+- **Dependencies:** `FEAT-002` through `FEAT-006`.
+- **Implementation Tasks:** Scaffold Vite/React/TS/Tailwind app, API client, UI components, build verification.
 - **API & Database Changes:** None (consumes `/api/v1`).
-- **Testing Requirements:** TypeScript build (`tsc`), production Vite build (`npm run build`), end-to-end smoke verification against local backend.
-- **Acceptance Criteria:** All v0.1 workflows operable from dashboard with zero embedded secrets.
+- **Testing Requirements:** `tsc --noEmit`, `npm run build`, E2E smoke test against local backend.
+- **Acceptance Criteria:** All v0.1 flows operable from UI; no unnecessary dependencies; zero embedded secrets.
 - **Implementation Status:** `Approved` *(not started)*
-- **Known Limitations:** Desktop/browser auto-tracking not included.
+- **Known Limitations:** Manual browser UI only.
 
 ---
 
 ## Deferred Post-v0.1 Features
 
-| ID | Feature | Status | Notes |
-| --- | --- | --- | --- |
-| `FEAT-101` | Windows Activity Monitoring Agent (Python) | `Deferred` | Post-v0.1 |
-| `FEAT-102` | Chrome/Edge Activity Tracking & Site Blocking (MV3) | `Deferred` | Post-v0.1 |
-| `FEAT-103` | Windows Application Blocking | `Deferred` | Post-v0.1 |
-| `FEAT-104` | Android Companion Application (Kotlin) | `Deferred` | Post-v0.1 |
-| `FEAT-105` | Cross-Device & Full Offline Synchronization | `Deferred` | Post-v0.1 |
-| `FEAT-106` | Automatic Activity Classification & Advanced Analytics | `Deferred` | Post-v0.1 |
+| ID | Feature | Priority | Release Target | Status |
+| --- | --- | --- | --- | --- |
+| `FEAT-101` | Windows Activity Monitoring Agent (Python) | `P2` | `v0.2` | `Deferred` |
+| `FEAT-102` | Chrome/Edge Activity Tracking Extension (MV3) | `P2` | `v0.3` | `Deferred` |
+| `FEAT-103` | Windows App & Website Blocking Enforcement | `P2` | `v0.4` | `Deferred` |
+| `FEAT-104` | Android Companion App (Kotlin) & Offline Sync | `P2` | `v0.5` | `Deferred` |
+| `FEAT-105` | Lovshik Hub Server Migration, Auto-Classification & Analytics | `P2` | `v1.0` | `Deferred` |

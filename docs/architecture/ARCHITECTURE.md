@@ -1,7 +1,7 @@
 # Tymora Core Architecture
 
-> **Status:** Approved Architecture (v0.1 Design Stage — Not Yet Implemented)  
-> **Sources of Truth:** [ADR Index](../decisions/ADR/README.md) · [Pending Decisions](../decisions/PENDING_DECISIONS.md)
+> **Status:** Approved Architecture (v0.1 Design — Ready for Implementation Approval)  
+> **Sources of Truth:** [ADR Index](../adr/README.md) (`ADR-001` through `ADR-009`)
 
 ---
 
@@ -34,17 +34,16 @@ api/v1/ + schemas/  →  services/  →  repositories/  →  models/ + database/
 ## 3. Core Engineering Principles
 
 1. **UTC Timestamps:** All persisted and serialized timestamps use timezone-aware UTC.
-2. **Integer Seconds:** All durations, balances, caps (`10,800`s), thresholds (`60`s), and expiry windows (`172,800`s) use integer seconds.
+2. **Integer Seconds:** All durations, balances, caps (`10,800`s), thresholds (`60`s), recovery thresholds (`14,400`s), and expiry windows (`172,800`s) use integer seconds.
 3. **UUIDv4 Identifiers:** Primary keys and `Idempotency-Key` headers use UUIDs.
 4. **Transactional Integrity:** Database operations and wallet mutations execute atomically (`BEGIN IMMEDIATE` on SQLite write transactions, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout`).
 5. **Non-Mutating `GET` Endpoints:** `GET` queries never modify database state or materialize `expire` ledger entries.
-6. **Ledger-Derived Balance:** Wallet balance is always derived from `credit_lots` and reconciled `wallet_transactions` ([DATABASE.md](../database/DATABASE.md)).
+6. **Ledger-Derived Balance:** Wallet balance is always derived from `credit_lots` and reconciled `wallet_transactions` ([DATABASE.md](../database/DATABASE.md)), never negative (`>= 0`).
 7. **Server Authority & Self-Reported Provenance:** The server computes all durations, rewards, and balances. Manual v0.1 focus sessions are always recorded as `self_reported` and never represented as independently verified.
-8. **Minimal Dependencies:** Avoid unnecessary packages in both backend and frontend.
+8. **Minimal Dependencies & Reproducibility:** Separate runtime (`requirements.txt`) from dev/test (`requirements-dev.txt`), pin exact versions after Python `3.12` validation, and commit the frontend `package-lock.json` ([ADR-009](../adr/ADR-009-dependency-management-and-lockfiles.md)).
 
 ---
 
 ## 4. Governance & Decisions
 
-- **Approved Decisions:** Documented in [docs/decisions/ADR/](../decisions/ADR/README.md) (`ADR-001` through `ADR-006`).
-- **Unresolved Edge Decisions:** Tracked separately in [docs/decisions/PENDING_DECISIONS.md](../decisions/PENDING_DECISIONS.md).
+All core v0.1 architectural decisions are documented and accepted in [docs/adr/](../adr/README.md) (`ADR-001` through `ADR-009`). Any future changes require a new ADR.
