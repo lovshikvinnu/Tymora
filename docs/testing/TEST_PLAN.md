@@ -1,6 +1,6 @@
 # Tymora Test Plan (v0.1)
 
-> **Status:** Planned — Automated tests will be written alongside each v0.1 implementation milestone and results recorded in [TEST_RESULTS.md](TEST_RESULTS.md).
+> **Status:** Active (`v0.1` Milestone 2 Verified) — Backend Milestone 2 unit, migration, security, and cross-stage integration suites are implemented and recorded in [TEST_RESULTS.md](TEST_RESULTS.md); Milestone 3 (`FEAT-005` FIFO spending, `FEAT-006`) and `FEAT-007` dashboard tests remain pending.
 
 ---
 
@@ -62,6 +62,14 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
 - **Focus & Entertainment Mutual Exclusion (`ADR-010`):**
   - Running focus session blocks entertainment `start` and `resume` (`HTTP 409`); running entertainment session blocks focus `start` and `resume` (`HTTP 409`).
   - Paused session of one type coexists with running session of the other type, and cannot resume until the conflicting active session is paused/stopped/completed.
+
+- **Milestone 2 Cross-Stage Integration (`test_milestone2_integration.py`, Stage 6 — Implemented & Verified):**
+  - End-to-end Focus → Reward → Wallet HTTP + lifespan workflow with `Idempotency-Key` replay/`409` conflict, paused interval exclusion, and strictly read-only GET snapshots.
+  - Mid-session `PUT /api/v1/policy` reassignment of active/paused/`needs_review` sessions, cap-clamped completion under new policy, and `Q2` cap reduction below live balance without confiscating existing credits.
+  - Multi-boot lifespan startup recovery (`active` → `needs_review` with `server_restart_open_segment`, `paused` survival across restart), audited `/review`, and post-7d cache-expiry terminal state protection.
+  - Multi-lot wallet expiry materialization, read-only overdue lot exclusion on `GET /api/v1/wallet`, and exact accounting reconciliation (`sum(transactions) == sum(active_lots.remaining_seconds) == available_balance_seconds >= 0`).
+  - `ADR-010` mutual exclusion (`409 CONFLICTING_ACTIVE_SESSION`) on focus `start` and `resume` when an active `EntertainmentSession` exists.
+  - Systematic localhost security & CSRF verification (`INVALID_HOST`, `CSRF_FAILED`, `ORIGIN_NOT_ALLOWED`, `LOCAL_SERVICE_NOT_ENABLED`) across all 7 Milestone 2 mutation routes (`PUT /api/v1/policy`, `POST /api/v1/sessions`, `/pause`, `/resume`, `/complete`, `/cancel`, `/review`) with zero DB mutation.
 
 ---
 
