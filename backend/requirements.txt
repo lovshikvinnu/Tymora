@@ -1,7 +1,6 @@
-# Runtime dependencies for Tymora backend (Python 3.12 baseline)
-# Exact versions (==) will be pinned after validating compatibility in a Python 3.12 venv.
-fastapi
-uvicorn[standard]
-sqlalchemy>=2.0,<3.0
-alembic
-pydantic-settings
+# Runtime dependencies for Tymora backend (validated under Python 3.12.13)
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
+sqlalchemy==2.1.10
+alembic==1.20.1
+pydantic-settings==2.16.4

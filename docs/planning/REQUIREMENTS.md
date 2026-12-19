@@ -22,7 +22,8 @@
   - Support `start` (requires unexpired balance `> 0`), `pause`, `resume`, and `stop` using `entertainment_session_segments` (no `cancel` in v0.1; previous consumption never erased).
   - Paused entertainment sessions do not consume credits.
   - On `stop`, deduct only available unexpired balance, close session `completed`, record elapsed duration, deducted amount, and `overdraft_seconds`; never allow negative balance or trap session open.
-- **FR-09 (Transaction History & Policy Config):** Read-only ledger history and versioned reward policy configuration.
+- **FR-09 (Focus & Entertainment Mutual Exclusion):** An `active` focus session and an `active` entertainment session must never overlap. Running one blocks `start` or `resume` of the other (`HTTP 409`), enforced in the backend service layer. Paused sessions do not count as actively running and may coexist with a running session of the other type, but cannot resume until the active conflict is resolved ([ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md)).
+- **FR-10 (Transaction History & Policy Config):** Read-only ledger history and versioned reward policy configuration.
 
 ---
 

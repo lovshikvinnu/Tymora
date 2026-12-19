@@ -38,6 +38,9 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
   - `start` with `0` available unexpired credits returns `HTTP 409`.
   - `pause` / `resume` exclude paused intervals; no `cancel` endpoint exists.
   - `stop` settles consumed credits; when duration exceeds available balance, deducts available unexpired balance, closes `completed`, records `overdraft_seconds`, and keeps wallet balance `>= 0`.
+- **Focus & Entertainment Mutual Exclusion (`ADR-010`):**
+  - Running focus session blocks entertainment `start` and `resume` (`HTTP 409`); running entertainment session blocks focus `start` and `resume` (`HTTP 409`).
+  - Paused session of one type coexists with running session of the other type, and cannot resume until the conflicting active session is paused/stopped/completed.
 
 ---
 

@@ -274,6 +274,8 @@ Tracks manually controlled timed entertainment sessions (`start`, `pause`, `resu
 - `ix_entertainment_sessions_status` on `(status)`
 - `ix_entertainment_sessions_started_at` on `(started_at DESC)`
 
+> **Cross-Session Mutual Exclusion (`ADR-010`):** A `paused` focus session and an `active` entertainment session (or vice versa) are permitted to coexist in the database, so separate per-table single-open indexes remain valid. Mutual exclusion between simultaneously `active` focus and entertainment sessions is enforced atomically in the backend service layer inside `BEGIN IMMEDIATE` transactions (returning `HTTP 409`).
+
 ---
 
 ### 3.6 `entertainment_session_segments`

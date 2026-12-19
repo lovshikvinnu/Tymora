@@ -33,17 +33,17 @@ Never commit `.env`, API secrets, or `.db`/`.db-wal`/`.db-shm` files.
 
 ## 3. Python Backend Setup (Python 3.12 Baseline)
 
-Create the virtual environment explicitly with Python `3.12` and install runtime + dev dependencies from `backend/requirements-dev.txt` (which includes `-r requirements.txt`):
+Create the virtual environment explicitly with Python `3.12` (using the `uv`-managed Python `3.12.13` runtime via Windows Python Launcher `-V:Astral/CPython3.12.13` if `py -3.12` is not registered as a standalone tag) and install runtime + dev dependencies from `backend/requirements-dev.txt`:
 
 ```powershell
-py -3.12 -m venv .venv
+py -V:Astral/CPython3.12.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python --version   # Must report Python 3.12.x
+python --version   # Must report Python 3.12.x (verified 3.12.13)
 python -m pip install --upgrade pip
 pip install -r backend\requirements-dev.txt
 ```
 
-> **Dependency Pinning (`ADR-009`):** Exact `==` versions in `backend/requirements.txt` and `backend/requirements-dev.txt` will be pinned after validating compatibility in a Python `3.12` virtual environment during `FEAT-001`.
+> **Dependency Pinning (`ADR-009`):** Exact `==` versions in `backend/requirements.txt` and `backend/requirements-dev.txt` have been validated and pinned under Python `3.12.13`.
 
 ---
 

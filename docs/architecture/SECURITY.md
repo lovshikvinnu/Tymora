@@ -21,7 +21,7 @@ Tymora explicitly distinguishes two request classes:
 | Request Class | Examples | Security Enforcement |
 | --- | --- | --- |
 | **Browser Requests** | `dashboard/` SPA (via Vite dev proxy or local origin) | Subject to full browser defense-in-depth: `Host` validation, `Origin` validation, `Sec-Fetch-Site` check (where sent by browser), required custom header `X-Tymora-Request`, and strict CORS allowlisting. Never receives embedded permanent API secrets. |
-| **Trusted Local Service Requests** *(Post-v0.1)* | Future local Windows Python agent, local CLI tools | Non-browser processes do not emit browser `Origin` or `Sec-Fetch-Site` headers. In post-v0.1 milestones, trusted local/device services will authenticate via dedicated per-client credentials over loopback or encrypted tunnel rather than weakening browser CSRF validation. In v0.1, all state-changing API traffic comes from the browser dashboard or automated tests. |
+| **Trusted Local Service Requests** *(Post-v0.1)* | Future local Windows Python agent, local CLI tools | Non-browser processes do not emit browser `Origin`, `Referer`, or `Sec-Fetch-Site` headers. In `v0.1`, `TYMORA_ALLOW_TRUSTED_LOCAL_SERVICES=false` rejects non-browser state-changing requests (`403 LOCAL_SERVICE_NOT_ENABLED`) while allowing safe `GET` probes like `/api/v1/health`. When enabled for trusted local services (`TYMORA_ALLOW_TRUSTED_LOCAL_SERVICES=true`), non-browser requests bypass browser `Origin`/`Sec-Fetch-Site` checks while still requiring `Host` validation and `X-Tymora-Request` (to be paired with dedicated per-client credentials in post-v0.1 milestones). |
 
 ---
 

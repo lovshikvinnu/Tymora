@@ -82,7 +82,16 @@ sequenceDiagram
 
 ---
 
-## 3. Read-Only `GET /wallet` Flow
+## 3. Focus & Entertainment Mutual Exclusion (`ADR-010`)
+
+Inside atomic `BEGIN IMMEDIATE` write transactions in the service layer:
+- `start` or `resume` on a **focus session** checks for any `entertainment_sessions` row with `status = 'active'`; if present, rejects with `HTTP 409 Conflict`.
+- `start` or `resume` on an **entertainment session** checks for any `focus_sessions` row with `status = 'active'`; if present, rejects with `HTTP 409 Conflict`.
+- `paused` sessions do not count as actively running and may coexist with a running session of the other type, but cannot resume until the active conflicting session stops/pauses/completes.
+
+---
+
+## 4. Read-Only `GET /wallet` Flow
 
 1. `GET /api/v1/wallet` executes strictly inside a **read-only** query.
 2. It sums `credit_lots.remaining_seconds` where `status = 'active'` AND `expires_at > now_utc`.
