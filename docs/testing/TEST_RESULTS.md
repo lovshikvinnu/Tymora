@@ -4,6 +4,26 @@
 
 ---
 
+## Run #14 — PR #8 JSON-Safe Error Envelope Review Fix (`2026-12-19`, Local)
+
+- **Branch / Interpreter:** `feat/006-milestone2-stage5-focus-lifecycle` · Python `3.12.13` (`.venv`) · **Execution Environment:** Local only (no GitHub Actions CI checks configured on repository).
+- **Commands Executed:**
+  ```powershell
+  cd backend
+  ..\.venv\Scripts\pytest.exe -v tests/test_focus_sessions.py
+  ..\.venv\Scripts\pytest.exe -v
+  ..\.venv\Scripts\pip.exe check
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ```
+- **Outcome:**
+  - Focused focus-session suite (`tests/test_focus_sessions.py`): **29 passed, 0 failed** (`59` expected warnings) in `4.35s`.
+  - Complete backend suite (`pytest -v`): **239 passed, 0 failed** (`259` expected non-blocking warnings) in `14.62s` (`test_core`: 36, `test_database`: 19, `test_focus_sessions`: 29, `test_idempotency`: 16, `test_lifespan_and_dependencies`: 11, `test_policy`: 34, `test_reward_engine`: 40, `test_security`: 22, `test_wallet`: 32).
+  - `..\.venv\Scripts\pip.exe check` → `No broken requirements found.` (`exit 0`).
+  - Temporary SQLite DB `..\.venv\Scripts\alembic.exe upgrade head` & `..\.venv\Scripts\alembic.exe check` → `No new upgrade operations detected.` (`exit 0`).
+
+---
+
 ## Run #13 — Milestone 2 Stage 5 Verification (`2026-12-19`, Local)
 
 - **Branch / Interpreter:** `feat/006-milestone2-stage5-focus-lifecycle` · Python `3.12.13` (`.venv`) · **Execution Environment:** Local only (no GitHub Actions CI checks configured on repository).

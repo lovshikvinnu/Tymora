@@ -65,17 +65,25 @@ class InternalError(TymoraError):
         super().__init__(code=code, message=message, status_code=500, details=details)
 
 
+def to_json_safe_error_data(value: Any) -> Any:
+    """Convert nested error payloads (including BaseException ctx values) to JSON-safe data."""
+    return jsonable_encoder(
+        value,
+        custom_encoder={BaseException: lambda item: str(item)},
+    )
+
+
 def error_envelope(
     code: str,
     message: str,
     details: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build the standard API error response dictionary."""
+    """Build the standard JSON-safe API error response dictionary."""
     return {
         "error": {
             "code": code,
             "message": message,
-            "details": details or {},
+            "details": to_json_safe_error_data(details) if details else {},
         }
     }
 
@@ -92,16 +100,12 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     def handle_validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
-        safe_errors = jsonable_encoder(
-            exc.errors(),
-            custom_encoder={BaseException: lambda value: str(value)},
-        )
         return JSONResponse(
             status_code=422,
             content=error_envelope(
                 code="VALIDATION_ERROR",
                 message="Request validation failed.",
-                details={"errors": safe_errors},
+                details={"errors": exc.errors()},
             ),
         )
 

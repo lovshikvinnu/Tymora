@@ -1219,3 +1219,68 @@ class TestReadOnlyAndSecurity:
                 "PROPFIND", "/api/v1/sessions", headers=_BROWSER_MUTATION_HEADERS
             )
             assert bad_method.status_code == 405
+
+    def test_service_validation_errors_and_tymora_error_envelope_are_json_safe(
+        self, tmp_path: Path
+    ) -> None:
+        import json
+
+        from app.core.exceptions import error_envelope
+
+        db_url = _setup_migrated_db(tmp_path, "service_err_json.db")
+        engine = build_engine(db_url)
+        try:
+            with pytest.raises(ValidationError) as start_err:
+                focus_service.start_focus_session(
+                    engine,
+                    title="Valid",
+                    category="coding",
+                    notes="n" * 2001,
+                )
+            start_serialized = json.dumps(
+                error_envelope(
+                    start_err.value.code,
+                    start_err.value.message,
+                    start_err.value.details,
+                )
+            )
+            start_payload = json.loads(start_serialized)
+            assert "notes must be at most 2000 characters" in str(start_payload)
+
+            with pytest.raises(ValidationError) as review_err:
+                focus_service.review_focus_session(
+                    engine,
+                    uuid4(),
+                    action="discard_session",
+                    review_note="   ",
+                    approved_active_seconds=0,
+                    idempotency_key=str(uuid4()),
+                )
+            review_serialized = json.dumps(
+                error_envelope(
+                    review_err.value.code,
+                    review_err.value.message,
+                    review_err.value.details,
+                )
+            )
+            review_payload = json.loads(review_serialized)
+            assert "review_note must not be empty" in str(review_payload)
+        finally:
+            engine.dispose()
+
+        # Verify FastAPI's TymoraError exception handler also safely serializes raw BaseException ctx values.
+        app = main_module.create_app(_make_settings(db_url))
+
+        @app.get("/api/v1/_test-raw-ctx-error")
+        def _raise_raw_ctx() -> None:
+            raise ValidationError(
+                "Wrapped validator failure",
+                details={"errors": [{"ctx": {"error": ValueError("raw nested exception")}}]},
+            )
+
+        with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+            resp = client.get("/api/v1/_test-raw-ctx-error", headers=_SAFE_HEADERS)
+            assert resp.status_code == 422
+            body = resp.json()
+            assert body["error"]["code"] == "VALIDATION_ERROR"
+            assert body["error"]["details"]["errors"][0]["ctx"]["error"] == "raw nested exception"

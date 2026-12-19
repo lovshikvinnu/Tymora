@@ -19,6 +19,7 @@ from app.core.exceptions import (
     NotFoundError,
     TymoraError,
     ValidationError,
+    to_json_safe_error_data,
 )
 from app.core.ids import parse_uuidv4
 from app.core.time import coerce_utc, ensure_utc, utc_now
@@ -115,7 +116,7 @@ def _validate_start_request(
     except PydanticValidationError as exc:
         raise ValidationError(
             "Invalid focus session start parameters.",
-            details={"errors": exc.errors()},
+            details={"errors": to_json_safe_error_data(exc.errors())},
         ) from exc
 
 
@@ -136,7 +137,7 @@ def _validate_review_request(
     except PydanticValidationError as exc:
         raise ValidationError(
             "Invalid focus session review parameters.",
-            details={"errors": exc.errors()},
+            details={"errors": to_json_safe_error_data(exc.errors())},
         ) from exc
 
 
