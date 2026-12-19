@@ -1,9 +1,9 @@
 # Tymora — Milestone 2 Stage 4 Architecture Specification
 # Reward Calculation Engine & Policy Configuration (`FEAT-004`)
 
-> **Status:** All Architecture Decisions (Q1–Q4 + Portable 32-Bit Bounds) **OWNER APPROVED** — Pending Final PR #5 Review & Explicit Implementation Authorization  
+> **Status:** All Architecture Decisions (Q1–Q4 + Portable 32-Bit Bounds) **OWNER APPROVED** — Final Review Revisions Incorporated, Pending Clearance & Explicit Implementation Authorization  
 > **Repository:** `lovshikvinnu/Tymora` · **Base Branch:** `main` (`788a98f162719931a8bfe61305050bc14f6252c75e9f84eb7e7724036076d283`)  
-> **PR:** `#5` (`docs/005-milestone2-stage4-architecture`, planning & architecture specification only — zero application code or Migration `0003` created in this PR)
+> **PR:** `#5` (`docs/005-milestone2-stage4-architecture`, documentation-only planning & architecture specification — zero application code, tests, or Migration `0003` created in this PR)
 
 ---
 
@@ -66,7 +66,7 @@ Inspection of `main` (`788a98f162719931a8bfe61305050bc14f6252c75e9f84eb7e7724036
 | **Q1** | Immediate Policy Application | **Option A — OWNER APPROVED** | `PUT /api/v1/policy` atomically reassigns all non-terminal focus sessions (`active`, `paused`, `needs_review`) to the newly active policy; `completed`/`cancelled` sessions keep historical `policy_id`; existing wallet transactions, credit lots, balances, and `expires_at` remain unchanged; new sessions use the new policy. |
 | **Q2** | Lowering Wallet Cap Below Live Balance | **Option 2A — OWNER APPROVED** | Allow lowering `max_balance_seconds` (`60..2,147,483,647`) below currently available balance; never delete/invalidate/modify existing credits; Stage 3 `earn_credits` clamps new earnings via `headroom = max(0, max_balance - available)`; `PUT /policy` never materializes expired lots or creates ledger entries; dashboard warning deferred to `FEAT-007`. |
 | **Q3** | Identical Policy Submission | **Option 3A — OWNER APPROVED** | When all 5 submitted values match the active policy, return `200 OK` with the existing active policy and perform **zero** DB writes (no new `RewardPolicy`, no session reassignment, no audit rows). |
-| **Q4** | Policy Reassignment Audit | **Option 4A — OWNER APPROVED** | Add append-only `focus_session_policy_audits` via Alembic Migration `0003_focus_policy_reassignment_audit`, preserving `focus_session_id`, `previous_policy_id`, `new_policy_id`, `reason`, `reassigned_at`, and `created_at` with FK restriction and ordered multi-hop history (`P1 → P2 → P3`). |
+| **Q4** | Policy Reassignment Audit | **Option 4A — OWNER APPROVED** | Add append-only `focus_session_policy_audits` via Alembic Migration `0003_focus_policy_reassignment_audit`, preserving `focus_session_id`, `sequence_number` (`>= 1`, unique per session), `previous_policy_id`, `new_policy_id`, `reason`, `reassigned_at`, and `created_at` with FK restriction and guaranteed chronological history (`ORDER BY sequence_number ASC`). |
 | **PB-1** | Portable 32-Bit Integer Bounds | **OWNER APPROVED** | Enforce signed 32-bit max (`2,147,483,647`) across Pydantic schemas, service validation, reward calculator, ORM `CheckConstraint`s, and Migration `0003`, rejecting booleans everywhere. |
 
 ---
@@ -76,14 +76,14 @@ Inspection of `main` (`788a98f162719931a8bfe61305050bc14f6252c75e9f84eb7e7724036
 | File | Role in Stage 4 Implementation | Status |
 | --- | --- | --- |
 | `backend/app/core/constants.py` *(or `policy_service.py` / `schemas/common.py`)* | Shared `POSTGRES_INT32_MAX = 2_147_483_647` (single source of truth for upper bound across models, schemas, and services) | **New / Shared** |
-| `backend/app/models/policy.py` | Add 5 upper-bound `CheckConstraint`s (`<= 2147483647`) alongside existing lower-bound constraints | **Extended** |
+| `backend/app/models/policy.py` | Add 5 upper-bound `CheckConstraint`s (`<= 2,147,483,647`) alongside existing lower-bound constraints | **Extended** |
 | `backend/app/models/focus.py` | Add `FocusSessionPolicyAudit` ORM model and `FocusSession.policy_audits` (`cascade="save-update, merge"`) | **Extended** |
 | `backend/migrations/versions/0003_focus_policy_reassignment_audit.py` | Add `reward_policies` upper-bound `CHECK`s (with preflight & online-only guard) + create `focus_session_policy_audits` | **New** |
 | `backend/app/services/reward_service.py` | Pure, DB-free `RewardPolicyRules`, `RewardCalculationResult`, and `calculate_reward(...)` | **New** |
 | `backend/app/schemas/common.py` | Shared `UtcDateTime` type extracted from `schemas/wallet.py` | **New** |
 | `backend/app/schemas/wallet.py` | Import `UtcDateTime` from `schemas/common.py` | **Refactored** |
 | `backend/app/schemas/policy.py` | `PolicyResponse`, `PolicyUpdateRequest` (`StrictInt` + lower/upper bounds + `extra="forbid"`) | **New** |
-| `backend/app/repositories/policy_repository.py` | Non-committing `deactivate_policy`, `list_non_terminal_focus_sessions`, `create_policy_reassignment_audit` | **Extended** |
+| `backend/app/repositories/policy_repository.py` | Non-committing `deactivate_policy`, `list_non_terminal_focus_sessions`, `get_latest_policy_audit_sequence`, `create_policy_reassignment_audit` | **Extended** |
 | `backend/app/services/policy_service.py` | Pre-transaction `_validate_policy_values`, read-only `get_active_policy_or_error(session)`, atomic `update_active_policy(engine, ...)` | **Extended** |
 | `backend/app/api/v1/policy.py` | `APIRouter(prefix="/policy", tags=["policy"])` exposing `GET /api/v1/policy` and `PUT /api/v1/policy` | **New** |
 | `backend/app/api/v1/router.py` | Register `policy_router` under `/api/v1` | **Extended** |
@@ -135,14 +135,15 @@ def calculate_reward(
 ### 5.3 Calculation & Validation Rules
 
 1. **Strict input validation (before calculation):**
-   - `total_active_seconds`: reject `bool`, non-`int`, or `< 0` → raise `ValidationError` (`422 VALIDATION_ERROR`).
+   - `total_active_seconds`: reject `bool`, non-`int`, or `< 0` → raise `ValidationError` (`422 VALIDATION_ERROR`). As a pure mathematical function, `calculate_reward()` accepts any non-negative Python `int` without imposing an artificial SQL upper bound; persisted focus-duration limits (`0..2,147,483,647`) are enforced in Stage 5 (§8.2).
    - `policy_rules`: must be an instance of `RewardPolicyRules` → raise `ValidationError` otherwise.
-   - Policy rule integers (`earn_ratio_numerator`, `earn_ratio_denominator`, `min_earning_interval_seconds`): reject `bool`, non-`int`, `< 1`, or `> 2_147_483_647` → raise `ValidationError` (`422 VALIDATION_ERROR`).
+   - Policy rule integers (`earn_ratio_numerator`, `earn_ratio_denominator`, `min_earning_interval_seconds`): reject `bool`, non-`int`, `< 1`, or `> 2,147,483,647` (`2_147_483_647`) → raise `ValidationError` (`422 VALIDATION_ERROR`).
 2. **Exact integer arithmetic (zero floats):**
    - If `total_active_seconds < policy_rules.min_earning_interval_seconds`:
      - `threshold_met = False`, `raw_reward_seconds = 0`.
    - Else:
      - `threshold_met = True`, `raw_reward_seconds = (total_active_seconds * policy_rules.earn_ratio_numerator) // policy_rules.earn_ratio_denominator`.
+   - Note: `raw_reward_seconds` can mathematically exceed `2,147,483,647` for large durations or ratios, whereas persisted wallet issuance (`WalletTransaction.amount_seconds`, `CreditLot.initial_seconds`, `FocusSession.reward_seconds_granted`) remains strictly bounded by `policy.max_balance_seconds <= 2,147,483,647` via Stage 3's `wallet_service.earn_credits_in_tx()` cap clamping (`headroom = max(0, max_balance_seconds - available_balance)`).
 3. **Reference vectors (default `2/1`, `60s`):** `0s → 0`, `59s → 0`, `60s → 120`, `90s → 180`; non-divisible `100 * 1 // 3 == 33`.
 
 ---
@@ -232,7 +233,7 @@ def calculate_reward(
 
 Executed in `policy_service.update_active_policy(engine, payload)` (with `now_utc: datetime | None = None` for deterministic testability):
 
-1. **Validate the submitted policy at the service boundary** (`_validate_policy_values(...)` checking `not isinstance(v, bool) and isinstance(v, int)` and exact lower/upper bounds `<= 2_147_483,647`) **before** opening `immediate_transaction(engine)`.
+1. **Validate the submitted policy at the service boundary** (`_validate_policy_values(...)` checking `not isinstance(v, bool) and isinstance(v, int)` and exact lower/upper bounds `<= 2,147,483,647` / `2_147_483_647`) **before** opening `immediate_transaction(engine)`.
 2. **Enter `with immediate_transaction(engine) as session:`** (`BEGIN IMMEDIATE`) and **load/validate the current active policy**:
    - Query `policy_repository.list_active_policies(session)`.
    - If `len != 1`, log `ERROR` and raise `InternalError("Active reward policy is missing or invalid.")` (`500`).
@@ -244,21 +245,28 @@ Executed in `policy_service.update_active_policy(engine, payload)` (with `now_ut
    - Flushing `is_active = False` **before** inserting the new row is mandatory in SQLite so `uq_reward_policies_single_active` sees zero active rows during `INSERT`.
 5. **Create and flush the new active policy:**
    - Construct `RewardPolicy(..., is_active=True, created_at=resolved_now)` and persist via `policy_repository.create_policy(session, new_policy)`.
-6. **Reassign all non-terminal focus sessions and write append-only audit rows (Decisions Q1 & Q4):**
+6. **Reassign all non-terminal focus sessions and allocate monotonic `sequence_number` audit rows (Decisions Q1 & Q4):**
    - Query all `FocusSession` rows with `status IN ('active', 'paused', 'needs_review')` ordered deterministically by `created_at ASC, id ASC`.
    - For each non-terminal session (`previous_policy_id = fs.policy_id`):
      - If `previous_policy_id != new_policy.id`:
-       - Set `fs.policy_id = new_policy.id` and `fs.updated_at = resolved_now` (flush).
-       - Insert `FocusSessionPolicyAudit`:
-         - `focus_session_id = fs.id`
-         - `previous_policy_id = previous_policy_id`
-         - `new_policy_id = new_policy.id`
-         - `reason = "policy_updated_immediate_application"`
-         - `reassigned_at = resolved_now`
-         - `created_at = resolved_now`
+       1. Query the session's latest `sequence_number` (`SELECT COALESCE(MAX(sequence_number), 0) FROM focus_session_policy_audits WHERE focus_session_id = fs.id`).
+       2. Allocate `next_sequence = latest_sequence + 1` (`1` if no previous audit exists).
+       3. Update `fs.policy_id = new_policy.id` and `fs.updated_at = resolved_now` (flush).
+       4. Insert `FocusSessionPolicyAudit`:
+          - `focus_session_id = fs.id`
+          - `sequence_number = next_sequence`
+          - `previous_policy_id = previous_policy_id`
+          - `new_policy_id = new_policy.id`
+          - `reason = "policy_updated_immediate_application"`
+          - `reassigned_at = resolved_now`
+          - `created_at = resolved_now`
    - Flush audit rows.
 7. **Commit atomically:**
    - Exiting `immediate_transaction(engine)` commits policy deactivation, new policy creation, session reassignment, and reassignment audit records together. Any failure rolls back the entire transaction cleanly.
+
+**Concurrent Sequence-Allocation Safety:**
+- `BEGIN IMMEDIATE` acquires SQLite's write lock upfront at transaction start, strictly serializing concurrent `PUT /api/v1/policy` writers so two concurrent requests cannot observe the same `MAX(sequence_number)` and collide on `next_sequence`.
+- `UNIQUE (focus_session_id, sequence_number)` (`uq_focus_policy_audit_session_seq`) provides the final database-level invariant preventing duplicate sequence numbers per session even if another code path or database backend is later used.
 
 ### 7.2 Reassignment Audit Schema (`focus_session_policy_audits` — Decision Q4)
 
@@ -266,6 +274,7 @@ Executed in `policy_service.update_active_policy(engine, payload)` (with `now_ut
 | --- | --- | --- | --- | --- |
 | `id` | `Uuid` | `CHAR(36)` | `PRIMARY KEY` | UUIDv4 |
 | `focus_session_id` | `Uuid` | `CHAR(36)` | `NOT NULL`, `FOREIGN KEY -> focus_sessions(id)` | Restricts parent delete (append-only) |
+| `sequence_number` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (sequence_number >= 1)` | Per-session monotonic sequence starting at `1` |
 | `previous_policy_id` | `Uuid` | `CHAR(36)` | `NOT NULL`, `FOREIGN KEY -> reward_policies(id)` | Policy before reassignment |
 | `new_policy_id` | `Uuid` | `CHAR(36)` | `NOT NULL`, `FOREIGN KEY -> reward_policies(id)` | Newly assigned active policy |
 | `reason` | `String(64)` | `VARCHAR(64)` | `NOT NULL` | `policy_updated_immediate_application` |
@@ -273,14 +282,23 @@ Executed in `policy_service.update_active_policy(engine, payload)` (with `now_ut
 | `created_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 
 - **Constraints & Indexes:**
+  - `UNIQUE (focus_session_id, sequence_number)` (`uq_focus_policy_audit_session_seq` — enforces per-session sequence uniqueness and backs chronological `ORDER BY sequence_number ASC` scans)
+  - `CHECK (sequence_number >= 1)` (`ck_focus_policy_audits_sequence`)
   - `CHECK (previous_policy_id != new_policy_id)` (`ck_focus_policy_audits_distinct_policies`)
   - `CHECK (length(trim(reason)) >= 1)` (`ck_focus_policy_audits_reason_nonempty`)
-  - `INDEX ix_focus_policy_audits_session ON (focus_session_id, reassigned_at, created_at)`
+- **Chronological Ordering Contract:**
+  - Audit retrieval **always** orders by `ORDER BY sequence_number ASC` (and `FocusSession.policy_audits` uses `order_by="FocusSessionPolicyAudit.sequence_number"`), **never** relying on `reassigned_at`, `created_at`, or random UUIDv4 `id` values—guaranteeing unambiguous chronological multi-hop reconstruction even when consecutive policy updates share identical timestamps:
+
+| `sequence_number` | `previous_policy_id` | `new_policy_id` |
+|---:|---|---|
+| `1` | `P1` | `P2` |
+| `2` | `P2` | `P3` |
+| `3` | `P3` | `P4` |
+
 - **Append-Only Enforcement:**
   - `FocusSession.policy_audits` relationship uses `cascade="save-update, merge"` (no `delete` / `delete-orphan`, matching `FocusSession.review_audits`).
   - No `ON DELETE CASCADE` on `focus_session_id` (SQLite `PRAGMA foreign_keys = ON` blocks deleting audited sessions).
   - No repository update/delete methods and no mutating API endpoints for audit rows.
-  - Supports ordered multi-hop history `P1 → P2 → P3` across sequential policy updates (`ORDER BY reassigned_at ASC, created_at ASC, id ASC`).
 
 ### 7.3 Interaction with Wallet State & Historical Records
 
@@ -301,9 +319,21 @@ Executed in `policy_service.update_active_policy(engine, payload)` (with `now_ut
 | `max_balance_seconds` | `>= 60` | `<= 2,147,483,647` | Rejected (`422`) | `PolicyUpdateRequest`, `policy_service`, `RewardPolicy` ORM & Migration `0003` |
 | `credit_expiry_seconds` | `>= 60` | `<= 2,147,483,647` | Rejected (`422`) | `PolicyUpdateRequest`, `policy_service`, `RewardPolicy` ORM & Migration `0003` |
 | `min_earning_interval_seconds` | `>= 1` | `<= 2,147,483,647` | Rejected (`422`) | `PolicyUpdateRequest`, `policy_service`, `reward_service`, `RewardPolicy` ORM & Migration `0003` |
-| `total_active_seconds` | `>= 0` | Unbounded Python `int` *(clamped on earn)* | Rejected (`422`) | `reward_service.calculate_reward` |
+| `total_active_seconds` *(pure calculator)* | `>= 0` | Unbounded Python `int` *(pure math only; Stage 5 caps persisted durations at `2,147,483,647`)* | Rejected (`422`) | `reward_service.calculate_reward` |
 
-### 8.2 Error Responses
+### 8.2 Focus Duration Portability Boundary (Stage 5 Responsibility)
+
+While `reward_service.calculate_reward()` accepts arbitrary non-negative Python integers as a pure mathematical function (and `raw_reward_seconds` can mathematically exceed `2,147,483,647` before wallet cap clamping), **all persisted database duration columns must remain within the database-portable signed 32-bit range `0 <= value <= 2,147,483,647`** for PostgreSQL `INTEGER` (`int4`) compatibility.
+
+Stage 5 (`FEAT-003`) is responsible for enforcing `0 <= value <= 2,147,483,647` at Stage 5 service/domain boundaries and via corresponding database `CHECK` constraints across:
+- `FocusSession.total_active_seconds`
+- `FocusSessionSegment.duration_seconds`
+- `FocusSessionReviewAudit.raw_elapsed_seconds`
+- `FocusSessionReviewAudit.approved_active_seconds`
+
+Any Stage 5 database `CHECK` constraints for those duration columns belong to a **separately reviewed Stage 5 migration**—they are **not** part of Stage 4's Migration `0003`. Persisted wallet rewards (`WalletTransaction.amount_seconds`, `CreditLot.initial_seconds`, `FocusSession.reward_seconds_granted`) remain bounded by `policy.max_balance_seconds <= 2,147,483,647` via Stage 3's `wallet_service.earn_credits_in_tx()`.
+
+### 8.3 Error Responses
 
 - `422 VALIDATION_ERROR`: Any boolean, non-integer, missing/extra field, or out-of-range integer across `PolicyUpdateRequest`, `policy_service`, or `reward_service`.
 - `403 INVALID_HOST` / `ORIGIN_NOT_ALLOWED` / `CSRF_FAILED` / `LOCAL_SERVICE_NOT_ENABLED`: Existing `LocalhostSecurityMiddleware` enforcement on `/api/v1/policy`.
@@ -332,12 +362,12 @@ Executed in `policy_service.update_active_policy(engine, payload)` (with `now_ut
    - `ck_reward_policies_max_balance_max`: `max_balance_seconds <= 2147483647`
    - `ck_reward_policies_expiry_max`: `credit_expiry_seconds <= 2147483647`
    - `ck_reward_policies_min_interval_max`: `min_earning_interval_seconds <= 2147483647`
-2. **Create `focus_session_policy_audits` table & `ix_focus_policy_audits_session` index** (§7.2).
+2. **Create `focus_session_policy_audits` table, `ck_focus_policy_audits_sequence` (`sequence_number >= 1`), and `uq_focus_policy_audit_session_seq` (`UNIQUE (focus_session_id, sequence_number)`)** (§7.2).
 
 ### 10.2 SQLite Batch Migration Safety Assessment
 
 1. **Online-Only Execution & Historical Data Preflight (Matching Migration `0002`):**
-   - `upgrade()` must check `if context.is_offline_mode(): raise RuntimeError(...)` before `op.get_bind()` because it validates existing `reward_policies` rows before applying the `<= 2147483647` constraints.
+   - `upgrade()` must check `if context.is_offline_mode(): raise RuntimeError(...)` before `op.get_bind()` because it validates existing `reward_policies` rows before applying the `<= 2,147,483,647` (`<= 2147483647`) constraints.
    - Preflight queries `reward_policies` for any row exceeding `2,147,483,647` (or violating lower bounds) and aborts clearly without modifying or deleting historical rows.
 2. **Foreign-Key Safety During `batch_alter_table("reward_policies")`:**
    - `focus_sessions.policy_id` and `wallet_transactions.policy_id` reference `reward_policies(id)`.
@@ -347,7 +377,7 @@ Executed in `policy_service.update_active_policy(engine, payload)` (with `now_ut
    - `reward_policies` has `UNIQUE INDEX uq_reward_policies_single_active ON reward_policies (is_active) WHERE is_active = 1`.
    - Under SQLite `render_as_batch=True`, Alembic reflects `reward_policies` into `_alembic_tmp_reward_policies` and recreates reflected indexes. Because partial `WHERE` clauses on SQLite reflected indexes must never be silently dropped or altered during batch rebuilds, Migration `0003` implementation must explicitly verify (and explicitly preserve/recreate `uq_reward_policies_single_active` with `sqlite_where=sa.text("is_active = 1")` if reflection omits it) and assert the exact `WHERE is_active = 1` DDL in `sqlite_master` after both `upgrade` and `downgrade`.
 4. **Reversibility:**
-   - `downgrade()` drops `ix_focus_policy_audits_session` and `focus_session_policy_audits`, then removes the 5 `_max` `CHECK` constraints from `reward_policies` while preserving all rows, lower-bound constraints, FKs, and `uq_reward_policies_single_active`.
+   - `downgrade()` drops `focus_session_policy_audits` (and its `uq_focus_policy_audit_session_seq` constraint/index), then removes the 5 `_max` `CHECK` constraints from `reward_policies` while preserving all rows, lower-bound constraints, FKs, and `uq_reward_policies_single_active`.
 
 ---
 
@@ -358,7 +388,7 @@ Zero SQLAlchemy / DB imports:
 - Boundary & default ratio (`2/1`, `60s`): `0s → 0`, `59s → 0`, `60s → 120`, `90s → 180`.
 - Large durations (`14_400s → 28_800s`, `86_400s → 172_800s`) confirming no wallet-cap logic leaks into `reward_service`.
 - Non-default ratios (`1:1`, `3:2`, `1:3`, `5:4`) and exact integer floor (`100 * 1 // 3 == 33`, `61 * 1 // 2 == 30`).
-- **Upper-bound acceptance & rejection:** accept `2_147_483_647` on `RewardPolicyRules` fields; reject `2_147_483_648`, `< 1`, `bool` (`True`/`False`), floats, and strings on `RewardPolicyRules` and negative/`bool`/non-`int` on `total_active_seconds` (`ValidationError` `422`).
+- **Upper-bound acceptance & rejection:** accept `2,147,483,647` (`2_147_483_647`) on `RewardPolicyRules` fields; reject `2,147,483,648` (`2_147_483_648`), `< 1`, `bool` (`True`/`False`), floats, and strings on `RewardPolicyRules` and negative/`bool`/non-`int` on `total_active_seconds` (`ValidationError` `422`). Verify large `total_active_seconds` works as pure math without artificial SQL upper capping inside `calculate_reward()`.
 - Immutability (`FrozenInstanceError`) and zero side effects.
 
 ### 11.2 Policy API, Bounds, Reassignment, Audit, Rollback & Concurrency Tests (`backend/tests/test_policy.py`)
@@ -368,20 +398,21 @@ Real temporary SQLite DBs via `build_engine()` and Alembic `upgrade head`:
   - Valid replacement creates new active policy, marks old inactive, preserves old row's columns unchanged.
   - Identical submission returns `200 OK` with identical `id`/`created_at` and performs zero writes (no new policy, no `FocusSession` update, no audit rows).
 - **Portable 32-Bit Bounds & Strict Validation:**
-  - Boundary acceptance: `PUT /api/v1/policy` succeeds with `2_147_483_647` for all 5 fields (and lower bounds `1`/`60`).
-  - Out-of-range rejection (`422 VALIDATION_ERROR`): `2_147_483_648` for each of the 5 fields individually, `< 1` (`ratio`/`min_interval`), `< 60` (`max_balance`/`credit_expiry`), booleans (`true`/`false`), floats, strings, missing fields, unknown extra fields.
-  - Direct service boundary check: `policy_service.update_active_policy(...)` rejects `bool` and `2_147_483_648` with `ValidationError` (`422`) before opening `immediate_transaction`.
+  - Boundary acceptance: `PUT /api/v1/policy` succeeds with `2,147,483,647` for all 5 fields (and lower bounds `1`/`60`).
+  - Out-of-range rejection (`422 VALIDATION_ERROR`): `2,147,483,648` for each of the 5 fields individually, `< 1` (`ratio`/`min_interval`), `< 60` (`max_balance`/`credit_expiry`), booleans (`true`/`false`), floats, strings, missing fields, unknown extra fields.
+  - Direct service boundary check: `policy_service.update_active_policy(...)` rejects `bool` and `2,147,483,648` with `ValidationError` (`422`) before opening `immediate_transaction`.
 - **Lowering Cap Below Balance (Q2):**
   - Earn `7,200s` (plus add an overdue active lot), then `PUT /api/v1/policy` with `max_balance_seconds = 3,600` → succeeds `200 OK`; existing `credit_lots` (`7,200s`), `wallet_transactions`, and `expires_at` remain untouched; overdue lots are NOT materialized by `PUT`; subsequent `earn_credits` clamps to `0` headroom without destroying existing credits.
-- **Immediate Reassignment & Audit Chain (Q1 & Q4):**
-  - Non-terminal sessions in **`active`**, **`paused`**, and **`needs_review`** statuses immediately update `policy_id` to `new_policy.id` and record one `FocusSessionPolicyAudit` row (`previous_policy_id`, `new_policy_id`, `reason="policy_updated_immediate_application"`, `reassigned_at`, `created_at`).
-  - Multi-hop chain `P1 → P2 → P3` updates `focus_sessions.policy_id` to `P3.id` and preserves ordered audit rows `P1 → P2` then `P2 → P3`.
+- **Immediate Reassignment & Chronological Audit Chain (Q1 & Q4):**
+  - Non-terminal sessions in **`active`**, **`paused`**, and **`needs_review`** statuses immediately update `policy_id` to `new_policy.id` and record one `FocusSessionPolicyAudit` row with `sequence_number = 1` (`previous_policy_id`, `new_policy_id`, `reason="policy_updated_immediate_application"`, `reassigned_at`, `created_at`).
+  - Multi-hop chain `P1 → P2 → P3 → P4` **with identical timestamps** (`now_utc` held constant across consecutive updates) updates `focus_sessions.policy_id` to `P4.id` and returns audit rows strictly ordered by `ORDER BY sequence_number ASC`: `(1, P1→P2)`, `(2, P2→P3)`, `(3, P3→P4)`, proving zero reliance on timestamps or UUIDs.
+  - Independent sequence per session: a second focus session created after a previous session finishes starts its own sequence at `sequence_number = 1`.
   - Terminal sessions (**`completed`**, **`cancelled`**) keep `P1.id` with zero audit rows.
   - Stage 3 integration: after reassignment `P1 → P2`, `earn_credits(..., policy_id=P1.id)` returns `400 INVALID_REQUEST` while `earn_credits(..., policy_id=P2.id)` succeeds with `P2`'s cap and expiry; completed session still validates under `P1.id`.
   - Append-only audit guard: `FocusSession.policy_audits` has no `delete-orphan`, and deleting an audited `FocusSession` fails with `IntegrityError` under `PRAGMA foreign_keys = ON`.
-- **Atomic Rollback:** Simulated failure during session reassignment or audit insertion rolls back `reward_policies` (old policy stays active), `focus_sessions.policy_id`, and `focus_session_policy_audits`.
+- **Atomic Rollback:** Simulated failure during session reassignment or audit insertion rolls back `reward_policies` (old policy stays active), `focus_sessions.policy_id`, and `focus_session_policy_audits` (including any allocated `sequence_number`).
 - **Concurrency (`threading.Barrier(4)` + 4 independent `build_engine(db_url, busy_timeout_ms=5000)` instances):**
-  - 4 concurrent `PUT /api/v1/policy` updates with an open focus session serialize cleanly: exactly 1 `is_active = 1` policy remains, open session points to the winning active policy, terminal sessions stay on `P0.id`, and `focus_session_policy_audits` records a valid contiguous chain `P0 → ... → P_final`.
+  - 4 concurrent `PUT /api/v1/policy` updates with an open focus session serialize cleanly via `BEGIN IMMEDIATE`: exactly 1 `is_active = 1` policy remains, open session points to the winning active policy, terminal sessions stay on `P0.id`, and `focus_session_policy_audits` contains contiguous `sequence_number` `1..N` forming an exact unbroken chain `P0 → ... → P_final` under `ORDER BY sequence_number ASC` with zero duplicate-sequence collisions.
   - Concurrent `PUT /api/v1/policy` + `wallet_service.earn_credits` serialize cleanly via `BEGIN IMMEDIATE`.
 - **Security (`TestClient`):** Valid localhost `PUT` succeeds (`200`); missing `X-Tymora-Request` (`403 CSRF_FAILED`), disallowed `Origin` (`403 ORIGIN_NOT_ALLOWED`), spoofed `Host` (`403 INVALID_HOST`), and non-browser `PUT` in default mode (`403 LOCAL_SERVICE_NOT_ENABLED`) are rejected.
 
@@ -390,8 +421,8 @@ Real temporary SQLite DBs via `build_engine()` and Alembic `upgrade head`:
   - Preserves existing `reward_policies`, `focus_sessions`, `wallet_transactions`, `credit_lots`, and `wallet_allocations` rows.
   - Verifies `PRAGMA foreign_keys == 1` and `PRAGMA foreign_key_check == []`.
   - Verifies `uq_reward_policies_single_active` retains `WHERE is_active = 1` in `sqlite_master` after both `upgrade` and `downgrade`.
-  - Verifies runtime `IntegrityError` on `reward_policies` values `> 2,147,483,647` and on `focus_session_policy_audits` (`previous_policy_id == new_policy_id`, missing FK, parent delete blocked).
-- Invalid historical data test: row in `reward_policies` with value `2_147_483_648` causes `0003` `upgrade()` to fail clearly with `RuntimeError`, roll back cleanly (no `_alembic_tmp_reward_policies`), preserve original row untouched, and keep `PRAGMA foreign_keys == 1`.
+  - Verifies runtime `IntegrityError` on `reward_policies` values `> 2,147,483,647` and on `focus_session_policy_audits` (`sequence_number < 1`, duplicate `(focus_session_id, sequence_number)`, `previous_policy_id == new_policy_id`, missing FK, parent delete blocked).
+- Invalid historical data test: row in `reward_policies` with value `2,147,483,648` causes `0003` `upgrade()` to fail clearly with `RuntimeError`, roll back cleanly (no `_alembic_tmp_reward_policies`), preserve original row untouched, and keep `PRAGMA foreign_keys == 1`.
 - Offline SQL generation test (`alembic upgrade head --sql`): verifies `0003` refuses offline SQL generation with an explicit online-only `RuntimeError`.
 
 ---
@@ -408,7 +439,7 @@ Real temporary SQLite DBs via `build_engine()` and Alembic `upgrade head`:
 Stage 4 implementation will be complete when:
 - All four owner-approved decisions (**Q1 Option A**, **Q2 Option 2A**, **Q3 Option 3A**, **Q4 Option 4A**) and portable 32-bit integer bounds (`2,147,483,647`) are implemented across ORM models, Alembic Migration `0003`, Pydantic schemas, `policy_repository`, `policy_service`, `reward_service`, and `/api/v1/policy` routes.
 - `reward_service.py` remains pure, deterministic, and SQLAlchemy-free.
-- `GET /api/v1/policy` is strictly read-only; `PUT /api/v1/policy` executes atomically inside `BEGIN IMMEDIATE` (pre-validated, no-op on identical input, immediate reassignment + append-only audit for non-terminal focus sessions, full rollback on failure, zero wallet/lot mutations).
+- `GET /api/v1/policy` is strictly read-only; `PUT /api/v1/policy` executes atomically inside `BEGIN IMMEDIATE` (pre-validated, no-op on identical input, immediate reassignment + monotonic `sequence_number` append-only audit ordered by `sequence_number ASC` for non-terminal focus sessions, full rollback on failure, zero wallet/lot mutations).
 - `test_reward_engine.py`, `test_policy.py`, `test_database.py` (`0003` tests), and full regression suite pass locally; `pip check` is clean; `alembic upgrade head`, `alembic check`, and reversible `downgrade -1` / `upgrade head` pass cleanly; Migrations `0001` and `0002` remain untouched.
 - Normative docs (`API_SPEC.md`, `DATABASE.md`, `FEATURE_BACKLOG.md`, `FEATURE_LOG.md`, `IMPLEMENTATION_STATUS.md`, `CHANGELOG.md`, `TEST_PLAN.md`, `TEST_RESULTS.md`, `CURRENT_HANDOFF.md`) are updated in the Stage 4 implementation PR.
 

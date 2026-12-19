@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-19  
-**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Stage 3 Merged; Stage 4 Architecture Decisions Q1–Q4 & 32-Bit Bounds Approved (PR #5 Pending Final Review & Implementation Authorization)**  
+**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Stage 3 Merged; Stage 4 Architecture Decisions Q1–Q4 & Portable Bounds OWNER APPROVED (Three Final Review Corrections Addressed in PR #5; Pending Clearance & Implementation Authorization)**  
 **Latest Verified `main` Commit:** `788a98f162719931a8bfe61305050bc14f6252c75e9f84eb7e7724036076d283` (Stage 3 PR #4 merged)  
 **Active Proposal Branch:** `docs/005-milestone2-stage4-architecture` (**PR #5**, documentation-only PR into `main`, open and unmerged)  
-**Stage 4 Implementation Authorization:** **Not yet authorized** — implementation begins only after final review of PR #5 and explicit authorization.
+**Stage 4 Implementation Authorization:** **Pending** — PR #5 remains open and unmerged; Stage 4 implementation begins only after final architecture clearance and explicit authorization.
 
 ---
 
@@ -22,20 +22,21 @@ Tymora is a personal time-intelligence and productivity reward system built arou
   1. **Stage 1 (Merged at `3843e94`):** Synchronous SQLite driver hardening, `FocusSession.review_audits` `delete-orphan` removal, `env.py` SQLite FK migration lifecycle, and online-only Migration `0002_wallet_tx_sign_invariant`.
   2. **Stage 2 (Merged at `e14a5dc`):** FastAPI `lifespan`, `app.state` DB dependencies (`dependencies.py`), atomic default `RewardPolicy` startup bootstrap (`BEGIN IMMEDIATE`), and reusable transaction-scoped 7-day `IdempotencyRecord` infrastructure.
   3. **Stage 3 (Merged at `788a98f` via PR #4):** Wallet repositories (`wallet_repository.py`), write-path overdue lot expiry materialization (`materialize_expired_lots`), atomic earning (`earn_credits` / `earn_credits_in_tx`) with pre-transaction UUIDv4 validation, policy provenance & permanent positive-earning ledger idempotency, and strictly read-only `GET /api/v1/wallet` + `GET /api/v1/wallet/transactions`.
-  4. **Stage 4 (Architecture Decisions Owner-Approved in PR #5 — Awaiting Final Review & Implementation Authorization):** Pure reward calculator (`FEAT-004`), `GET`/`PUT /api/v1/policy`, immediate non-terminal session reassignment, `focus_session_policy_audits` + portable 32-bit policy integer bounds (`Migration 0003`) specified in [MILESTONE_2_STAGE_4_ARCHITECTURE.md](../planning/MILESTONE_2_STAGE_4_ARCHITECTURE.md).
-  5. **Stage 5 (Not yet authorized):** Focus lifecycle (`POST/GET /sessions*`, `pause`, `resume`, `complete`, `cancel`, `review`), `>14,400s` commit-before-409 `needs_review`, startup recovery, `ADR-010` mutual exclusion, and terminal zero-credit completion protection.
+  4. **Stage 4 (Q1–Q4 & Portable Policy Bounds OWNER APPROVED; Three Final Review Corrections Addressed in PR #5 — Implementation Authorization Pending):** Pure reward calculator (`FEAT-004`), `GET`/`PUT /api/v1/policy`, immediate non-terminal session reassignment, `focus_session_policy_audits` with per-session monotonic `sequence_number`, and portable 32-bit policy bounds (`Migration 0003`) specified in [MILESTONE_2_STAGE_4_ARCHITECTURE.md](../planning/MILESTONE_2_STAGE_4_ARCHITECTURE.md).
+  5. **Stage 5 (Not yet authorized):** Focus lifecycle (`POST/GET /sessions*`, `pause`, `resume`, `complete`, `cancel`, `review`), `>14,400s` commit-before-409 `needs_review`, startup recovery, `ADR-010` mutual exclusion, terminal zero-credit completion protection, and `0..2,147,483,647` persisted focus-duration enforcement.
   6. **Stage 6 (Not yet authorized):** Full regression suite, security & migration checks, and complete documentation update.
 
 ---
 
-## 3. Approved Stage 4 Architecture Summary (`docs/planning/MILESTONE_2_STAGE_4_ARCHITECTURE.md`)
+## 3. Approved Stage 4 Architecture Summary & Final Review Corrections (`docs/planning/MILESTONE_2_STAGE_4_ARCHITECTURE.md`)
 
-All four design decisions and portable bounds are **OWNER APPROVED**:
-- **Q1 (Option A — Immediate Policy Application):** Inside `BEGIN IMMEDIATE`, `PUT /api/v1/policy` immediately reassigns all non-terminal focus sessions (`active`, `paused`, `needs_review`) to the newly active policy ID; `completed`/`cancelled` sessions retain historical `policy_id`; existing `wallet_transactions`, `credit_lots`, balances, and `expires_at` remain untouched; new sessions use the new active policy.
-- **Q2 (Option 2A — Cap Lowering Allowed):** Lowering `max_balance_seconds` below live wallet balance is allowed; existing credits remain spendable with unchanged expiry; Stage 3 `earn_credits_in_tx` clamps new rewards to `headroom`; `PUT /policy` never materializes expired lots or writes ledger entries; dashboard warning deferred to `FEAT-007`.
-- **Q3 (Option 3A — Identical Policy No-Op):** Identical `PUT /api/v1/policy` submissions return `200 OK` with the existing active policy and perform zero DB writes (no new policy row, no session reassignment, no audit records).
-- **Q4 (Option 4A — Policy Reassignment Audit via Migration `0003`):** Add append-only `focus_session_policy_audits` (`focus_session_id`, `previous_policy_id`, `new_policy_id`, `reason`, `reassigned_at`, `created_at`) via Alembic Migration `0003_focus_policy_reassignment_audit`, preserving FK parent-delete restriction and ordered multi-hop history (`P1 → P2 → P3`).
-- **Portable 32-Bit Integer Bounds:** Enforce `<= 2,147,483,647` (alongside `>= 1` / `>= 60` lower bounds and strict non-boolean `int` validation) across `PolicyUpdateRequest`, `policy_service`, `reward_service`, `RewardPolicy` ORM `CheckConstraint`s, and Migration `0003` (with online preflight and SQLite batch partial-index preservation, leaving Migrations `0001` and `0002` untouched).
+All four design decisions and portable policy bounds are **OWNER APPROVED**, and the three final architecture review corrections have been incorporated into PR #5:
+- **Q1 (Option A — OWNER APPROVED):** Inside `BEGIN IMMEDIATE`, `PUT /api/v1/policy` immediately reassigns all non-terminal focus sessions (`active`, `paused`, `needs_review`) to the newly active policy ID; `completed`/`cancelled` sessions retain historical `policy_id`; existing `wallet_transactions`, `credit_lots`, balances, and `expires_at` remain untouched; new sessions use the new active policy.
+- **Q2 (Option 2A — OWNER APPROVED):** Lowering `max_balance_seconds` below live wallet balance is allowed; existing credits remain spendable with unchanged expiry; Stage 3 `earn_credits_in_tx` clamps new rewards to `headroom`; `PUT /policy` never materializes expired lots or writes ledger entries; dashboard warning deferred to `FEAT-007`.
+- **Q3 (Option 3A — OWNER APPROVED):** Identical `PUT /api/v1/policy` submissions return `200 OK` with the existing active policy and perform zero DB writes (no new policy row, no session reassignment, no audit records).
+- **Q4 (Option 4A — OWNER APPROVED, Revised with Chronological Sequence):** Add append-only `focus_session_policy_audits` via Alembic Migration `0003_focus_policy_reassignment_audit`, adding per-session positive `sequence_number` (`CHECK (sequence_number >= 1)` + `UNIQUE (focus_session_id, sequence_number)`) allocated inside `BEGIN IMMEDIATE` as `MAX(sequence_number) + 1` (or `1`), and retrieved via `ORDER BY sequence_number ASC` (never timestamps or random UUIDs).
+- **Portable 32-Bit Policy Integer Bounds (OWNER APPROVED, Typo Fixed):** Enforce `<= 2,147,483,647` (alongside `>= 1` / `>= 60` lower bounds and strict non-boolean `int` validation) across `PolicyUpdateRequest`, `policy_service`, `reward_service`, `RewardPolicy` ORM `CheckConstraint`s, and Migration `0003` (fixed §7.1 typo to `2,147,483,647` / `2_147_483_647`).
+- **Focus Duration Portability Clarification:** Pure `calculate_reward()` accepts arbitrary non-negative Python `int`s as a pure mathematical function (and `raw_reward_seconds` is clamped by `policy.max_balance_seconds <= 2,147,483,647` in Stage 3 `earn_credits_in_tx()`), while Stage 5 must enforce the database-portable `0 <= value <= 2,147,483,647` range at service boundaries and via a separately reviewed Stage 5 migration on `FocusSession.total_active_seconds`, `FocusSessionSegment.duration_seconds`, `FocusSessionReviewAudit.raw_elapsed_seconds`, and `FocusSessionReviewAudit.approved_active_seconds`.
 
 ---
 
@@ -68,5 +69,5 @@ All four design decisions and portable bounds are **OWNER APPROVED**:
 
 ## 7. Next Authorized Step
 
-**Await final architecture review of PR #5 and explicit Stage 4 implementation authorization.**  
-Do not modify application code, create Migration `0003`, merge PR #5, or begin Stage 4 implementation until explicitly authorized.
+**Await final architecture clearance of PR #5 and explicit Stage 4 implementation authorization.**  
+Do not modify `backend/`, create Migration `0003`, merge PR #5, or begin Stage 4 implementation until explicitly authorized.
