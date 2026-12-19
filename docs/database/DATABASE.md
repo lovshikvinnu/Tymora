@@ -1,7 +1,7 @@
 # Tymora Database Design Specification (v0.1 Approved)
 
-> **Status:** Approved Schema Design (Milestone 1 `0001`, Milestone 2 Stage 1 `0002`, and Milestone 2 Stage 4 `0003` Implemented)  
-> **Engine:** SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`) via **synchronous SQLAlchemy 2.x** (`sqlite` / `sqlite+pysqlite` only in v0.1) and **Alembic** migrations. Designed for clean future portability to PostgreSQL (`2,147,483,647` signed 32-bit upper bounds on policy rule integers).
+> **Status:** Approved Schema Design (Milestone 1 `0001`, Milestone 2 Stage 1 `0002`, Stage 4 `0003`, and Stage 5 `0004` Implemented)  
+> **Engine:** SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`) via **synchronous SQLAlchemy 2.x** (`sqlite` / `sqlite+pysqlite` only in v0.1) and **Alembic** migrations. Designed for clean future portability to PostgreSQL (`2,147,483,647` signed 32-bit upper bounds on policy rule and persisted focus duration integers).
 
 ---
 
@@ -13,7 +13,7 @@
    - `PRAGMA foreign_keys = ON;`
    - `PRAGMA busy_timeout = 5000;`
 3. **Migration Foreign-Key Rebuild Strategy (`migrations/env.py`):** During online SQLite schema migrations (`render_as_batch=True`), `env.py` temporarily disables `PRAGMA foreign_keys` outside any active transaction using `connection.connection.driver_connection`, runs migrations inside a single Alembic transaction, verifies `PRAGMA foreign_key_check` returns zero rows before commit, and restores/verifies `PRAGMA foreign_keys = ON` after commit/rollback (invalidating the connection and disposing the engine if restoration fails). Normal runtime application connections always retain `PRAGMA foreign_keys = ON`.
-   - **Online-Only Migrations `0002` & `0003` Scope:** Online Alembic execution (`alembic upgrade head`) is supported and tested. Both Migration `0002_wallet_tx_sign_invariant` and Migration `0003_focus_policy_reassignment_audit` explicitly require online execution because their historical-data preflights query existing rows (`wallet_transactions` in `0002`; `reward_policies` in `0003`) before applying batch constraints; full offline SQL generation (`alembic upgrade head --sql`) is intentionally unsupported and raises a clear `RuntimeError`. Migration `0003` embeds its own frozen `2147483647` numeric bound rather than importing runtime application constants. Migrations `0001` (`89e152c6d99e`) and `0002` (`0002_wallet_tx_sign_invariant`) remain untouched.
+   - **Online-Only Migrations `0002`, `0003` & `0004` Scope:** Online Alembic execution (`alembic upgrade head`) is supported and tested. Migrations `0002_wallet_tx_sign_invariant`, `0003_focus_policy_reassignment_audit`, and `0004_focus_persisted_duration_bounds` explicitly require online execution because their historical-data preflights query existing rows (`wallet_transactions` in `0002`; `reward_policies` in `0003`; `focus_sessions`, `focus_session_segments`, and `focus_session_review_audits` in `0004`) before applying batch constraints; full offline SQL generation (`alembic upgrade head --sql`) is intentionally unsupported and raises a clear `RuntimeError`. Migrations `0003` and `0004` embed their own frozen `2147483647` numeric bound rather than importing runtime application constants, and `0004` explicitly preserves `uq_focus_sessions_single_open` and `uq_focus_segment_single_open` partial unique indexes across SQLite batch rebuilds. Migrations `0001` (`89e152c6d99e`), `0002`, and `0003` remain untouched.
 4. **Atomic Transactions:** All wallet and session mutations execute inside explicit atomic transactions (`BEGIN IMMEDIATE` on SQLite write sessions).
 5. **UUID Primary Keys & UTC Timestamps:** All primary keys use UUIDv4 (`Uuid` / `CHAR(36)`), and all datetime columns store UTC timestamps (`DateTime(timezone=True)`).
 6. **Integer Seconds Everywhere:** All durations, balances, caps, overdrafts, and credit amounts are stored as `INTEGER` seconds.
@@ -208,9 +208,9 @@ Tracks manual focus sessions. Only **one non-terminal session** (`active`, `paus
 | `verification_status` | `String(24)` | `VARCHAR(24)` | `NOT NULL` | Always `self_reported` for v0.1 |
 | `status` | `String(20)` | `VARCHAR(20)` | `NOT NULL` | `active` \| `paused` \| `needs_review` \| `completed` \| `cancelled` |
 | `started_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
-| `paused_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC; populated when paused |
+| `paused_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC; populated while `paused`, cleared on `resume`/`complete`/`cancel` |
 | `ended_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC; populated when terminal (`completed`/`cancelled`) |
-| `total_active_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (total_active_seconds >= 0)` | Sum of finalized active segments (or approved duration after review) |
+| `total_active_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (total_active_seconds >= 0 AND <= 2147483647)` | Bounded cumulative active seconds (or approved duration after review) |
 | `reward_seconds_granted` | `Integer` | `INTEGER` | `NULL`, `CHECK (reward_seconds_granted >= 0)` | Populated on terminal state |
 | `interruption_reason` | `String(120)` | `VARCHAR(120)` | `NULL` | e.g., `server_restart_open_segment` \| `segment_exceeded_4h` |
 | `reviewed_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC; populated when recovery review resolved |
@@ -235,7 +235,7 @@ Records each continuous active work interval for a `focus_sessions` row. Paused 
 | `segment_index` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (segment_index >= 1)` | 1-based monotonic index |
 | `started_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC segment start |
 | `ended_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC segment end (null while active) |
-| `duration_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (duration_seconds >= 0)` | Integer seconds when closed |
+| `duration_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (duration_seconds IS NULL OR (duration_seconds >= 0 AND <= 2147483647))` | Integer seconds when closed (`NULL` while open) |
 | `created_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 
 **Constraints & Indexes:**
@@ -254,8 +254,8 @@ Application-level append-only audit log created whenever an interrupted (`needs_
 | `focus_session_id` | `Uuid` | `CHAR(36)` | `NOT NULL`, `FOREIGN KEY -> focus_sessions(id)` | Reviewed session |
 | `action` | `String(32)` | `VARCHAR(32)` | `NOT NULL` | `adjust_and_complete` \| `discard_session` |
 | `previous_status` | `String(20)` | `VARCHAR(20)` | `NOT NULL` | `needs_review` |
-| `raw_elapsed_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (raw_elapsed_seconds >= 0)` | Unreviewed active + open-segment elapsed seconds |
-| `approved_active_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (approved_active_seconds >= 0)` | User-confirmed active seconds (`0` for `discard_session`) |
+| `raw_elapsed_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (raw_elapsed_seconds >= 0 AND <= 2147483647)` | Bounded pre-review active + interrupted segment baseline |
+| `approved_active_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (approved_active_seconds >= 0 AND <= 2147483647)` | User-confirmed active seconds (`0` for `discard_session`) |
 | `review_note` | `Text` | `TEXT` | `NOT NULL` | Mandatory explanation from user |
 | `reviewed_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 | `created_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
@@ -327,7 +327,7 @@ Records each continuous active entertainment interval so paused periods never co
 | `segment_index` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (segment_index >= 1)` | 1-based monotonic index |
 | `started_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC segment start |
 | `ended_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC segment end (null while active) |
-| `duration_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (duration_seconds >= 0)` | Integer seconds when closed |
+| `duration_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (duration_seconds IS NULL OR (duration_seconds >= 0 AND <= 2147483647))` | Integer seconds when closed (`NULL` while open) |
 | `created_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 
 **Constraints & Indexes:**
@@ -463,9 +463,10 @@ At the start of wallet-mutating write transactions inside `BEGIN IMMEDIATE` (`wa
    - Identical policy submissions return `200 OK` with the existing active policy and execute zero DB writes.
    - Changed submissions execute atomically inside `BEGIN IMMEDIATE`: deactivate the current active policy, insert and flush the new active policy, reassign all non-terminal focus sessions (`active`, `paused`, `needs_review`) to the new `policy_id`, and insert `focus_session_policy_audits` entries with `sequence_number = MAX(sequence_number) + 1` (or `1`).
    - Terminal focus sessions (`completed`, `cancelled`), existing `wallet_transactions`, `credit_lots`, and lot `expires_at` values remain unchanged. Lowering `max_balance_seconds` below live balance is permitted without modifying existing lots; subsequent Stage 3 `earn_credits` calls clamp to available headroom.
-3. **Stage 5 Focus Session Completion Integration (Planned):**
-   - Interrupted recovery moves open-segment `active` sessions (`needs_review`) until audited via `focus_session_review_audits`.
-   - On completion (`complete` / `adjust_and_complete`), Stage 5 passes `calculate_reward(...)` output into `earn_credits_in_tx(...)` to enforce cap clamping (`min(raw_reward_seconds, max(0, max_balance_seconds - current_balance))`) and create `earn` transactions/lots (`expires_at = now_utc + policy.credit_expiry_seconds`).
+3. **Stage 5 Focus Session Lifecycle, Recovery & Completion (`Implemented in Stage 5`):**
+   - Lifespan startup recovery validates segment invariants (non-`active` sessions have zero open segments; `active` sessions have one open segment — failing clearly with `FocusRecoveryIntegrityError` on corruption) and moves open-segment `active` sessions into `needs_review` (`server_restart_open_segment`), preserving `paused` sessions.
+   - `pause`, `complete`, and `cancel` enforce the 4-hour (`> 14,400`s) active-segment guard uniformly using Commit-Before-409 semantics (`needs_review` + closed segment + bounded baseline committed before raising `409 SESSION_NEEDS_REVIEW`), while valid-segment cumulative overflow (`> 2,147,483,647`) raises `422 VALIDATION_ERROR` and rolls back atomically.
+   - On `complete` (from `active` or `paused`) and `/review` (`adjust_and_complete`), Stage 5 runs atomic 7-step settlement reusing `reward_service.calculate_reward()`, `wallet_service.earn_credits_in_tx()`, and `idempotency_service` (preserving terminal `status = 'completed'` protection even after the 7-day cache expires on zero-credit completions).
 
 ### 4.4 Entertainment Session Settlement & Overdraft (`stop`)
 
