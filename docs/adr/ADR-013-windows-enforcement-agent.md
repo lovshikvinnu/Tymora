@@ -30,8 +30,8 @@ The existing localhost security model distinguishes browser requests from truste
 
 ### Device authentication
 
-1. Each enrolled agent receives a distinct, high-entropy device credential through a one-time enrollment flow.
-2. The backend stores a verifier/hash, never the reusable plaintext credential.
+1. Each enrolled agent receives a distinct, high-entropy device credential through a one-time enrollment flow. The owner generates a short-lived enrollment token using a trusted local administrative bootstrap command and provides it to the agent; Milestone 3 does not expose a browser API that returns reusable enrollment secrets.
+2. The backend stores only the enrollment-token verifier/hash and, after redemption, the device-credential verifier/hash. It never stores reusable plaintext tokens or credentials.
 3. The Windows agent stores its credential using Windows-protected local storage (DPAPI or an equivalently protected facility).
 4. Device credentials support owner-authorized revocation and rotation. Revocation is performed by the dashboard/owner control plane, not by an agent credential. A revoked or unknown device receives no new lease.
 5. Agent write requests require device authentication, request replay protection, lease identity, and idempotency where applicable. `X-Tymora-Request` alone never authenticates an agent. An agent cannot revoke another device or elevate its own scope.
