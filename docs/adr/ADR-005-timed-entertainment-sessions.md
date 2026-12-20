@@ -3,7 +3,7 @@
 - **Decision ID:** ADR-005
 - **Title:** Timed Entertainment Sessions as the Spending Model
 - **Date:** 2026-12-19
-- **Status:** accepted
+- **Status:** superseded
 
 ## Context and Problem
 
@@ -27,3 +27,8 @@ Adopt **timed entertainment sessions** (`entertainment_sessions`) as the spendin
 
 - **Positive:** Accurate duration-based spending and seamless path toward future automated tracking.
 - **Trade-off:** Requires clear lifecycle and overdraft settlement rules when elapsed time exceeds available balance (finalized in [ADR-007](ADR-007-entertainment-overdraft-and-session-lifecycle.md)).
+
+
+## Supersession Note (2026-12-20)
+
+This ADR is retained as a historical record. Its former current contract is superseded by ADR-011. Use the newer accepted ADRs for Milestone 3 behavior. No implemented v0.1 application code was changed by this documentation decision.
