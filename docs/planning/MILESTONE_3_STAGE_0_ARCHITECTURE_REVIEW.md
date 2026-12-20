@@ -206,7 +206,7 @@ Existing focus/wallet routes remain. The following Milestone 3 route families ar
 - `POST /api/v1/agent/leases/renew` and `POST /api/v1/agent/leases/{lease_id}/report` — report usage and renew/finalize bounded leases.
 - `POST /api/v1/agent/devices/{device_id}/revoke` — revoke a device.
 
-Accepted route families: `POST /api/v1/extension-requests` (quote), `POST /api/v1/extension-requests/{request_id}/confirm`, `GET /api/v1/debt`, `GET /api/v1/debt/transactions`, `POST /api/v1/agent/enrollments`, `POST /api/v1/agent/leases/renew`, `POST /api/v1/agent/leases/{lease_id}/report`, and `POST /api/v1/agent/devices/{device_id}/revoke`. Mutations require idempotency and atomic persistence; GET routes remain strictly read-only. Request/response schemas and detailed error payloads are implementation specifications, not permission to change these route semantics.
+Accepted route families: `POST /api/v1/extension-requests` (quote), `POST /api/v1/extension-requests/{request_id}/confirm`, `GET /api/v1/debt`, `GET /api/v1/debt/transactions`, `POST /api/v1/agent/enrollments`, `POST /api/v1/agent/leases/renew`, `POST /api/v1/agent/leases/{lease_id}/report`, and owner-authorized `POST /api/v1/devices/{device_id}/revoke`. Mutations require idempotency and atomic persistence; GET routes remain strictly read-only. Request/response schemas and detailed error payloads are implementation specifications, not permission to change these route semantics.
 
 ## 9. Accepted Milestone 3 sequencing
 
@@ -232,7 +232,7 @@ The repository owner approved the recommended defaults in this register on **202
 | **M3-Q3** | Automatic app cutoff | At entitlement exhaustion, gracefully request app close, then enforce the configured blocked state. Force termination is off by default and opt-in per app. |
 | **M3-Q4** | Fail closed on outage | Honor only the remaining portion of the last valid bounded lease (maximum 30 seconds initially). Block configured apps when it expires. No offline extension. Restart requires backend reconciliation. An unreconciled report prevents further leases/sessions until audited recovery. |
 | **M3-Q5** | Windows desktop apps first | Milestone 3 covers explicitly configured Windows desktop applications only. Website/browser blocking is deferred. No private-content monitoring. |
-| **M3-Q6** | Configurable limits with approved defaults | Maximum 900 seconds per extension; maximum 3,600 seconds of outstanding debt. Both are versioned policy values. Requests over a limit are rejected, not silently shortened. |
+| **M3-Q6** | Configurable limits with approved defaults | Maximum 900 seconds per extension; maximum 3,600 seconds of outstanding debt. Both are versioned policy values. At most one unexpired authorization may exist for the single open entertainment session. Outstanding debt plus unused authorized extension exposure plus a new request must remain within the debt cap; exposure reserves capacity but is not debt. Requests over a limit are rejected, not silently shortened. |
 | **M3-Q7** | Preserve 48-hour lot expiry | Active use consumes credit FIFO from specific reserved lots. Paused time consumes none; expiry continues on wall-clock time. A lease cannot cross the relevant expiry boundary, and reports/reservations are reconciled before expiry materialization. |
 | **M3-Q8** | Least-privilege user-space enforcement | First Windows agent is a user-space, least-privilege, best-effort process. It is not tamper-proof; a sufficiently privileged user can disable it. No kernel driver or silent elevation. |
 
@@ -240,6 +240,7 @@ The repository owner approved the recommended defaults in this register on **202
 
 - Initial maximum lease duration: `30` seconds.
 - At most one unsettled lease per device/session.
+- At most one unexpired, unrevoked extension authorization per single open entertainment session. Outstanding debt plus unused extension exposure plus new authorization must not exceed 3,600 seconds; exposure is capacity reserved, not debt.
 - A normal-credit lease reserves its seconds against specific FIFO credit lots and cannot extend any lot's original expiry.
 - Agent reports are lease-bound, ordered, bounded, and idempotent.
 - A missing/unreconciled report is not estimated as debt and blocks new authorization until recovery.
