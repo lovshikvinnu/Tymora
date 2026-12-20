@@ -91,7 +91,7 @@ All features follow Tymora's permanent documentation rules.
 - **Problem:** Provide a responsive local UI for all v0.1 workflows.
 - **Functional Requirements:** Vite + React + TypeScript + Tailwind CSS; Vite `/api` proxy; `package-lock.json` committed; attach `X-Tymora-Request` on mutations; focus & entertainment timers; recovery review modal/form with mandatory note; wallet/lots/history/policy views.
 - **Technical Design:** [COMPONENTS.md](../architecture/COMPONENTS.md), [API_SPEC.md](../api/API_SPEC.md), [ADR-009](../adr/ADR-009-dependency-management-and-lockfiles.md).
-- **Dependencies:** `FEAT-002` through `FEAT-006`.
+- **Dependencies:** `FEAT-002` through `FEAT-006`, plus the Windows enforcement agent `FEAT-103` for controlled entertainment in Milestone 3.
 - **Implementation Tasks:** Scaffold Vite/React/TS/Tailwind app, API client, UI components, build verification.
 - **API & Database Changes:** None (consumes `/api/v1`).
 - **Testing Requirements:** `tsc --noEmit`, `npm run build`, E2E smoke test against local backend.
@@ -105,7 +105,7 @@ All features follow Tymora's permanent documentation rules.
 
 | ID | Feature | Priority | Stage | Status |
 | --- | --- | --- | --- | --- |
-| `FEAT-005` | Wallet FIFO Spending & Reservation-Aware Credit Expiry | `P1` | `3.1` | `Approved` |
+| `FEAT-005` | Wallet FIFO Spending & Reservation-Aware Credit Expiry | `P0` | `3.1` | `Approved` |
 | `FEAT-006` | Controlled Entertainment, Entitlements & Explicit Extensions | `P1` | `3.2–3.3` | `Approved` |
 | `FEAT-103` | Windows Desktop App Enforcement Agent | `P1` | `3.4` | `Approved` |
 | `FEAT-007` | Dashboard with Wallet, Debt, App Configuration & Timers | `P1` | `3.5` | `Approved` |
