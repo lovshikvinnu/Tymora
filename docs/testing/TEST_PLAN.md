@@ -103,6 +103,8 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
 - Wallet GET reports spendable and reserved amounts correctly and causes zero writes, expiry materialization, or lease reconciliation.
 - A normal lease is at most 30 seconds and ends no later than the relevant lot expiry.
 - Valid lease reports consume only the reserved seconds actually used, release unused reservations, and reconcile before expiry materialization.
+- Each positive normal-credit lease report creates exactly one negative spend transaction linked to that lease and its entertainment session, with FIFO wallet allocations; zero-use reports create no wallet transaction. Multiple leases in one session create multiple spend transactions without duplicate lease settlement.
+- Milestone 3 migration drops the v0.1 unique-per-entertainment-session spend index, adds unique-per-lease spend identity, preserves historical rows, sign/nonzero constraints, the focus earn unique index, and all foreign-key checks.
 - A lot expiring during a paused session is unavailable on resume; pause consumes zero.
 - Validate ledger = spendable + active reservations + overdue-unmaterialized gap before materialization and full reconciliation after settlement/materialization.
 
