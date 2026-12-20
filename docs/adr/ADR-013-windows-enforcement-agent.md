@@ -33,8 +33,8 @@ The existing localhost security model distinguishes browser requests from truste
 1. Each enrolled agent receives a distinct, high-entropy device credential through a one-time enrollment flow.
 2. The backend stores a verifier/hash, never the reusable plaintext credential.
 3. The Windows agent stores its credential using Windows-protected local storage (DPAPI or an equivalently protected facility).
-4. Device credentials support revocation and rotation. A revoked or unknown device receives no new lease.
-5. Agent write requests require device authentication, request replay protection, lease identity, and idempotency where applicable. `X-Tymora-Request` alone never authenticates an agent.
+4. Device credentials support owner-authorized revocation and rotation. Revocation is performed by the dashboard/owner control plane, not by an agent credential. A revoked or unknown device receives no new lease.
+5. Agent write requests require device authentication, request replay protection, lease identity, and idempotency where applicable. `X-Tymora-Request` alone never authenticates an agent. An agent cannot revoke another device or elevate its own scope.
 6. The browser dashboard never receives or embeds the agent credential.
 7. Future remote Lovshik Hub deployment requires authenticated encrypted transport (TLS over the approved private-network boundary) and device-specific authorization.
 
