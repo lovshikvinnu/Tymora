@@ -57,11 +57,12 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
     - Expiry materialization (`materialize_expired_lots`): exact/`-1s`/`+1s` boundary checks, partially consumed lots, zero-remaining active lots marked expired without zero-value entries, distinct `expire` tx (`lot.expires_at`) vs `WalletAllocation` (`now_utc`) timestamps, repeated materialization idempotence, `threading.Barrier(4)` concurrent materialization, atomic rollback, expiry freeing cap headroom, and full pre/post-materialization ledger reconciliation.
     - Strictly read-only `GET /api/v1/wallet` and `GET /api/v1/wallet/transactions`: excluding overdue unmaterialized lots, omitting `status` from `CreditLotResponse`, deterministic sorting (`expires_at ASC, created_at ASC, id ASC` / `created_at DESC, id DESC`), filtering, pagination, exact total count, zero `idempotency_key` exposure, zero DB writes or idempotency pruning, `500 INTERNAL_ERROR` on missing active policy, and security middleware protection.
   - **Milestone 3 Pending:** Multi-lot FIFO deduction (`spend`) and entertainment settlement reconciliation.
-- **Timed Entertainment Sessions (`FEAT-006`):**
-  - Single non-terminal entertainment session (`active` or `paused`) enforced (`HTTP 409`).
-  - `start` with `0` available unexpired credits returns `HTTP 409`.
-  - `pause` / `resume` exclude paused intervals; no `cancel` endpoint exists.
-  - `stop` settles consumed credits; when duration exceeds available balance, deducts available unexpired balance, closes `completed`, records `overdraft_seconds`, and keeps wallet balance `>= 0`.
+- **Controlled Entertainment Sessions (`FEAT-006`, Milestone 3 — Not Yet Implemented):**
+  - Single non-terminal entertainment session (`active` or `paused`) enforced (`HTTP 409`); ADR-010 active-session exclusion remains atomic.
+  - `start` requires positive unexpired spendable credit and an enrolled/available Windows agent; configured app-process use is counted once across all targets.
+  - `pause` closes/reconciles the lease and consumes no paused time; `resume` obtains a fresh lease and rechecks credit-lot expiry.
+  - `stop` finalizes the last lease and releases unused reservations. Late stop never creates debt; legacy `overdraft_seconds` remains zero for new sessions.
+  - At normal exhaustion, the agent blocks configured apps. Extensions require a separate explicit confirmation under ADR-012.
 - **Focus & Entertainment Mutual Exclusion (`ADR-010`):**
   - Running focus session blocks entertainment `start` and `resume` (`HTTP 409`); running entertainment session blocks focus `start` and `resume` (`HTTP 409`).
   - Paused session of one type coexists with running session of the other type, and cannot resume until the conflicting active session is paused/stopped/completed.
@@ -87,8 +88,8 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
 
 ## 4. End-to-End Testing Expectations
 
-- Full local workflow (`backend` on `127.0.0.1:8000` + `dashboard` via Vite `/api` proxy):
-  - Start/pause/resume/complete focus session → verify wallet balance & lot expiry → start/pause/resume/stop entertainment session → verify FIFO deduction & ledger history → update policy → test `needs_review` recovery flow.
+- Full local workflow (after Milestone 3 implementation):
+  - Start/pause/resume/complete focus session → verify gross reward, FIFO debt repayment, wallet remainder, and lot expiry → start controlled entertainment session → verify normal lease FIFO consumption/reservations/cutoff → explicitly quote and confirm an extension → verify actual extension use creates debt → repay debt with later focus rewards → stop/lease reconciliation → update policy → test `needs_review` recovery flow.
 - Frontend checks: `tsc --noEmit` and `npm run build` succeed cleanly.
 
 ---
