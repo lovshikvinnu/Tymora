@@ -6,6 +6,11 @@ All notable user-facing changes to **Tymora** will be documented in this file.
 
 ## [Unreleased] — v0.1 Development
 
+### Added & Verified (Milestone 2 Stage 6 — Integration, Regression Hardening & Release Readiness)
+- Added cross-stage Milestone 2 integration suite ([test_milestone2_integration.py](../../backend/tests/test_milestone2_integration.py)) exercising full HTTP + FastAPI lifespan + SQLite workflows across Focus → Reward → Wallet, `PUT /api/v1/policy` reassignment → completion, startup recovery → audited `/review` + post-7d terminal guard, multi-lot wallet expiry materialization & ledger reconciliation, `ADR-010` mutual exclusion, and localhost security/CSRF checks across all 7 Milestone 2 mutation routes.
+- Verified clean temporary-DB Alembic lifecycle (`upgrade head` → `check` → `downgrade -1` → `upgrade head` → `check` → `downgrade base` → `upgrade head` → `check`), SQLite connection pragmas (`WAL`, `foreign_keys=1`, `busy_timeout=5000`), `pip check`, and full backend regression (`245` passing tests).
+- Synchronized engineering handoff, status, backlog, feature log, test plan/results, and known issues documentation to reflect Stage 5 PR `#8` merged (`2868078`) while preserving open Stage 5 architecture PR `#7`.
+
 ### Added & Hardened (Milestone 2 Stage 5 — Focus Session Lifecycle, Recovery & Persisted Duration Bounds)
 - Added four portable `<= POSTGRES_INT32_MAX` `CheckConstraint`s to `backend/app/models/focus.py` (`FocusSession.total_active_seconds`, non-`NULL` `FocusSessionSegment.duration_seconds`, `FocusSessionReviewAudit.raw_elapsed_seconds`, `FocusSessionReviewAudit.approved_active_seconds`) via self-contained online-only Alembic migration `0004_focus_persisted_duration_bounds` (preserving `NULL` on open segments and preserving `uq_focus_sessions_single_open` & `uq_focus_segment_single_open` across SQLite batch rebuilds).
 - Hardened `error_envelope()` and `to_json_safe_error_data()` in `backend/app/core/exceptions.py` (alongside `_validate_start_request` and `_validate_review_request` in `focus_service.py`) so both `TymoraError` and `RequestValidationError` handlers safely JSON-encode `BaseException` values raised by custom validators into `422 VALIDATION_ERROR`.

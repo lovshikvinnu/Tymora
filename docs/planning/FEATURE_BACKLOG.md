@@ -44,7 +44,7 @@ All features follow Tymora's permanent documentation rules.
 - **API & Database Changes:** `focus_sessions`, `focus_session_segments`, `focus_session_review_audits` (`<= 2,147,483,647` constraints preserving `NULL` on open segments via `Migration 0004`), `/api/v1/sessions/*`.
 - **Testing Requirements:** State transitions, single-open `409`, restart & >4h `needs_review` across `pause`/`complete`/`cancel`, startup integrity validation, `paused` restart preservation, mandatory note & audit record checks, valid-segment overflow rollback, zero-credit post-7d protection, `ADR-010` mutual exclusion, concurrency, and `Migration 0004` upgrade/downgrade tests.
 - **Acceptance Criteria:** Paused intervals never earn; interrupted sessions commit `needs_review` before 409; zero-credit completion cannot re-earn after 7d cache expiry; `complete` and `review` are idempotent.
-- **Implementation Status:** `Implemented & Tested (Awaiting PR Review — Milestone 2 Stage 5)`
+- **Implementation Status:** `Completed` *(Milestone 2 Stage 5 merged in PR `#8`; Milestone 2 Stage 6 cross-stage integration verified)*
 - **Known Limitations:** Manual sessions are self-reported only; `session_mode` supports `"manual_online" | "manual_offline"` as a label without offline sync (`FEAT-105`).
 
 ### `FEAT-004`: Reward Calculation Engine & Policy Configuration
@@ -57,7 +57,7 @@ All features follow Tymora's permanent documentation rules.
 - **API & Database Changes:** `reward_policies` (`<= 2,147,483,647` constraints), `focus_session_policy_audits` (`Migration 0003`), `GET`/`PUT /api/v1/policy`.
 - **Testing Requirements:** Boundary tests (`59s`→`0`, `60s`→`120s`, `90s`→`180s`), floor division, large Python ints, strict non-boolean validation, `2,147,483,647` bounds, policy versioning, identical no-op, immediate non-terminal reassignment with monotonic `sequence_number` audit, rollback, concurrency, and Migration `0003` upgrade/downgrade tests.
 - **Acceptance Criteria:** Exact integer arithmetic; updating policy creates a new active policy row, immediately reassigns non-terminal focus sessions with monotonic audit sequence, and leaves terminal sessions, wallet transactions, balances, and existing credit-lot expiries unchanged.
-- **Implementation Status:** `Implemented & Tested (Awaiting PR Review — Milestone 2 Stage 4)`
+- **Implementation Status:** `Completed` *(Milestone 2 Stage 4 merged in PR `#6`; Milestone 2 Stage 6 cross-stage integration verified)*
 - **Known Limitations:** `reward_policies.min_earning_interval_seconds` retains its v0.1 column name for schema continuity while acting as the cumulative minimum active focus duration threshold; see [MILESTONE_2_STAGE_4_ARCHITECTURE.md](MILESTONE_2_STAGE_4_ARCHITECTURE.md).
 
 ### `FEAT-005`: Ledger Wallet, Credit Lots, Expiry & Transaction History
@@ -70,7 +70,7 @@ All features follow Tymora's permanent documentation rules.
 - **API & Database Changes:** `wallet_transactions` (`ck_wallet_transactions_sign` added in Milestone 2 Stage 1 Migration `0002_wallet_tx_sign_invariant`), `credit_lots`, `wallet_allocations`, `idempotency_records`; Stage 3 implemented `wallet_repository`, `wallet_service` (`earn_credits`, `earn_credits_in_tx`, `materialize_expired_lots`, read-only queries), `GET /api/v1/wallet`, and `GET /api/v1/wallet/transactions`.
 - **Testing Requirements:** Multi-lot FIFO deduction (Milestone 3), 48h boundary expiry, zero DB writes/pruning on `GET`, permanent ledger vs 7-day cache idempotency & `409` conflicts, selective `IntegrityError` translation, policy provenance, cap clamping, zero-credit omission, sign-invariant rejection tests (`earn <= 0`, `spend >= 0`, `expire >= 0`) at both DB (`Stage 1` tested) and service layers (`Stage 3` tested).
 - **Acceptance Criteria:** Ledger sum equals active unexpired lot sum after materialization (and equals sum of all lot remaining seconds at all times); wallet balance never negative; `earn` always positive and `spend`/`expire` always negative.
-- **Implementation Status:** `In Progress` *(Milestone 2 Stage 1 added DB `ck_wallet_transactions_sign` constraint & Migration `0002`; Stage 2 added `idempotency_service`; Stage 3 implemented & tested wallet repositories, atomic earning with permanent ledger protection & policy provenance, write-path expiry materialization with `WalletAllocation`, and strictly read-only `/api/v1/wallet` & `/api/v1/wallet/transactions`; FIFO spending remains deferred to Milestone 3 alongside `FEAT-006`)*
+- **Implementation Status:** `In Progress` *(Milestone 2 Stage 1 added DB `ck_wallet_transactions_sign` constraint & Migration `0002`; Stage 2 added `idempotency_service`; Stage 3 implemented & tested wallet repositories, atomic earning with permanent ledger protection & policy provenance, write-path expiry materialization with `WalletAllocation`, and strictly read-only `/api/v1/wallet` & `/api/v1/wallet/transactions`; Stage 6 verified end-to-end focus → wallet → expiry reconciliation; FIFO spending remains deferred to Milestone 3 alongside `FEAT-006`)*
 - **Known Limitations:** None.
 
 ### `FEAT-006`: Timed Entertainment Sessions & Overdraft Settlement
