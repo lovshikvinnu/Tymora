@@ -6,6 +6,14 @@ All notable user-facing changes to **Tymora** will be documented in this file.
 
 ## [Unreleased] — v0.1 Development
 
+### Accepted Architecture (Milestone 3 Stage 0 — Documentation Only)
+- Accepted ADR-011 through ADR-013 for server-authoritative entertainment entitlements, explicit extension debt, and the separate Windows enforcement agent; ADR-005 and ADR-007 are superseded.
+- Normal entertainment now targets bounded backend leases, FIFO credit-lot reservations, automatic cutoff, and original 48-hour lot-expiry preservation.
+- Extensions require a separate explicit confirmation; unused time creates no debt; actual authorized use creates separate non-expiring debt repaid FIFO by future focus rewards before any wallet credit.
+- Approved initial limits: 900 seconds per extension, 3,600 seconds maximum outstanding debt, and 30-second maximum initial agent lease. Windows desktop apps only; user-space enforcement is best-effort.
+- Updated requirements, API/database/security architecture, backlog, test plan, implementation status, feature log, and engineering handoff.
+- **No runtime behavior changed:** no application code, migration, UI, Windows agent, or Milestone 3 tests were implemented or executed. Draft PR #11 contains the documentation changes; implementation remains unauthorized.
+
 ### Added & Verified (Milestone 2 Stage 6 — Integration, Regression Hardening & Release Readiness)
 - Added cross-stage Milestone 2 integration suite ([test_milestone2_integration.py](../../backend/tests/test_milestone2_integration.py)) exercising full HTTP + FastAPI lifespan + SQLite workflows across Focus → Reward → Wallet, `PUT /api/v1/policy` reassignment → completion, startup recovery → audited `/review` + post-7d terminal guard, multi-lot wallet expiry materialization & ledger reconciliation, `ADR-010` mutual exclusion, and localhost security/CSRF checks across all 7 Milestone 2 mutation routes.
 - Verified clean temporary-DB Alembic lifecycle (`upgrade head` → `check` → `downgrade -1` → `upgrade head` → `check` → `downgrade base` → `upgrade head` → `check`), SQLite connection pragmas (`WAL`, `foreign_keys=1`, `busy_timeout=5000`), `pip check`, and full backend regression (`245` passing tests).
