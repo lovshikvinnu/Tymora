@@ -44,10 +44,10 @@ Unless explicitly changed by the owner, Milestone 3 preserves:
 
 The current accepted contracts describe a different behavior:
 
-- FR-08 and ADR-007 currently settle at stop by deducting the lesser of elapsed time and available balance, recording the remainder as overdraft_seconds.
-- ADR-007 says that a user who stops late may accumulate overdraft.
+- Before Milestone 3 acceptance, FR-08 and ADR-007 settled at stop by deducting the lesser of elapsed time and available balance, recording the remainder as `overdraft_seconds`. This is retained only as a historical description; the accepted M3 contract supersedes it.
+- The superseded ADR-007 said that a user who stopped late could accumulate overdraft; that behavior is no longer part of the accepted contract.
 - FEAT-006 currently describes manual start/pause/resume/stop and overdraft settlement.
-- FEAT-103 (Windows app and website blocking) is still deferred to v0.4.
+- The prior backlog deferred FEAT-103 to v0.4; the Windows desktop-app scope is now approved for M3.4, while website/browser blocking remains deferred as FEAT-106.
 - API_SPEC.md describes entertainment spending as a single settlement at stop; there is no enforcement lease or explicit extension endpoint.
 - DATABASE.md records overdraft_seconds on entertainment_sessions, but has no extension authorization, debt, or debt-repayment records.
 - SECURITY.md anticipates trusted local agents but says dedicated per-client credentials are still future work. X-Tymora-Request alone is not an agent authentication scheme.
@@ -56,7 +56,7 @@ The current accepted contracts describe a different behavior:
 
 The review therefore proposes a new contract rather than treating automatic app closure as a small addition to the existing stop endpoint.
 
-## 4. Proposed product lifecycle
+## 4. Approved product lifecycle
 
 ### 4.1 Normal entertainment
 
@@ -93,7 +93,7 @@ Proposed settlement when a focus session earns a gross reward:
 
 Debt is measured in entertainment seconds. The 2:1 policy converts productive time into entertainment-seconds of reward before debt repayment; it does not change the unit or sign rules in the wallet ledger.
 
-## 5. Proposed accounting model
+## 5. Approved accounting model
 
 Keep the existing wallet ledger separate from debt.
 
@@ -123,7 +123,7 @@ The accounting should distinguish:
 
 A dedicated append-only settlement/allocation record is preferable to overloading the wallet ledger. Exact table/column names are intentionally not finalized here.
 
-### 5.3 Debt rules proposed for approval
+### 5.3 Approved debt rules
 
 - Debt is created only from an explicitly confirmed extension actually used.
 - Repayment is oldest-first (FIFO).
@@ -153,7 +153,7 @@ A dedicated append-only settlement/allocation record is preferable to overloadin
 - Shows wallet, expiring lots, debt, repayment history, configured apps, and extension confirmation.
 - Does not itself provide enforcement; closing the browser or dashboard must not disable the agent.
 
-### 6.2 Authorization lease proposal
+### 6.2 Authorization lease contract
 
 The agent should not infer entitlement from its own local countdown or a browser timer.
 
@@ -195,7 +195,7 @@ Proposed direction:
 
 Milestone 3 uses bounded sequential leases with explicit credit-lot reservations. A lease may not cross the next relevant lot-expiry boundary. A lease report consumes only reserved seconds used within that lease window; unused reservations are released before expiry materialization. If a report is missing, the state remains unresolved and the backend issues no further lease/session until audited recovery. The existing stop-only settlement is superseded by ADR-011.
 
-## 8. Proposed API surface (names are illustrative)
+## 8. Accepted API surface
 
 Existing focus/wallet routes remain. Candidate Milestone 3 additions:
 
@@ -206,7 +206,7 @@ Existing focus/wallet routes remain. Candidate Milestone 3 additions:
 - Agent lease issuance/renewal and enforcement status reporting routes.
 - Entertainment-session heartbeat or cumulative-active-time report, if the selected accounting model requires it.
 
-Every mutating route needs idempotency and atomic persistence. GET routes remain strictly read-only. Exact schemas, auth scopes, status codes, and names are not yet approved.
+Accepted route families: `POST /api/v1/extension-requests` (quote), `POST /api/v1/extension-requests/{request_id}/confirm`, `GET /api/v1/debt`, `GET /api/v1/debt/transactions`, `POST /api/v1/agent/enrollments`, `POST /api/v1/agent/leases/renew`, `POST /api/v1/agent/leases/{lease_id}/report`, and `POST /api/v1/agent/devices/{device_id}/revoke`. Mutations require idempotency and atomic persistence; GET routes remain strictly read-only. Request/response schemas and detailed error payloads are implementation specifications, not permission to change these route semantics.
 
 ## 9. Accepted Milestone 3 sequencing
 
@@ -245,17 +245,18 @@ The repository owner approved the recommended defaults in this register on **202
 - A missing/unreconciled report is not estimated as debt and blocks new authorization until recovery.
 - The existing `focus_sessions.reward_seconds_granted` field continues to mean actual wallet credit, not gross focus reward.
 
-## 11. Required documentation changes after approval
+## 11. Documentation integration record
 
-After the owner resolves §10:
+The owner-approved architecture has been synchronized across the following normative documents in this PR:
 
-1. Revise docs/planning/REQUIREMENTS.md FR-08 and add explicit extension, debt, agent, and failure-mode requirements.
-2. Revise ADR-005 to define the controlled timed-entertainment model.
-3. Revise ADR-007 to remove implicit late-stop debt and define explicit extension settlement.
-4. Add a debt-accounting ADR covering append-only debt grants and repayment allocations.
-5. Add a Windows enforcement-agent/security ADR covering enrollment, leases, outage behavior, scope, and limitations.
-6. Update docs/api/API_SPEC.md, docs/database/DATABASE.md, docs/architecture/SECURITY.md, FEATURE_BACKLOG.md, test plan, implementation status, and handoff documents consistently.
-7. Only after the architecture is accepted should implementation authorization be requested for Milestone 3.1 onward.
+1. `docs/planning/REQUIREMENTS.md` — FR-08 and FR-11 through FR-14; agent security NFR.
+2. `docs/adr/ADR-005` and `ADR-007` — marked superseded with historical notes; new accepted `ADR-011`, `ADR-012`, and `ADR-013` added and indexed.
+3. `docs/api/API_SPEC.md` — accepted Milestone 3 route families, leases, extension confirmation, debt reads, and agent authentication.
+4. `docs/database/DATABASE.md` — planned target records for reservations, leases, reports, extension authorizations, debt lots, and reward settlements.
+5. `docs/architecture/SECURITY.md` — device identity, per-device credentials, privacy boundary, and fail-closed agent behavior.
+6. `docs/planning/FEATURE_BACKLOG.md`, `docs/implementation/IMPLEMENTATION_STATUS.md`, `docs/implementation/FEATURE_LOG.md`, `docs/implementation/CHANGELOG.md`, `docs/testing/TEST_PLAN.md`, `docs/testing/KNOWN_ISSUES.md`, and `docs/handoffs/CURRENT_HANDOFF.md` — synchronized roadmap and authorization status.
+
+**Implementation gate:** Stage 0 architecture is accepted. No application code, Alembic migration, dashboard, Windows agent, or Milestone 3 test suite is authorized or included by this PR. A separate explicit owner authorization is required before implementation.
 
 ---
 
