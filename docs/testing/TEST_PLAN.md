@@ -111,6 +111,7 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
 - Extension quote creates no authorization/debt; a separate explicit confirmation is required.
 - Extensions are rejected unless ordinary spendable wallet balance is zero.
 - Per-extension cap (`900s`) and outstanding debt cap (`3600s`) are enforced atomically and are not silently truncated.
+- At most one unexpired extension authorization exists; outstanding debt plus unused extension exposure cannot exceed `3600s`. Lease usage converts exposure to debt atomically; expiry/revocation releases unused exposure without creating debt.
 - Unused authorized extension time creates zero debt; only accepted active seconds from a valid extension lease create a debt lot.
 - Late stop, enforcement overrun, missing lease report, agent delay, or backend outage never creates debt.
 - Debt has no expiry and is separate from `wallet_transactions`; no negative wallet balance is possible.
