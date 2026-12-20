@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-20  
-**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Stage 6 Integration, Regression Hardening & Documentation Synchronization (`test/007-milestone2-stage6-integration`) — PR `#9` Open & Awaiting Follow-Up Architecture Review**  
-**Base Verified `main` Commit:** `2868078526ff793600fdff1316bd882114721c69b5a7687644c0436e25b9b394` (Stage 5 PR `#8` merged)  
-**Active Implementation Branch:** `test/007-milestone2-stage6-integration`  
-**Merge Authorization:** **Not Authorized** — Stage 6 PR `#9` awaits independent architecture review and owner merge decision. **PR `#7`** (documentation-only Stage 5 architecture proposal `Q1`–`Q6`) remains open and unmerged and must not be automatically merged or closed.
+**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Complete (Stages 1–6 merged); Stage 5 Architecture Decision Record integrated into `main`; superseded documentation PR `#7` closed**  
+**Latest Implementation Commit:** `dd6355fc88ddc7703eaee49581aa86d22c387a008c3d81ba75760483fd9eeb57` (Stage 6 PR `#9` merged; subsequent closeout is documentation-only)  
+**Active Development Branch:** None — Milestone 2 implementation is merged to `main`.  
+**Authorization Boundary:** Milestone 2 Stages 1–6 are merged. The accepted Stage 5 architecture record and historical handoff are now incorporated into `main`, and PR `#7` is closed. Milestone 3 planning may proceed; Milestone 3 implementation is not yet authorized.
 
 ---
 
@@ -22,12 +22,12 @@ Tymora is a personal time-intelligence and productivity reward system built arou
   2. **Stage 2 (Merged at `e14a5dc`):** FastAPI `lifespan`, `app.state` DB dependencies (`dependencies.py`), atomic default `RewardPolicy` startup bootstrap (`BEGIN IMMEDIATE`), and reusable transaction-scoped 7-day `IdempotencyRecord` infrastructure.
   3. **Stage 3 (Merged at `788a98f` via PR `#4`):** Wallet repositories (`wallet_repository.py`), write-path overdue lot expiry materialization (`materialize_expired_lots`), atomic earning (`earn_credits` / `earn_credits_in_tx`), and strictly read-only `GET /api/v1/wallet` + `GET /api/v1/wallet/transactions`.
   4. **Stage 4 (Merged at `b0b3912` via PR `#6`):** Pure reward engine (`reward_service.py`), `GET`/`PUT /api/v1/policy`, immediate non-terminal policy reassignment, monotonic `focus_session_policy_audits`, `POSTGRES_INT32_MAX`, and Migration `0003`.
-  5. **Stage 5 (Merged at `2868078` via PR `#8`, implementing owner-approved Stage 5 architecture `Q1`–`Q6` from open PR `#7`):**
+  5. **Stage 5 (Merged at `2868078` via PR `#8`, implementing owner-approved decisions `Q1`–`Q6` now preserved in the [Stage 5 Architecture Decision Record](../planning/MILESTONE_2_STAGE_5_ARCHITECTURE.md)):**
      - `backend/app/models/focus.py` & `backend/migrations/versions/0004_focus_persisted_duration_bounds.py`: Added 4 portable `<= 2,147,483,647` `CheckConstraint`s across `focus_sessions`, non-`NULL` `focus_session_segments`, and `focus_session_review_audits`; self-contained online-only Migration `0004` freezing `_FROZEN_INT32_MAX = 2147483647` and preserving `uq_focus_sessions_single_open` and `uq_focus_segment_single_open`.
      - `backend/app/core/exceptions.py`: Unified JSON-safe `to_json_safe_error_data()` inside `error_envelope()` so both `TymoraError` and `RequestValidationError` handlers safely serialize nested `BaseException` values.
      - `backend/app/schemas/focus.py`, `backend/app/repositories/focus_repository.py`, `backend/app/services/focus_service.py`: Non-committing repository + atomic `BEGIN IMMEDIATE` lifecycle service implementing `Q1`–`Q6`, Commit-Before-409 `> 14,400`s guard across `pause`/`complete`/`cancel`, `422` valid-segment overflow rollback, bounded `POSTGRES_INT32_MAX` interruption baselines, `ADR-010` active entertainment exclusion, 7-step atomic completion reusing `reward_service` + `wallet_service` + 7-day `idempotency_service` (closing zero-credit post-7d replay gap), lifespan startup recovery (`FocusRecoveryIntegrityError`), and strictly read-only GETs.
      - `backend/app/api/v1/sessions.py`, `backend/app/api/v1/router.py`, `backend/app/main.py`: All 9 `/api/v1/sessions*` routes (`/current` registered before `/{session_id}`) and startup recovery wired into `_lifespan`.
-  6. **Stage 6 (Executed on `test/007-milestone2-stage6-integration`, awaiting PR review):**
+  6. **Stage 6 (Merged at `dd6355f` via PR `#9`):**
      - Added cross-stage HTTP + FastAPI lifespan + SQLite integration suite ([test_milestone2_integration.py](../../backend/tests/test_milestone2_integration.py)) covering Focus → Reward → Wallet, `PUT /api/v1/policy` reassignment → active session completion, startup recovery → audited `/review` + post-7d terminal guard, wallet expiry materialization + ledger reconciliation, `ADR-010` mutual exclusion, and localhost security/CSRF checks across all Milestone 2 mutation routes.
      - Verified full temporary-DB Alembic lifecycle (`upgrade head` → `check` → `downgrade -1` → `upgrade head` → `check` → `downgrade base` → `upgrade head` → `check`), SQLite runtime pragmas (`WAL`, `foreign_keys = 1`, `busy_timeout = 5000`, `foreign_key_check = []`), full backend regression (`245 passed`), `pip check`, and synchronized project documentation.
 
@@ -43,6 +43,7 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 ## 4. Relevant File Paths
 
+- Stage 5 Architecture Decision Record: [MILESTONE_2_STAGE_5_ARCHITECTURE.md](../planning/MILESTONE_2_STAGE_5_ARCHITECTURE.md)
 - Stage 5 Core Code: [focus.py](../../backend/app/models/focus.py) · [0004_focus_persisted_duration_bounds.py](../../backend/migrations/versions/0004_focus_persisted_duration_bounds.py) · [exceptions.py](../../backend/app/core/exceptions.py) · [focus.py](../../backend/app/schemas/focus.py) · [focus_repository.py](../../backend/app/repositories/focus_repository.py) · [focus_service.py](../../backend/app/services/focus_service.py) · [sessions.py](../../backend/app/api/v1/sessions.py) · [router.py](../../backend/app/api/v1/router.py) · [main.py](../../backend/app/main.py)
 - Stage 6 Integration & Regression Tests: [test_milestone2_integration.py](../../backend/tests/test_milestone2_integration.py) · [test_focus_sessions.py](../../backend/tests/test_focus_sessions.py) · [test_database.py](../../backend/tests/test_database.py) · [test_policy.py](../../backend/tests/test_policy.py) · [test_wallet.py](../../backend/tests/test_wallet.py)
 - Docs: [API_SPEC.md](../api/API_SPEC.md) · [DATABASE.md](../database/DATABASE.md) · [FEATURE_BACKLOG.md](../planning/FEATURE_BACKLOG.md) · [FEATURE_LOG.md](../implementation/FEATURE_LOG.md) · [IMPLEMENTATION_STATUS.md](../implementation/IMPLEMENTATION_STATUS.md) · [CHANGELOG.md](../implementation/CHANGELOG.md) · [TEST_PLAN.md](../testing/TEST_PLAN.md) · [TEST_RESULTS.md](../testing/TEST_RESULTS.md) · [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md)
@@ -51,4 +52,4 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 ## 5. Next Authorized Step
 
-**Review and approve open Milestone 2 Stage 6 PR `#9` (`test/007-milestone2-stage6-integration` targeting `main`). Do not merge or start Milestone 3 until explicitly authorized by the project owner. Leave PR `#7` open and untouched.**
+**Next Step:** Scope Milestone 3 (`FEAT-005` FIFO spending, `FEAT-006` entertainment endpoints, and dashboard `FEAT-007`) against the completed Milestone 2 baseline. No Milestone 3 implementation work is authorized until its scope and architecture are separately approved.
