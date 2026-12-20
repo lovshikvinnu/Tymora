@@ -97,7 +97,7 @@
 | Agent | `POST` | `/api/v1/agent/enrollments` | Redeem one-time enrollment and provision device credential | **Required** |
 | Agent | `POST` | `/api/v1/agent/leases/renew` | Submit prior lease usage and receive next bounded lease | **Required** |
 | Agent | `POST` | `/api/v1/agent/leases/{lease_id}/report` | Submit final/early lease usage report | **Required** |
-| Agent | `POST` | `/api/v1/agent/devices/{device_id}/revoke` | Revoke an enrolled enforcement device | **Required** |
+| Device Management | `POST` | `/api/v1/devices/{device_id}/revoke` | Owner revokes an enrolled enforcement device | **Required** |
 | Wallet | `GET` | `/api/v1/wallet` | Read-only balance & non-expired credit lots | No |
 | Wallet | `GET` | `/api/v1/wallet/transactions` | Read-only paginated ledger history | No |
 | Policy | `GET` | `/api/v1/policy` | Get active reward policy | No |
@@ -189,7 +189,7 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 - `POST /api/v1/extension-requests` creates a non-binding quote only. It does not create debt, reserve extension time, or extend an agent lease.
 - The quote is available only when ordinary spendable wallet credit is zero. It shows requested seconds, resulting outstanding debt, productive focus time required to repay, current policy limits, and quote expiry.
 - `POST /api/v1/extension-requests/{request_id}/confirm` is a separate explicit user action. It confirms the exact quoted duration; the backend rejects an expired quote, a changed policy/limit, or a request that would exceed the maximum.
-- Maximum extension is `900` seconds per authorization; maximum outstanding debt is `3,600` seconds. These are versioned policy values. A request over a limit is rejected, never silently shortened.
+- Maximum extension is `900` seconds per authorization; maximum outstanding debt is `3,600` seconds. These are versioned policy values. A request over a limit is rejected, never silently shortened. At most one unexpired authorization may exist for the single open entertainment session. Confirmation checks outstanding debt plus unused authorized extension exposure plus the new authorization against the `3,600`-second cap; exposure reserves headroom but is not debt.
 - Unused authorization is released when the session ends or authorization is revoked. Only actual active seconds reported against valid extension leases create debt lots. A late stop, missing report, agent/network failure, or enforcement overrun never creates debt.
 
 #### Debt read APIs
@@ -203,8 +203,8 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 - `POST /api/v1/agent/enrollments` redeems a one-time enrollment token and provisions a unique per-device credential. The server stores a verifier/hash; the Windows agent stores the credential using Windows-protected local storage.
 - `POST /api/v1/agent/leases/renew` submits the previous lease's usage report and, only after successful settlement, returns the next bounded lease.
 - `POST /api/v1/agent/leases/{lease_id}/report` finalizes an early-ended lease or reports usage before pause/stop.
-- `POST /api/v1/agent/devices/{device_id}/revoke` revokes the device credential and prevents future lease issuance.
-- Agent mutations require device authentication, lease/sequence validation, replay protection, and idempotency. `X-Tymora-Request` is not agent authentication. The browser dashboard never receives the device credential.
+- `POST /api/v1/devices/{device_id}/revoke` is an owner-authorized dashboard operation protected by browser CSRF checks; it revokes the device credential and prevents future lease issuance.
+- Agent mutations require device authentication, lease/sequence validation, replay protection, and idempotency. `X-Tymora-Request` is not agent authentication. The browser dashboard never receives the device credential. An agent credential cannot revoke another device.
 
 #### Failure behavior
 
