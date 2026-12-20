@@ -102,7 +102,7 @@ Keep the existing wallet ledger separate from debt.
 Accepted conceptual records:
 
 - **Extension authorization:** immutable record of session, requested/approved seconds, confirmation timestamp, expiry, and idempotency identity.
-- **Debt grant:** immutable debt lot created from the actual authorized extension time used. One grant per consumed extension (or one grant per authorization with a final settled amount).
+- **Debt grant:** one immutable debt lot per accepted extension-lease usage report, created for the actual authorized extension time used in that report. No grant is created for unused authorization.
 - **Debt repayment allocation:** immutable allocation from a completed focus reward to a specific debt grant, including the focus session and seconds repaid.
 
 Outstanding debt is derived from grants minus repayment allocations. It is not stored as a negative wallet balance and does not produce a wallet_transactions row.
@@ -171,7 +171,7 @@ Accepted lease model:
 
 - Do not enable trusted local service writes merely by setting X-Tymora-Request.
 - Give each installed agent a distinct credential with an explicit enrollment, storage, revocation, and rotation lifecycle.
-- Keep credentials out of frontend assets and logs. Windows-protected local storage (for example, DPAPI) is a candidate for the local credential.
+- Keep credentials out of frontend assets and logs. The local credential is stored using Windows-protected storage such as DPAPI or an equivalent protected facility.
 - For a future remote Lovshik Hub server, use an authenticated encrypted private-network/TLS connection and device-specific credentials.
 - Run with the least privileges needed. Administrative or kernel-level enforcement is not assumed by this proposal.
 
@@ -179,13 +179,13 @@ Accepted lease model:
 
 The agent must act only on the user's configured entertainment targets. The required behavior is a graceful close request followed by a lock/blocked state. Force-termination should be opt-in per application because it can cause loss of unsaved work.
 
-A user-space agent is not equivalent to tamper-proof operating-system policy. A user with sufficient privileges may kill or disable it. The product must state whether best-effort user-space enforcement is acceptable for the first Windows release or whether stronger OS policy enforcement is a requirement.
+A user-space agent is not equivalent to tamper-proof operating-system policy. A user with sufficient privileges may stop or bypass it. Milestone 3 accepts this best-effort limitation; stronger OS policy enforcement is out of scope unless separately approved in a later milestone.
 
 ## 7. Credit expiry during an entertainment session — accepted lease/reservation rule
 
 The existing 48-hour rule says expired lots cannot be consumed, while the current entertainment contract calculates the spend at stop. Automatic cutoff introduces a timing issue: a credit lot could expire while a session is active or paused.
 
-Proposed direction:
+Accepted direction:
 
 - Active seconds consume the oldest eligible, unexpired credit lots.
 - Paused seconds consume nothing.
@@ -219,7 +219,7 @@ Accepted route families: `POST /api/v1/extension-requests` (quote), `POST /api/v
 | **3.4 Windows agent** | Bring the Windows-app subset of FEAT-103 forward; enrollment, leases, app allowlist, lock behavior, recovery | Configured apps block at exhaustion; no extension without server approval |
 | **3.5 Dashboard** | FEAT-007 focus/entertainment UX, app configuration, wallet/debt and extension UX | User can see and operate the complete Work → Earn → Enjoy loop |
 
-Website/browser blocking should remain separate from native Windows-app enforcement until the Windows agent and lease contract are proven. This is a proposed scope boundary, not an approved deferral.
+Website/browser blocking is explicitly deferred to FEAT-106 after Milestone 3; it is not part of the accepted Windows desktop-app enforcement scope.
 
 ## 10. Owner-approved decision register
 
