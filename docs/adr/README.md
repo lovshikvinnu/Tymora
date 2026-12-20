@@ -24,9 +24,12 @@ This directory contains immutable records of significant architectural decisions
 | [ADR-002](ADR-002-synchronous-sqlalchemy-sqlite-wal.md) | Synchronous SQLAlchemy 2.x, SQLite WAL Mode, and Python 3.12 Baseline | 2026-12-19 | Accepted |
 | [ADR-003](ADR-003-ledger-credit-lots-and-fifo-expiry.md) | Transaction Ledger, Credit Lots, and Earliest-Expiring-First Allocation | 2026-12-19 | Accepted |
 | [ADR-004](ADR-004-focus-session-segments-and-recovery-review.md) | Single Non-Terminal Focus Session, Segments Table, and Recovery Review | 2026-12-19 | Accepted |
-| [ADR-005](ADR-005-timed-entertainment-sessions.md) | Timed Entertainment Sessions as the Spending Model | 2026-12-19 | Accepted |
+| [ADR-005](ADR-005-timed-entertainment-sessions.md) | Timed Entertainment Sessions as the Spending Model | 2026-12-19 | Superseded by ADR-011 |
 | [ADR-006](ADR-006-localhost-security-and-csrf-protection.md) | Localhost Binding, Header Validation, and Secret-Free CSRF Protection | 2026-12-19 | Accepted |
-| [ADR-007](ADR-007-entertainment-overdraft-and-session-lifecycle.md) | Entertainment Session Lifecycle and v0.1 Overdraft Settlement | 2026-12-19 | Accepted |
+| [ADR-007](ADR-007-entertainment-overdraft-and-session-lifecycle.md) | Entertainment Session Lifecycle and v0.1 Overdraft Settlement | 2026-12-19 | Superseded by ADR-011/012 |
 | [ADR-008](ADR-008-interrupted-focus-recovery-and-audit.md) | Interrupted Focus Session Recovery Triggers and Audit Trail | 2026-12-19 | Accepted |
 | [ADR-009](ADR-009-dependency-management-and-lockfiles.md) | Dependency Separation, Python 3.12 Pinning, and Lockfile Governance | 2026-12-19 | Accepted |
 | [ADR-010](ADR-010-focus-entertainment-mutual-exclusion.md) | Focus and Entertainment Session Mutual Exclusion | 2026-12-19 | Accepted |
+| [ADR-011](ADR-011-server-authoritative-entertainment-entitlements.md) | Server-Authoritative Entertainment Entitlements and Automatic Cutoff | 2026-12-20 | Accepted |
+| [ADR-012](ADR-012-explicit-extension-debt-accounting.md) | Explicit Entertainment Extensions and Separate Debt Accounting | 2026-12-20 | Accepted |
+| [ADR-013](ADR-013-windows-enforcement-agent.md) | Windows Enforcement Agent, Device Authentication, and Failure Boundaries | 2026-12-20 | Accepted |
