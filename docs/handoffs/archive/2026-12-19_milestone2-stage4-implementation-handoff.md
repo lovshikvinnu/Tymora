@@ -19,7 +19,7 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 ## 2. Approved Architecture & Milestone 2 Progress (`Option B: Focus-to-Earn`)
 
-- **Approved Core ADRs:** `ADR-001` through `ADR-010` ([docs/adr/](../adr/README.md)).
+- **Approved Core ADRs:** `ADR-001` through `ADR-010` ([docs/adr/](../../adr/README.md)).
 - **Milestone 2 Staged Implementation Sequence:**
   1. **Stage 1 (Merged at `3843e94`):** Synchronous SQLite driver hardening, `FocusSession.review_audits` `delete-orphan` removal, `env.py` SQLite FK migration lifecycle, and online-only Migration `0002_wallet_tx_sign_invariant`.
   2. **Stage 2 (Merged at `e14a5dc`):** FastAPI `lifespan`, `app.state` DB dependencies (`dependencies.py`), atomic default `RewardPolicy` startup bootstrap (`BEGIN IMMEDIATE`), and reusable transaction-scoped 7-day `IdempotencyRecord` infrastructure.
@@ -47,14 +47,14 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 ## 4. Relevant File Paths
 
-- Architecture Spec: [MILESTONE_2_STAGE_4_ARCHITECTURE.md](../planning/MILESTONE_2_STAGE_4_ARCHITECTURE.md)
+- Architecture Spec: [MILESTONE_2_STAGE_4_ARCHITECTURE.md](../../planning/MILESTONE_2_STAGE_4_ARCHITECTURE.md)
 - New / Updated Stage 4 Code: [constants.py](../../../backend/app/core/constants.py) · [policy.py](../../../backend/app/models/policy.py) · [focus.py](../../../backend/app/models/focus.py) · [0003_focus_policy_reassignment_audit.py](../../../backend/migrations/versions/0003_focus_policy_reassignment_audit.py) · [reward_service.py](../../../backend/app/services/reward_service.py) · [common.py](../../../backend/app/schemas/common.py) · [policy.py](../../../backend/app/schemas/policy.py) · [wallet.py](../../../backend/app/schemas/wallet.py) · [policy_repository.py](../../../backend/app/repositories/policy_repository.py) · [policy_service.py](../../../backend/app/services/policy_service.py) · [policy.py](../../../backend/app/api/v1/policy.py) · [router.py](../../../backend/app/api/v1/router.py)
 - Stage 4 Tests: [test_reward_engine.py](../../../backend/tests/test_reward_engine.py) · [test_policy.py](../../../backend/tests/test_policy.py) · [test_database.py](../../../backend/tests/test_database.py)
-- Docs: [API_SPEC.md](../api/API_SPEC.md) · [DATABASE.md](../database/DATABASE.md) · [FEATURE_BACKLOG.md](../planning/FEATURE_BACKLOG.md) · [FEATURE_LOG.md](../implementation/FEATURE_LOG.md) · [IMPLEMENTATION_STATUS.md](../implementation/IMPLEMENTATION_STATUS.md) · [CHANGELOG.md](../implementation/CHANGELOG.md) · [TEST_PLAN.md](../testing/TEST_PLAN.md) · [TEST_RESULTS.md](../testing/TEST_RESULTS.md) · [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md)
+- Docs: [API_SPEC.md](../../api/API_SPEC.md) · [DATABASE.md](../../database/DATABASE.md) · [FEATURE_BACKLOG.md](../../planning/FEATURE_BACKLOG.md) · [FEATURE_LOG.md](../../implementation/FEATURE_LOG.md) · [IMPLEMENTATION_STATUS.md](../../implementation/IMPLEMENTATION_STATUS.md) · [CHANGELOG.md](../../implementation/CHANGELOG.md) · [TEST_PLAN.md](../../testing/TEST_PLAN.md) · [TEST_RESULTS.md](../../testing/TEST_RESULTS.md) · [KNOWN_ISSUES.md](../../testing/KNOWN_ISSUES.md)
 
 ---
 
 ## 5. Known Issues & Next Step
 
-- `ENV-001` (`py -V:Astral/CPython3.12.13`), `DB-001` (expression-index reflection warnings; Migrations `0002` and `0003` online-only), `TEST-001` (`StarletteDeprecationWarning`), and `IMPL-002` (positive ledger replay null requested/forfeited fields after 7-day cache; zero-credit Stage 5 terminal session requirement) remain documented in [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md).
+- `ENV-001` (`py -V:Astral/CPython3.12.13`), `DB-001` (expression-index reflection warnings; Migrations `0002` and `0003` online-only), `TEST-001` (`StarletteDeprecationWarning`), and `IMPL-002` (positive ledger replay null requested/forfeited fields after 7-day cache; zero-credit Stage 5 terminal session requirement) remain documented in [KNOWN_ISSUES.md](../../testing/KNOWN_ISSUES.md).
 - **Next Authorized Step:** **Review and approve the open Milestone 2 Stage 4 PR targeting `main`. Do not merge or start Stage 5 until explicitly authorized.**
