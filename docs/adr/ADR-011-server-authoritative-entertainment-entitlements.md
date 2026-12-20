@@ -43,6 +43,14 @@ Adopt option 3.
 7. Lease reports must be reconciled before remaining reserved amounts are materialized as expired. A report may settle only its own lease window and can never make a lot spendable after its original expiry.
 8. A missing lease report is an unresolved accounting state. The backend issues no new entertainment lease/session until the report is recovered or the owner completes an audited recovery action. Missing usage is never converted into debt automatically.
 
+### Incremental wallet-ledger settlement
+
+1. Each accepted normal-credit lease usage report with `reported_active_seconds > 0` creates exactly one negative `spend` row in `wallet_transactions`, linked to both the entertainment session and that exact lease.
+2. The spend transaction is allocated FIFO across the specific `credit_lot_reservations` for that lease using `wallet_allocations`. The lot balances and wallet ledger are updated in the same `BEGIN IMMEDIATE` transaction as the accepted lease report.
+3. A report with zero active seconds creates no zero-value wallet transaction or allocation; it releases its unused reservation.
+4. This is an explicit Milestone 3 refinement to the v0.1 database index `uq_wallet_tx_entertainment_session`: a session may now have multiple spend rows, but each lease can have at most one spend row via a new unique `entertainment_lease_id` link/index. The existing earning uniqueness by focus session and the wallet transaction sign invariant remain unchanged.
+5. This makes wallet balance and FIFO lot balances reflect every accepted lease report while the entertainment session is still open; settlement is not postponed until `stop`. Stop only reconciles the final lease and closes the session.
+
 ### Cutoff behavior
 
 1. When the current authorization is exhausted or expires, the agent requests a graceful close of configured apps and prevents relaunch/continued interaction using its configured blocked state.
