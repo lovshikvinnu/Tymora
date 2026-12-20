@@ -30,6 +30,7 @@
   - Extensions are available only after ordinary spendable wallet credit reaches zero.
   - The dashboard must show an extension quote first and require a separate explicit confirmation of the exact duration before creating an authorization.
   - Maximum extension: `900` seconds per authorization. Maximum outstanding debt: `3,600` seconds. Both are versioned policy values; requests exceeding either limit are rejected, not silently truncated.
+  - At most one unexpired, unrevoked extension authorization may exist for the single open entertainment session. Outstanding debt plus unused authorized extension exposure plus a new request must not exceed the debt cap; unused exposure reserves headroom but is not debt.
   - Unused extension authorization creates no debt. Debt is created only for actual authorized extension seconds reported against valid agent leases.
   - A late stop, missing lease report, agent/network failure, or time beyond the confirmed extension authorization never creates debt automatically.
 - **FR-12 (Separate Debt Ledger & Productive Repayment):**
