@@ -1,9 +1,9 @@
 # Milestone 3 — Stage 0 Architecture Review
 
-> **Status:** Draft — owner decisions required; not an accepted ADR or implementation authorization.  
+> **Status:** Accepted Milestone 3 Stage 0 Architecture Record — owner approval recorded 2026-12-20. Implementation is not authorized.  
 > **Baseline:** main at 26d3c332c91103ffa7adf79b2726203ff6e7ac654f5b2198b68e00b1f279eaf1 (2026-12-20).  
 > **Scope:** Product rules, backend accounting, entertainment-session contract, Windows enforcement boundary, security, and Milestone 3 sequencing.  
-> **Change policy:** Existing accepted ADRs and approved v0.1 contracts remain authoritative until the owner approves the decisions in this review.
+> **Governance:** M3-Q1 through M3-Q8 were approved by the repository owner with the recommended defaults. This record governs Milestone 3 architecture; implementation remains a separate authorization gate.
 
 ---
 
@@ -20,7 +20,7 @@ The intended product behavior is:
 5. Future productive rewards repay existing debt before any remainder is credited to the wallet.
 6. Debt and wallet credits remain separate accounting domains. The wallet never becomes negative.
 
-This is an architecture proposal, not an accepted decision. The owner decisions in §10 must be resolved before changing ADR-005/ADR-007 or authorizing implementation.
+This architecture was approved by the repository owner on 2026-12-20. The accepted decisions are recorded in §10 and formalized in ADR-011 through ADR-013. Implementation remains unauthorized.
 
 ## 2. Existing contracts to preserve
 
@@ -181,7 +181,7 @@ The agent must act only on the user's configured entertainment targets. Proposed
 
 A user-space agent is not equivalent to tamper-proof operating-system policy. A user with sufficient privileges may kill or disable it. The product must state whether best-effort user-space enforcement is acceptable for the first Windows release or whether stronger OS policy enforcement is a requirement.
 
-## 7. Credit expiry during an entertainment session — unresolved design point
+## 7. Credit expiry during an entertainment session — accepted lease/reservation rule
 
 The existing 48-hour rule says expired lots cannot be consumed, while the current entertainment contract calculates the spend at stop. Automatic cutoff introduces a timing issue: a credit lot could expire while a session is active or paused.
 
@@ -193,7 +193,7 @@ Proposed direction:
 - The backend recalculates entitlement at start, resume, and lease renewal. The agent may enforce only the lease it has received.
 - Session stop performs final reconciliation; it must not retroactively make expired credits spendable.
 
-This likely requires either bounded server-side consumption/heartbeat accounting or a carefully specified reservation model. The choice must be made before implementing FEAT-005/FEAT-006 integration. The existing stop-only settlement cannot, by itself, support accurate automatic cutoff.
+Milestone 3 uses bounded sequential leases with explicit credit-lot reservations. A lease may not cross the next relevant lot-expiry boundary. A lease report consumes only reserved seconds used within that lease window; unused reservations are released before expiry materialization. If a report is missing, the state remains unresolved and the backend issues no further lease/session until audited recovery. The existing stop-only settlement is superseded by ADR-011.
 
 ## 8. Proposed API surface (names are illustrative)
 
@@ -208,7 +208,7 @@ Existing focus/wallet routes remain. Candidate Milestone 3 additions:
 
 Every mutating route needs idempotency and atomic persistence. GET routes remain strictly read-only. Exact schemas, auth scopes, status codes, and names are not yet approved.
 
-## 9. Proposed Milestone 3 sequencing
+## 9. Accepted Milestone 3 sequencing
 
 | Stage | Scope | Exit condition |
 |---|---|---|
@@ -221,20 +221,29 @@ Every mutating route needs idempotency and atomic persistence. GET routes remain
 
 Website/browser blocking should remain separate from native Windows-app enforcement until the Windows agent and lease contract are proven. This is a proposed scope boundary, not an approved deferral.
 
-## 10. Owner decision register
+## 10. Owner-approved decision register
 
-The recommendations below are proposals. None is approved merely by appearing in this document.
+The repository owner approved the recommended defaults in this register on **2026-12-20** ("ok looks good" in the Stage 0 architecture review). These decisions are formalized by accepted ADR-011, ADR-012, and ADR-013.
 
-| ID | Decision required | Recommended default |
+| ID | Approved decision | Binding rule |
 |---|---|---|
-| **M3-Q1** | When does extension debt arise? | Only after ordinary credits reach zero, only after an explicit confirmed extension, and only for actual active seconds used within that authorization. Unused extension time creates no debt. |
-| **M3-Q2** | How is debt repaid and does it expire? | Apply gross focus reward to oldest debt first; debt never expires. Apply the existing wallet cap only to reward remaining after debt repayment. |
-| **M3-Q3** | What happens when credit/extension time runs out? | Block configured apps automatically. Request graceful close first; use a lock/blocked state by default. Force-terminate only when the user explicitly enables it per app. |
-| **M3-Q4** | What happens during backend/network/agent failure? | No new entertainment authorization or extension without backend confirmation. Honor only the last valid bounded lease; block configured apps when it expires. Agent restart requires reconciliation before allowing entertainment. |
-| **M3-Q5** | What is the first enforcement scope? | Windows desktop apps only for Milestone 3. Website/browser blocking follows in a later milestone. No private-content monitoring. |
-| **M3-Q6** | What extension and debt limits apply? | Make both configurable policy values with conservative defaults. Candidate starting limits: 15 minutes per extension and 60 minutes of outstanding debt. Values require owner approval. |
-| **M3-Q7** | How do 48-hour credit lots behave during a session? | Consume eligible lots as active time accrues; expiry continues during pauses; expired lots cannot be used on resume. Implement with backend-authoritative heartbeat/lease accounting rather than stop-only settlement. |
-| **M3-Q8** | Is user-space enforcement sufficient? | Accept a least-privilege Windows agent for the first release, clearly documenting that an administrator can disable it; defer stronger OS-level policy enforcement unless it is a release requirement. |
+| **M3-Q1** | Explicit extension only | Extensions are available only after ordinary spendable wallet credit reaches zero. Debt arises only from actual active seconds used within a separately confirmed extension authorization. Unused extension time creates no debt. Late stops, missing reports, agent delay, and enforcement failure never create debt. |
+| **M3-Q2** | FIFO repayment; debt never expires | Apply gross focus reward to oldest debt first. Only the remainder is eligible for wallet credit and the existing wallet cap. Debt is separate from wallet transactions and never expires. |
+| **M3-Q3** | Automatic app cutoff | At entitlement exhaustion, gracefully request app close, then enforce the configured blocked state. Force termination is off by default and opt-in per app. |
+| **M3-Q4** | Fail closed on outage | Honor only the remaining portion of the last valid bounded lease (maximum 30 seconds initially). Block configured apps when it expires. No offline extension. Restart requires backend reconciliation. An unreconciled report prevents further leases/sessions until audited recovery. |
+| **M3-Q5** | Windows desktop apps first | Milestone 3 covers explicitly configured Windows desktop applications only. Website/browser blocking is deferred. No private-content monitoring. |
+| **M3-Q6** | Configurable limits with approved defaults | Maximum 900 seconds per extension; maximum 3,600 seconds of outstanding debt. Both are versioned policy values. Requests over a limit are rejected, not silently shortened. |
+| **M3-Q7** | Preserve 48-hour lot expiry | Active use consumes credit FIFO from specific reserved lots. Paused time consumes none; expiry continues on wall-clock time. A lease cannot cross the relevant expiry boundary, and reports/reservations are reconciled before expiry materialization. |
+| **M3-Q8** | Least-privilege user-space enforcement | First Windows agent is a user-space, least-privilege, best-effort process. It is not tamper-proof; a sufficiently privileged user can disable it. No kernel driver or silent elevation. |
+
+### Technical guardrails
+
+- Initial maximum lease duration: `30` seconds.
+- At most one unsettled lease per device/session.
+- A normal-credit lease reserves its seconds against specific FIFO credit lots and cannot extend any lot's original expiry.
+- Agent reports are lease-bound, ordered, bounded, and idempotent.
+- A missing/unreconciled report is not estimated as debt and blocks new authorization until recovery.
+- The existing `focus_sessions.reward_seconds_granted` field continues to mean actual wallet credit, not gross focus reward.
 
 ## 11. Required documentation changes after approval
 
@@ -250,4 +259,4 @@ After the owner resolves §10:
 
 ---
 
-**Current decision status:** No new product rule, ADR, schema, API contract, or implementation task has been accepted by this draft. Existing main remains unchanged.
+**Decision status:** Milestone 3 Stage 0 architecture is accepted. ADR-011, ADR-012, and ADR-013 are the normative decisions; requirements, API/database/security contracts, backlog, and handoff are synchronized in this PR. No application code, migration, runtime behavior, or test result is changed. Implementation authorization remains pending.
