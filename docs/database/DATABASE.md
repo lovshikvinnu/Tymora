@@ -600,6 +600,20 @@ The existing `entertainment_sessions.overdraft_seconds` field is retained as a l
 
 ---
 
+### 5.9 Multi-lease wallet ledger settlement (Milestone 3 migration required)
+
+The current v0.1 schema has a unique partial index `uq_wallet_tx_entertainment_session`, which permits only one spend row per entertainment session. That is incompatible with incremental lease settlement and is superseded for Milestone 3.
+
+- Add nullable `wallet_transactions.entertainment_lease_id` (`Uuid`, FK to `entertainment_session_leases(id)`).
+- Add partial unique index `uq_wallet_tx_entertainment_lease` on `wallet_transactions(entertainment_lease_id)` where it is not null.
+- In the Milestone 3 Alembic migration, drop `uq_wallet_tx_entertainment_session` so a single entertainment session can have multiple spend transactions. Keep `entertainment_session_id` as a non-unique FK for session history and aggregation.
+- Each accepted normal-wallet lease report with `reported_active_seconds > 0` creates exactly one `spend` WalletTransaction (`amount_seconds = -reported_active_seconds`) linked to both `entertainment_session_id` and `entertainment_lease_id`.
+- Create `wallet_allocations` for that transaction across the lease's reserved credit lots FIFO. The report, spend transaction, allocations, lot updates, reservation releases, and idempotency response commit atomically.
+- A report with zero active seconds creates no zero-value spend transaction or allocation; it releases the entire reservation.
+- Extension lease reports create debt lots only and do not create wallet transactions.
+- The entertainment session's cumulative `credits_deducted_seconds` equals the sum of its accepted normal-lease spend transactions. The final `stop` reconciles the last lease; it does not create a duplicate aggregate spend.
+- Preserve `uq_wallet_tx_focus_session`, `uq_wallet_tx_idempotency`, the earn/spend/expire sign invariant, and the nonzero transaction invariant. Historical v0.1 spend rows remain linked to their entertainment session after the session-level uniqueness index is dropped.
+
 ## 6. Related Decisions
 
 See [ADR Index](../adr/README.md) (`ADR-002`, `ADR-003`, `ADR-004`, `ADR-006`, `ADR-008`, `ADR-010`, `ADR-011`, `ADR-012`, `ADR-013`).
