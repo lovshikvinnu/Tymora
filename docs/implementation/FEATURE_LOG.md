@@ -7,7 +7,7 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 ## Milestone 2 Stage 6 — Integration, Regression Hardening & Release-Readiness Synchronization (2026-12-19)
 
 - **Branch:** `test/007-milestone2-stage6-integration` (branched from `main` at `2868078526ff793600fdff1316bd882114721c69b5a7687644c0436e25b9b394`)
-- **Objective:** Complete Milestone 2 cross-stage HTTP/lifespan/SQLite integration verification, full temporary-DB Alembic lifecycle and pragma verification, full backend regression, and documentation synchronization (preserving open Stage 5 architecture PR `#7` `Q1`–`Q6` decisions without merging or closing PR `#7`).
+- **Objective:** Complete Milestone 2 cross-stage HTTP/lifespan/SQLite integration verification, full temporary-DB Alembic lifecycle and pragma verification, full backend regression, and documentation synchronization (integrating the accepted Stage 5 architecture decision record and historical handoff into `main`, then closing superseded PR `#7`).
 - **What Was Implemented:**
   - `backend/tests/test_milestone2_integration.py`: Added 6 end-to-end HTTP + FastAPI lifespan + SQLite integration tests covering:
     1. Focus → Reward → Wallet lifecycle with `Idempotency-Key` replay/`409` conflict, paused interval exclusion, and strictly read-only `GET /wallet`, `GET /wallet/transactions`, and `GET /sessions/current` (verified via full-table DB snapshots).
@@ -16,13 +16,13 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
     4. Multi-lot wallet expiry materialization (`materialize_expired_lots`), read-only `GET /wallet` excluding overdue unmaterialized lots, and time-aware ledger reconciliation distinguishing ledger balance, spendable unexpired balance (`expires_at > now_utc`), and overdue-unmaterialized gaps (`spendable + overdue == ledger_sum`).
     5. `ADR-010` mutual exclusion blocking focus `start` and `resume` (`409 CONFLICTING_ACTIVE_SESSION`) when an active `EntertainmentSession` exists (closing completed `EntertainmentSessionSegment` rows cleanly).
     6. Localhost security & CSRF middleware verification (`INVALID_HOST`, `CSRF_FAILED`, `ORIGIN_NOT_ALLOWED`, `LOCAL_SERVICE_NOT_ENABLED`) across all 7 Milestone 2 mutation routes (`PUT /api/v1/policy`, `POST /api/v1/sessions`, `/pause`, `/resume`, `/complete`, `/cancel`, `/review`) with zero DB mutation.
-  - Documentation synchronization across `CURRENT_HANDOFF.md`, `IMPLEMENTATION_STATUS.md`, `FEATURE_BACKLOG.md`, `FEATURE_LOG.md`, `CHANGELOG.md`, `TEST_PLAN.md`, `TEST_RESULTS.md`, and `KNOWN_ISSUES.md` (correcting stale PR `#8` / Stage 6 references while preserving PR `#7`).
+  - Documentation synchronization across `CURRENT_HANDOFF.md`, `IMPLEMENTATION_STATUS.md`, `FEATURE_BACKLOG.md`, `FEATURE_LOG.md`, `CHANGELOG.md`, `TEST_PLAN.md`, `TEST_RESULTS.md`, and `KNOWN_ISSUES.md` (correcting stale PR `#8` / Stage 6 references, adding the accepted Stage 5 architecture decision record, and closing PR `#7` after its documentation was integrated).
 - **Tests & Checks Executed (Local):**
   - `pytest -v tests/test_milestone2_integration.py` → **6 passed, 0 failed** (`13` expected warnings) in `8.24s`.
   - Full `pytest -v` → **245 passed, 0 failed** (`271` expected non-blocking warnings) in `40.56s`.
   - `pip check` → `No broken requirements found.` (`exit 0`).
   - Temporary SQLite DB Alembic lifecycle: `upgrade head` → `check` → `downgrade -1` → `upgrade head` → `check` → `downgrade base` → `upgrade head` → `check` (`No new upgrade operations detected.`, `exit 0`), plus runtime check confirming `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, and `foreign_key_check=[]`.
-- **Remaining Work:** PR `#9` (`test(stage6): complete Milestone 2 integration and regression hardening`) is open and awaiting follow-up architecture review and owner merge decision prior to Milestone 3 (`PR #7` preserved open and untouched).
+- **Disposition / Remaining Work:** PR `#9` was merged into `main` at `dd6355fc88ddc7703eaee49581aa86d22c387a008c3d81ba75760483fd9eeb57`. The accepted Stage 5 architecture record and archived pre-Stage-5 handoff are integrated into `main`; superseded PR `#7` is closed. Milestone 2 is complete; next work is Milestone 3 scope planning, with implementation authorization still pending.
 
 ---
 
@@ -37,7 +37,7 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
   - `backend/app/api/v1/sessions.py`, `backend/app/api/v1/router.py`, `backend/app/main.py`: Registered `/sessions/current` strictly before `/sessions/{session_id}`, mounted all 9 focus endpoints, and integrated `recover_interrupted_focus_sessions(engine)` into `_lifespan` after `initialize_default_policy(engine)`.
   - Tests: Added `backend/tests/test_focus_sessions.py` (`29` tests), extended `backend/tests/test_database.py` (`19` tests including `Migration 0004` upgrade/downgrade/offline/preflight), and updated `test_policy.py::test_identical_policy_submission_is_zero_write_noop` to seed `"paused"` across lifespan restart per `ADR-008`.
 - **Tests & Checks Executed (Local):** Latest PR `#8` verification: `pytest -v tests/test_focus_sessions.py` → **29 passed** (`59` expected warnings, `4.35s`); full `pytest -v` → **239 passed, 0 failed** (`259` expected warnings) in `14.62s`; `pip check` → `No broken requirements found.`; temporary-DB Alembic `upgrade head` & `check` → `No new upgrade operations detected.` (`exit 0`; prior Run #13 verified `downgrade -1` and re-`upgrade head`).
-- **Remaining Work:** Merged into `main` at `2868078526ff793600fdff1316bd882114721c69b5a7687644c0436e25b9b394` via PR `#8` (Stage 5 architecture PR `#7` preserved open); Milestone 2 Stage 6 completed integration/regression hardening.
+- **Disposition:** Stage 5 implementation merged via PR `#8` at `2868078526ff793600fdff1316bd882114721c69b5a7687644c0436e25b9b394`. Its accepted architecture specification is now preserved in `docs/planning/MILESTONE_2_STAGE_5_ARCHITECTURE.md`; the former documentation proposal PR `#7` was closed after this record was integrated. Stage 6 integration/regression hardening merged separately via PR `#9`.
 
 ---
 
