@@ -481,6 +481,119 @@ Inside an atomic `BEGIN IMMEDIATE` transaction on `stop`:
 
 ---
 
+## 5. Milestone 3 Accepted Architecture Additions (Planned, Not Implemented)
+
+> These are accepted target-schema and accounting contracts for Milestone 3. They are not present in the current implementation and do not imply a migration has been written or run. Existing `0001`–`0004` migrations remain unchanged.
+
+### 5.1 Reservation-aware wallet accounting
+
+The v0.1 read-only wallet calculation is extended for active entertainment leases:
+
+- `available_balance_seconds` means spendable unreserved credit, not credit already promised to an unsettled lease.
+- `reserved_balance_seconds` is the sum of unconsumed `credit_lot_reservations` tied to the one outstanding normal-entitlement lease.
+- For each eligible lot, `spendable_seconds = remaining_seconds - active_reserved_seconds`; it must never be negative.
+- The wallet GET remains strictly read-only. It exposes spendable and reserved amounts without issuing leases, reconciling reports, or materializing expiry.
+- The ledger reconciliation identity becomes: ledger balance = spendable unreserved credit + active lease reservations + overdue-unmaterialized credit gap, before materialization. After reports are reconciled and expiries materialized, the ledger equals the sum of all lot remaining seconds.
+- A reserved portion does not gain extra lifetime. Its lease ends no later than that lot's original `expires_at`. Lease report settlement must happen before the reserved remainder is expired. Any unused reserved seconds are released and then expired if the original lot has expired.
+
+### 5.2 Versioned `entertainment_policies`
+
+Keep extension/lease limits separate from the existing focus reward policy.
+
+| Column | Type | Constraints / Meaning |
+|---|---|---|
+| `id` | UUID | Primary key |
+| `max_extension_seconds` | INTEGER | Default `900`; positive |
+| `max_outstanding_debt_seconds` | INTEGER | Default `3600`; positive |
+| `max_lease_seconds` | INTEGER | Default `30`; positive; initial release ceiling |
+| `is_active` | BOOLEAN | One active row, enforced by partial unique index |
+| `created_at` | UTC datetime | Version creation timestamp |
+
+Policy changes are versioned; each extension request and authorization retains the policy version used to validate it.
+
+### 5.3 Device and target configuration
+
+**`enforcement_devices`** stores one enrolled local agent per device:
+
+- `id` UUID primary key; `device_label`; `credential_verifier` (hash/verifier only, never reusable plaintext); `status` (`active` / `revoked`); `created_at`; `last_seen_at`; nullable `revoked_at`.
+- Credentials are individually revocable and rotatable. The client stores the reusable secret in Windows-protected local storage.
+- A revoked device cannot obtain or renew a lease.
+
+**`enforcement_targets`** stores the user's explicit Windows application allowlist:
+
+- `id`; `device_id` FK; stable executable/process identity; user-visible label; enabled flag; force-termination opt-in; created/updated UTC timestamps.
+- No window titles, browser URLs, document content, screenshots, keystrokes, messages, or other content fields are stored.
+- Websites and browser content are outside Milestone 3.
+
+### 5.4 Extension request and authorization records
+
+**`entertainment_extension_requests`** is a non-binding quote record:
+
+- `id`; `entertainment_session_id` FK; `policy_id` FK; `requested_seconds`; `quoted_outstanding_debt_seconds`; `quoted_productive_repayment_seconds`; `created_at`; `expires_at`.
+- Creating a quote does not create debt, reserve normal wallet credit, or authorize extra time.
+
+**`extension_authorizations`** is created only by the separate explicit confirmation:
+
+- `id`; `request_id` FK UNIQUE; `entertainment_session_id` FK; `policy_id` FK; `approved_seconds`; `confirmed_at`; `expires_at`; unique idempotency identity.
+- The authorization amount cannot exceed `900` seconds or cause derived outstanding debt to exceed `3600` seconds under the policy version used.
+- Authorization is immutable. Unused authorized seconds create no debt and are released when the session ends or authorization is revoked.
+
+### 5.5 Sequential lease and report records
+
+**`entertainment_session_leases`**:
+
+- `id`; `device_id` FK; `entertainment_session_id` FK; per-session `sequence_number`; `entitlement_type` (`wallet` / `extension`); `authorized_seconds`; `issued_at`; `expires_at`; nullable `extension_authorization_id` FK; target-policy version/hash.
+- Unique `(device_id, entertainment_session_id, sequence_number)`.
+- At most one unsettled lease per device/session.
+- Lease duration is at most `30` seconds initially and must not cross the next credit-lot expiry boundary for wallet-entitled time.
+
+**`credit_lot_reservations`**:
+
+- `id`; `lease_id` FK; `credit_lot_id` FK; `reserved_seconds` (> 0); `created_at`.
+- Unique `(lease_id, credit_lot_id)`. Aggregate active reservations for a lot cannot exceed its remaining seconds.
+- Reservation rows do not mutate the original lot `expires_at`.
+
+**`entertainment_lease_reports`**:
+
+- `id`; `lease_id` FK UNIQUE; `reported_active_seconds` (0 through lease authorization); `reported_at`; device sequence/replay identity; accepted/recovery metadata.
+- One accepted final usage report per lease. Retries are idempotent and cannot create a second report or second debit/debt grant.
+- Wallet lease report: consume reported seconds across the lease's reserved lots in FIFO order and release all unused reservation. Extension lease report: create a debt lot only for the reported active seconds.
+- A missing report is an unresolved accounting condition, not an estimated debt amount. No subsequent lease/session is issued until an audited recovery action resolves it.
+
+### 5.6 Debt and focus reward settlement records
+
+**`debt_lots`** are immutable grants of debt created from accepted extension lease reports:
+
+- `id`; `extension_authorization_id` FK; `lease_report_id` FK UNIQUE; `amount_seconds` (> 0); `created_at`.
+- One lot is created per accepted extension-use report. Unused authorization creates no lot.
+- No expiry field: debt never expires.
+
+**`focus_reward_settlements`** records the single reward settlement for a completed focus session:
+
+- `id`; `focus_session_id` FK UNIQUE; `gross_reward_seconds`; `debt_repaid_seconds`; `wallet_requested_seconds`; `wallet_granted_seconds`; `cap_forfeited_seconds`; `created_at`.
+- `FocusSession.reward_seconds_granted` continues to mean actual wallet credit and equals `wallet_granted_seconds`.
+
+**`debt_repayment_allocations`** is append-only:
+
+- `id`; `settlement_id` FK; `debt_lot_id` FK; `seconds_repaid` (> 0); `created_at`.
+- Unique `(settlement_id, debt_lot_id)`; repayment order is FIFO by debt-lot `created_at`, then `id`.
+- Outstanding debt is derived as sum(debt_lot.amount_seconds) minus sum(allocations.seconds_repaid). Repayment allocations cannot exceed the associated lot or focus gross reward.
+- Debt grants and repayments never create `wallet_transactions` rows. Only the post-debt remainder reaches the existing wallet earn path and wallet cap.
+
+### 5.7 Atomic settlement boundaries
+
+- Extension confirmation and authorization creation are atomic.
+- Lease usage report, wallet reservation consumption/release or debt-lot creation, and idempotency response persistence are atomic.
+- Focus reward calculation, FIFO debt allocations, wallet remainder earning/cap clamping, and `focus_reward_settlements` creation are atomic in the same `BEGIN IMMEDIATE` transaction.
+- Repositories receive a `Session` and flush only; services own commits/rollbacks.
+- Every new audit/ledger table is append-only at the application layer; no update/delete APIs are exposed for debt grants, repayment allocations, accepted lease reports, or settlements.
+
+### 5.8 Existing `overdraft_seconds` compatibility
+
+The existing `entertainment_sessions.overdraft_seconds` field is retained as a legacy v0.1 schema column for migration compatibility and historical records. New Milestone 3 sessions set it to `0`; it is not a debt balance and is never used to create debt. Enforcement overruns and missing reports are represented by separate lease/recovery audit records.
+
+---
+
 ## 5. Related Decisions
 
 See [ADR Index](../adr/README.md) (`ADR-002`, `ADR-003`, `ADR-004`, `ADR-005`, `ADR-007`, `ADR-008`).
