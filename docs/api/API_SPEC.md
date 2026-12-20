@@ -69,7 +69,7 @@
 
 ---
 
-## 5. Endpoint Catalogue (v0.1)
+## 5. Endpoint Catalogue (v0.1 Implemented + Milestone 3 Accepted Future Routes)
 
 | Domain | Method | Path | Purpose | Idempotency Key |
 | --- | --- | --- | --- | --- |
