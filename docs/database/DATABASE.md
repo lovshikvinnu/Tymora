@@ -539,8 +539,10 @@ Policy changes are versioned; each extension request and authorization retains t
 **`extension_authorizations`** is created only by the separate explicit confirmation:
 
 - `id`; `request_id` FK UNIQUE; `entertainment_session_id` FK; `policy_id` FK; `approved_seconds`; `confirmed_at`; `expires_at`; unique idempotency identity.
-- The authorization amount cannot exceed `900` seconds or cause derived outstanding debt to exceed `3600` seconds under the policy version used.
-- Authorization is immutable. Unused authorized seconds create no debt and are released when the session ends or authorization is revoked.
+- The authorization amount cannot exceed `900` seconds. At confirmation, the service verifies `outstanding_debt + active_unconsumed_extension_exposure + newly_approved_seconds <= 3600` under the current policy, all inside `BEGIN IMMEDIATE`.
+- At most one unexpired, unrevoked authorization may exist for the single non-terminal entertainment session. This prevents stacking unused authorizations.
+- Unconsumed authorized seconds reserve debt capacity but are not debt. Accepted extension lease reports atomically convert reported seconds from reserved exposure into debt lots; unused exposure is released at expiry, revocation, or session end without creating debt.
+- Authorization terms are immutable. Consumption is derived from accepted lease reports; revocation/release is recorded as an append-only authorization event.
 
 ### 5.5 Sequential lease and report records
 
