@@ -29,7 +29,10 @@ Debt must also remain separate from the wallet ledger. Wallet transaction signs 
 5. A request that exceeds either limit is rejected with the allowed maximum shown; it is not silently shortened.
 6. Confirming an extension authorizes a bounded amount of additional entertainment time. Unused authorization expires when the session ends/revokes it and creates no debt.
 7. Debt is created only for actual extension seconds reported against valid ADR-011 leases. A lease overrun, missing report, late stop, backend outage, or agent failure is never automatically converted into debt.
-8. Extension confirmation and authorization creation are idempotent and atomic under `BEGIN IMMEDIATE`.
+8. At most one unexpired, unrevoked extension authorization may exist for the single non-terminal entertainment session. This prevents stacking multiple unused authorizations.
+9. At confirmation, require `outstanding_debt_seconds + active_unconsumed_extension_exposure_seconds + newly_approved_seconds <= 3,600`. Unconsumed authorized extension seconds reserve debt capacity but are **not debt**.
+10. When an accepted extension lease report creates a debt lot, the reported seconds are atomically converted from unconsumed authorization exposure into actual debt. When an authorization expires, is revoked, or the session ends, unused exposure is released without creating debt.
+11. Extension confirmation and authorization creation are idempotent and atomic under `BEGIN IMMEDIATE`.
 
 ### Separate debt ledger
 
