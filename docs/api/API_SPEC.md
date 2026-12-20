@@ -38,7 +38,7 @@
 - **Timestamps:** UTC ISO-8601 strings ending in `Z` (e.g., `"2026-12-19T09:15:30Z"`).
 - **Time & Credit Units:** Integer seconds everywhere (`60`, `10800`, `14400`, `172800`).
 - **Idempotency:**
-  - `POST /api/v1/sessions/{session_id}/complete`, `POST /api/v1/sessions/{session_id}/review`, and `POST /api/v1/entertainment-sessions/{session_id}/stop` require `Idempotency-Key: <uuid>` (max 64 chars).
+  - `POST /api/v1/sessions/{session_id}/complete`, `POST /api/v1/sessions/{session_id}/review`, `POST /api/v1/entertainment-sessions/{session_id}/stop`, extension request/confirmation, agent enrollment, lease renewal/report, and device revocation require `Idempotency-Key: <uuid>` (max 64 chars).
   - Replaying the same `Idempotency-Key` with an identical payload returns the cached response.
   - Reusing the same `Idempotency-Key` with a **mismatched payload or target resource** returns `HTTP 409 Conflict` (`IDEMPOTENCY_KEY_CONFLICT`).
 
@@ -63,7 +63,7 @@
 | `400 Bad Request` | Malformed request or missing `Idempotency-Key` | `MISSING_IDEMPOTENCY_KEY`, `INVALID_REQUEST` |
 | `403 Forbidden` | Failed `Host`, `Origin`, `Sec-Fetch-Site`, or `X-Tymora-Request` CSRF check | `INVALID_HOST`, `ORIGIN_NOT_ALLOWED`, `CSRF_FAILED` |
 | `404 Not Found` | Resource ID does not exist | `SESSION_NOT_FOUND`, `ENTERTAINMENT_SESSION_NOT_FOUND`, `POLICY_NOT_FOUND` |
-| `409 Conflict` | Invalid state transition, concurrent open session, active cross-session mutual exclusion conflict, insufficient balance on start, review required, idempotency mismatch | `INVALID_STATE_TRANSITION`, `ACTIVE_SESSION_EXISTS`, `ACTIVE_ENTERTAINMENT_SESSION_EXISTS`, `CONFLICTING_ACTIVE_SESSION`, `SESSION_NEEDS_REVIEW`, `INSUFFICIENT_CREDITS`, `IDEMPOTENCY_KEY_CONFLICT` |
+| `409 Conflict` | Invalid state transition, concurrent open session, active cross-session mutual exclusion conflict, insufficient balance, extension/debt policy limit, invalid or unreconciled lease/device, idempotency mismatch | `INVALID_STATE_TRANSITION`, `ACTIVE_SESSION_EXISTS`, `ACTIVE_ENTERTAINMENT_SESSION_EXISTS`, `CONFLICTING_ACTIVE_SESSION`, `SESSION_NEEDS_REVIEW`, `INSUFFICIENT_CREDITS`, `DEBT_LIMIT_EXCEEDED`, `EXTENSION_NOT_AVAILABLE`, `LEASE_UNRECONCILED`, `DEVICE_REVOKED`, `IDEMPOTENCY_KEY_CONFLICT` |
 | `422 Unprocessable Entity` | Schema/field validation failure | `VALIDATION_ERROR` |
 | `500 Internal Server Error` | Unexpected server or transaction failure | `INTERNAL_ERROR` |
 
@@ -236,6 +236,8 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 }
 ```
 
+- **Milestone 3 wallet response evolution (not yet implemented):** `available_balance_seconds` will represent spendable, unreserved credit; add `reserved_balance_seconds` for seconds reserved by the single active normal-entitlement lease. Each returned lot will expose its remaining, reserved, and spendable seconds. The route remains strictly read-only and does not reconcile leases or materialize expiry.
+
 - **`GET /api/v1/wallet/transactions`** *(Implemented in Stage 3)*: Strictly read-only paginated ledger query. Supports optional `transaction_type` (`earn` | `spend` | `expire`), `limit` (default `20`, `1..100`), `offset` (default `0`, `>= 0`). Ordered by `created_at DESC, id DESC`; returns `{ items, total, limit, offset }`. Never exposes `idempotency_key`.
 
 - **Permanent Earning Replay vs. 7-Day Cache Contract:**
@@ -243,7 +245,7 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
   - Once the 7-day cache expires or is unavailable, `wallet_service.earn_credits` / `earn_credits_in_tx` permanently protects **positive** earnings via `wallet_transactions`: same `(focus_session_id, idempotency_key)` replays `credited_seconds` from the ledger with `requested_reward_seconds: null` and `forfeited_seconds: null` (`replayed: true`), rather than fabricating unavailable historical request values.
   - Zero-credit earnings create no `wallet_transactions` or `credit_lots` rows; their replay protection relies on the 7-day `idempotency_records` cache and, in Stage 5, terminal `focus_sessions` state persisted atomically in the same transaction.
 
-### 6.3 Policy (`Implemented in Stage 4`)
+### 6.4 Policy (`Implemented in Stage 4`)
 
 - **`GET /api/v1/policy`** *(Implemented in Stage 4)*: Strictly read-only retrieval of the single active `RewardPolicy`. Returns `500 INTERNAL_ERROR` (and logs the integrity error) if zero or multiple active policies exist. Performs zero database writes, expiry materializations, or idempotency pruning.
 - **`PUT /api/v1/policy`** *(Implemented in Stage 4; requires `X-Tymora-Request` and localhost security checks)*: Full-replacement payload (`extra="forbid"`, `StrictInt` rejecting booleans/floats/strings):
@@ -276,4 +278,4 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 
 ## 7. Related Decisions
 
-See [ADR Index](../adr/README.md) (`ADR-003`, `ADR-004`, `ADR-005`, `ADR-006`, `ADR-007`, `ADR-008`).
+See [ADR Index](../adr/README.md) (`ADR-003`, `ADR-004`, `ADR-006`, `ADR-008`, `ADR-010`, `ADR-011`, `ADR-012`, `ADR-013`).
