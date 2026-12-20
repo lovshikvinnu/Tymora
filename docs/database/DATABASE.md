@@ -290,7 +290,7 @@ Application-level append-only audit log recording every immediate policy reassig
 
 ### 3.5 `entertainment_sessions`
 
-Current v0.1 schema baseline for timed entertainment sessions (`start`, `pause`, `resume`, `stop`; no `cancel`). The Milestone 3 target behavior is defined by ADR-011 and ADR-012; ADR-007 is superseded. Only one non-terminal entertainment session (`active` or `paused`) may exist.
+Current v0.1 schema baseline for timed entertainment sessions (`start`, `pause`, `resume`, `stop`; no `cancel`). The Milestone 3 target behavior is defined by [ADR-011](../adr/ADR-011-server-authoritative-entertainment-entitlements.md) and [ADR-012](../adr/ADR-012-explicit-extension-debt-accounting.md); ADR-007 is superseded. Only one non-terminal entertainment session (`active` or `paused`) may exist.
 
 | Column | SQLAlchemy Type | SQLite Type | Constraints | Notes |
 | --- | --- | --- | --- | --- |
