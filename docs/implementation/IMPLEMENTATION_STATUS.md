@@ -26,7 +26,7 @@
 | Ledger Wallet, Credit Lots, Idempotency & FIFO Expiry | `FEAT-005` | Approved (`ADR-003`, `ADR-011`) | **Partially Implemented** *(Stages 1–3 merged; Stage 6 cross-stage verified)* | **Tested** (DB constraint + 16 idempotency + 32 wallet + 6 cross-stage integration tests) | Unreleased | Existing earning, expiry materialization, and read-only APIs implemented; FIFO spending and reservation-aware leases remain M3 stage 3.1 work |
 | Controlled Entertainment, Live Entitlements & Explicit Extensions | `FEAT-006` | Approved (`ADR-010`–`ADR-012`) | **Planned** | Not Run | Unreleased | M3 stages 3.2–3.3; sequential 30s max leases, lot reservations, one spend transaction per positive lease report, explicit extension only, separate FIFO debt repayment; not implemented |
 | Basic Web Dashboard UI (`dashboard/`) | `FEAT-007` | Approved (`ADR-009`) | **Planned** | Not Run | Unreleased | `dashboard/` holds `.gitkeep` only |
-| Windows Desktop App Enforcement Agent | `FEAT-103` | Approved (`ADR-013`) | **Planned** | Not Run | Unreleased | M3 stage 3.4; user-space, least privilege, per-device auth and bounded leases; website blocking deferred |
+| Windows Desktop App Enforcement Agent | `FEAT-103` | Approved (`ADR-013`) | **Planned** | Not Run | Unreleased | M3 stage 3.4; user-space, least privilege, owner-generated one-time enrollment tokens, per-device auth and bounded leases; website blocking deferred |
 | Activity tracking / browser extension / Android / server analytics | `FEAT-101`, `FEAT-102`, `FEAT-104`, `FEAT-105`, `FEAT-106` | Deferred | **Deferred** | N/A | Post-Milestone 3 | Not part of current M3 scope |
 
 
