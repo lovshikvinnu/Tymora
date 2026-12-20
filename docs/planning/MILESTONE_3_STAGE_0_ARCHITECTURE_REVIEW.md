@@ -62,7 +62,7 @@ The review therefore proposes a new contract rather than treating automatic app 
 
 - A session can start only when the backend confirms positive spendable credit and no active focus session.
 - The backend provides the enforcement agent with a bounded authorization for the configured apps.
-- Active entertainment consumes authorized credit time; paused entertainment consumes none.
+- Active entertainment consumes authorized credit time; paused entertainment consumes none. Each accepted positive normal-credit lease report produces one FIFO spend transaction tied to that lease and session; multiple spend transactions per session are allowed, while each lease can settle only once.
 - The backend remains authoritative for balances, lot expiry, session state, and time. The agent enforces the authorization locally.
 - When no ordinary credit remains, the agent blocks configured entertainment apps unless a confirmed extension is active.
 
@@ -242,7 +242,8 @@ The repository owner approved the recommended defaults in this register on **202
 - At most one unsettled lease per device/session.
 - At most one unexpired, unrevoked extension authorization per single open entertainment session. Outstanding debt plus unused extension exposure plus new authorization must not exceed 3,600 seconds; exposure is capacity reserved, not debt.
 - A normal-credit lease reserves its seconds against specific FIFO credit lots and cannot extend any lot's original expiry.
-- Agent reports are lease-bound, ordered, bounded, and idempotent.
+- Agent reports are lease-bound, ordered, bounded, and idempotent. Each positive normal-credit report creates one wallet spend transaction and FIFO lot allocations atomically; stop reconciles the final lease without aggregate duplicate spending.
+- Milestone 3 replaces the v0.1 unique-per-entertainment-session spend index with unique-per-lease spend identity, preserving historical rows and wallet sign/earning invariants.
 - A missing/unreconciled report is not estimated as debt and blocks new authorization until recovery.
 - The existing `focus_sessions.reward_seconds_granted` field continues to mean actual wallet credit, not gross focus reward.
 
