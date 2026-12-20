@@ -68,7 +68,7 @@ The review therefore proposes a new contract rather than treating automatic app 
 
 ### 4.2 Explicit extension
 
-Proposed extension flow:
+Approved extension flow:
 
 1. The user reaches the ordinary credit limit and the configured app is blocked.
 2. The user opens the Tymora dashboard and requests a specific extension duration.
@@ -83,7 +83,7 @@ Example at the default 2:1 reward rate: using 10 minutes of explicitly approved 
 
 ### 4.3 Debt repayment
 
-Proposed settlement when a focus session earns a gross reward:
+Approved settlement when a focus session earns a gross reward:
 
 1. Calculate the gross reward using the focus session's assigned reward policy, exactly as today.
 2. Apply the gross reward to outstanding debt, oldest debt first.
@@ -99,7 +99,7 @@ Keep the existing wallet ledger separate from debt.
 
 ### 5.1 Extension and debt records
 
-Proposed conceptual records:
+Accepted conceptual records:
 
 - **Extension authorization:** immutable record of session, requested/approved seconds, confirmation timestamp, expiry, and idempotency identity.
 - **Debt grant:** immutable debt lot created from the actual authorized extension time used. One grant per consumed extension (or one grant per authorization with a final settled amount).
@@ -121,7 +121,7 @@ The accounting should distinguish:
 | reward_seconds_granted | Actual wallet credit after the existing cap is applied |
 | forfeited_seconds | Wallet-requested amount not granted because of the cap |
 
-A dedicated append-only settlement/allocation record is preferable to overloading the wallet ledger. Exact table/column names are intentionally not finalized here.
+A dedicated append-only settlement/allocation record is defined in DATABASE.md §5.6. The wallet ledger remains reserved for wallet balance events.
 
 ### 5.3 Approved debt rules
 
@@ -157,7 +157,7 @@ A dedicated append-only settlement/allocation record is preferable to overloadin
 
 The agent should not infer entitlement from its own local countdown or a browser timer.
 
-Proposed model:
+Accepted lease model:
 
 - The backend issues a short-lived authorization lease containing the authorized session/device, allowed app policy, remaining ordinary credit or confirmed extension allowance, server issue time, and hard expiry.
 - The lease is bounded by the current entitlement and a short renewal interval; it cannot create additional credit or approve an extension.
@@ -177,7 +177,7 @@ Proposed model:
 
 ### 6.4 Enforcement action and honest limitations
 
-The agent must act only on the user's configured entertainment targets. Proposed default behavior is a graceful close request followed by a lock/blocked state. Force-termination should be opt-in per application because it can cause loss of unsaved work.
+The agent must act only on the user's configured entertainment targets. The required behavior is a graceful close request followed by a lock/blocked state. Force-termination should be opt-in per application because it can cause loss of unsaved work.
 
 A user-space agent is not equivalent to tamper-proof operating-system policy. A user with sufficient privileges may kill or disable it. The product must state whether best-effort user-space enforcement is acceptable for the first Windows release or whether stronger OS policy enforcement is a requirement.
 
@@ -197,14 +197,14 @@ Milestone 3 uses bounded sequential leases with explicit credit-lot reservations
 
 ## 8. Accepted API surface
 
-Existing focus/wallet routes remain. Candidate Milestone 3 additions:
+Existing focus/wallet routes remain. The following Milestone 3 route families are accepted:
 
-- POST /api/v1/entertainment-sessions/{session_id}/extensions — request and explicitly confirm an extension (or use a two-step request/confirm resource if the review chooses that).
-- GET /api/v1/debt — current outstanding debt and oldest debt lots.
-- GET /api/v1/debt/transactions — immutable debt grants and repayment history.
-- Agent enrollment/authentication routes.
-- Agent lease issuance/renewal and enforcement status reporting routes.
-- Entertainment-session heartbeat or cumulative-active-time report, if the selected accounting model requires it.
+- `POST /api/v1/extension-requests` — create a non-binding quote.
+- `POST /api/v1/extension-requests/{request_id}/confirm` — separately confirm the exact extension.
+- `GET /api/v1/debt` and `GET /api/v1/debt/transactions` — read-only debt balance and audit history.
+- `POST /api/v1/agent/enrollments` — redeem one-time device enrollment.
+- `POST /api/v1/agent/leases/renew` and `POST /api/v1/agent/leases/{lease_id}/report` — report usage and renew/finalize bounded leases.
+- `POST /api/v1/agent/devices/{device_id}/revoke` — revoke a device.
 
 Accepted route families: `POST /api/v1/extension-requests` (quote), `POST /api/v1/extension-requests/{request_id}/confirm`, `GET /api/v1/debt`, `GET /api/v1/debt/transactions`, `POST /api/v1/agent/enrollments`, `POST /api/v1/agent/leases/renew`, `POST /api/v1/agent/leases/{lease_id}/report`, and `POST /api/v1/agent/devices/{device_id}/revoke`. Mutations require idempotency and atomic persistence; GET routes remain strictly read-only. Request/response schemas and detailed error payloads are implementation specifications, not permission to change these route semantics.
 
@@ -212,7 +212,7 @@ Accepted route families: `POST /api/v1/extension-requests` (quote), `POST /api/v
 
 | Stage | Scope | Exit condition |
 |---|---|---|
-| **3.0 Architecture** | Owner decisions; revised requirements; ADR-005/007 changes; new debt and agent ADRs; schema/API plan; threat model | All product/accounting/security questions approved |
+| **3.0 Architecture** | Owner decisions; revised requirements; ADR-011–013; schema/API/security plan | Accepted architecture and synchronized normative docs (complete in PR #11) |
 | **3.1 Wallet FIFO** | Complete FEAT-005 lot allocation and expiry boundaries | Deterministic, tested FIFO spending and read-only balance |
 | **3.2 Debt accounting** | Extension authorization records, debt grants, repayment allocations, debt read APIs, focus reward integration | Explicit extension is auditable; rewards repay debt atomically before wallet grants |
 | **3.3 Entertainment backend** | FEAT-006 lifecycle, active entitlement, lease API, stop reconciliation and enforcement event handling | Backend is authoritative for available time, extension use, and cutoff |
