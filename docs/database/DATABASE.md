@@ -517,6 +517,12 @@ Policy changes are versioned; each extension request and authorization retains t
 
 ### 5.3 Device and target configuration
 
+**`enforcement_enrollment_tokens`** stores one-time enrollment-token verifiers:
+
+- `id`; unique `token_verifier`; `created_at`; `expires_at`; nullable `redeemed_at`; nullable `redeemed_device_id` FK.
+- A trusted owner-controlled local administrative bootstrap command generates the random token and displays it once; only its verifier is persisted. The token is single-use and short-lived.
+- Redemption and device creation occur in one atomic transaction; expired/redeemed tokens cannot enroll another device.
+
 **`enforcement_devices`** stores one enrolled local agent per device:
 
 - `id` UUID primary key; `device_label`; `credential_verifier` (hash/verifier only, never reusable plaintext); `status` (`active` / `revoked`); `created_at`; `last_seen_at`; nullable `revoked_at`.
