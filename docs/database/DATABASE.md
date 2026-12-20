@@ -303,7 +303,7 @@ Tracks manually controlled timed entertainment sessions (`start`, `pause`, `resu
 | `ended_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC; populated on `stop` |
 | `total_active_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (total_active_seconds >= 0)` | Actual elapsed active entertainment seconds |
 | `credits_deducted_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (credits_deducted_seconds >= 0)` | Unexpired credits actually deducted on `stop` |
-| `overdraft_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (overdraft_seconds >= 0)` | `max(0, total_active_seconds - credits_deducted_seconds)` |
+| `overdraft_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (overdraft_seconds >= 0)` | Legacy v0.1 compatibility column; new M3 sessions set `0`; never used as debt |
 | `created_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 | `updated_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 
@@ -468,9 +468,11 @@ At the start of wallet-mutating write transactions inside `BEGIN IMMEDIATE` (`wa
    - `pause`, `complete`, and `cancel` enforce the 4-hour (`> 14,400`s) active-segment guard uniformly using Commit-Before-409 semantics (`needs_review` + closed segment + bounded baseline committed before raising `409 SESSION_NEEDS_REVIEW`), while valid-segment cumulative overflow (`> 2,147,483,647`) raises `422 VALIDATION_ERROR` and rolls back atomically.
    - On `complete` (from `active` or `paused`) and `/review` (`adjust_and_complete`), Stage 5 runs atomic 7-step settlement reusing `reward_service.calculate_reward()`, `wallet_service.earn_credits_in_tx()`, and `idempotency_service` (preserving terminal `status = 'completed'` protection even after the 7-day cache expires on zero-credit completions).
 
-### 4.4 Entertainment Session Settlement & Overdraft (`stop`)
+### 4.4 Legacy v0.1 Entertainment Stop Settlement (Superseded)
 
-Inside an atomic `BEGIN IMMEDIATE` transaction on `stop`:
+> **Historical only:** The following describes the superseded v0.1 stop-time overdraft design. It is not the Milestone 3 contract. Use ADR-011/012 and §5 for lease-based FIFO credit consumption and explicit extension debt.
+>
+> Inside an atomic `BEGIN IMMEDIATE` transaction on `stop`:
 1. Check `idempotency_records`.
 2. Materialize overdue expired lots.
 3. Close any open `entertainment_session_segments` row and sum `total_active_seconds`.
@@ -494,7 +496,7 @@ The v0.1 read-only wallet calculation is extended for active entertainment lease
 - For each eligible lot, `spendable_seconds = remaining_seconds - active_reserved_seconds`; it must never be negative.
 - The wallet GET remains strictly read-only. It exposes spendable and reserved amounts without issuing leases, reconciling reports, or materializing expiry.
 - The ledger reconciliation identity becomes: ledger balance = spendable unreserved credit + active lease reservations + overdue-unmaterialized credit gap, before materialization. After reports are reconciled and expiries materialized, the ledger equals the sum of all lot remaining seconds.
-- A reserved portion does not gain extra lifetime. Its lease ends no later than that lot's original `expires_at`. Lease report settlement must happen before the reserved remainder is expired. Any unused reserved seconds are released and then expired if the original lot has expired.
+- A reserved portion does not gain extra lifetime. Its lease ends no later than that lot's original `expires_at`. Expiry materialization must skip any lot with an unsettled reservation; it must not write an `expire` transaction for that reserved portion until its lease report or audited recovery is finalized. After report settlement, unused reservation is released and any expired remainder is materialized. A missing report leaves the reservation unresolved and blocks new entertainment authorization.
 
 ### 5.2 Versioned `entertainment_policies`
 
