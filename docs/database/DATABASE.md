@@ -594,6 +594,6 @@ The existing `entertainment_sessions.overdraft_seconds` field is retained as a l
 
 ---
 
-## 5. Related Decisions
+## 6. Related Decisions
 
-See [ADR Index](../adr/README.md) (`ADR-002`, `ADR-003`, `ADR-004`, `ADR-005`, `ADR-007`, `ADR-008`).
+See [ADR Index](../adr/README.md) (`ADR-002`, `ADR-003`, `ADR-004`, `ADR-006`, `ADR-008`, `ADR-010`, `ADR-011`, `ADR-012`, `ADR-013`).
