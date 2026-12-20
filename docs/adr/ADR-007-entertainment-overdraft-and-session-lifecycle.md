@@ -3,7 +3,7 @@
 - **Decision ID:** ADR-007
 - **Title:** Entertainment Session Lifecycle and v0.1 Overdraft Settlement
 - **Date:** 2026-12-19
-- **Status:** accepted
+- **Status:** superseded
 
 ## Context and Problem
 
@@ -38,3 +38,8 @@
 
 - **Positive:** Wallet balance remains strictly non-negative (`>= 0`), sessions always settle cleanly on `stop`, and `overdraft_seconds` preserves full accountability.
 - **Trade-off:** In manual v0.1 (without automatic blocking), users can accumulate `overdraft_seconds` if they stop late; automatic cutoff enforcement is planned for future releases.
+
+
+## Supersession Note (2026-12-20)
+
+This ADR is retained as a historical record. Its former current contract is superseded by ADR-011 and ADR-012. Use the newer accepted ADRs for Milestone 3 behavior. No implemented v0.1 application code was changed by this documentation decision.
