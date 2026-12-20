@@ -3,7 +3,7 @@
 **Handoff Date:** 2026-12-20  
 **Current Development Phase:** Tymora — **Milestone 2 Complete; Milestone 3 Stage 0 architecture accepted (PR `#11` draft); implementation not started or authorized**  
 **Latest Implementation Commit:** `dd6355fc88ddc7703eaee49581aa86d22c387a008c3d81ba75760483fd9eeb57` (Stage 6 PR `#9` merged; subsequent closeout is documentation-only)  
-**Active Development Branch:** None — Milestone 2 implementation is merged to `main`.  
+**Active Development Branch:** `docs/009-milestone3-stage0-architecture-review` — documentation-only draft PR #11; no implementation branch is active.  
 **Authorization Boundary:** Milestone 2 Stages 1–6 are merged. Milestone 3 Stage 0 architecture decisions are owner-approved and recorded in ADR-011–013 on the PR #11 branch. Milestone 3 implementation remains a separate authorization gate.
 
 ---
