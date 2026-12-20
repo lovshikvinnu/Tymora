@@ -1,9 +1,9 @@
 # Tymora API Specification (v0.1 Approved)
 
-> **Status:** Approved Contract Specification (Milestone 1 + Milestone 2 Stages 1–5 Implemented)  
+> **Status:** Approved v0.1 Contract + Milestone 3 Architecture Contract (Milestone 3 endpoints are specified but not implemented)  
 > **Base URL:** `http://127.0.0.1:8000/api/v1`  
 > **Content Type:** `application/json; charset=utf-8`  
-> **Note:** Currently implemented endpoints: `GET /api/v1/health`, `POST`/`GET /api/v1/sessions*`, `GET /api/v1/wallet`, `GET /api/v1/wallet/transactions`, `GET /api/v1/policy`, and `PUT /api/v1/policy`. Remaining entertainment-session endpoints (`entertainment-sessions`) are deferred to Milestone 3.
+> **Note:** Implemented endpoints remain the health, focus-session, wallet-read, and policy endpoints listed in the implementation status. Milestone 3 entertainment, extension, debt, device, and agent endpoints below are accepted future contracts and are not implemented yet.
 
 ---
 
@@ -89,7 +89,15 @@
 | Entertainment | `GET` | `/api/v1/entertainment-sessions/{session_id}` | Get entertainment session & segments | No |
 | Entertainment | `POST` | `/api/v1/entertainment-sessions/{session_id}/pause` | Close active segment; enter `paused` | No |
 | Entertainment | `POST` | `/api/v1/entertainment-sessions/{session_id}/resume` | Open new active segment; enter `active` | No |
-| Entertainment | `POST` | `/api/v1/entertainment-sessions/{session_id}/stop` | Stop session & settle consumed credits (FIFO + overdraft audit) | **Required** |
+| Entertainment | `POST` | `/api/v1/entertainment-sessions/{session_id}/stop` | Stop session and reconcile the final lease; no implicit debt | **Required** |
+| Extensions | `POST` | `/api/v1/extension-requests` | Create a non-binding extension quote | **Required** |
+| Extensions | `POST` | `/api/v1/extension-requests/{request_id}/confirm` | Explicitly confirm exact extension and create authorization | **Required** |
+| Debt | `GET` | `/api/v1/debt` | Read current outstanding debt and debt lots | No |
+| Debt | `GET` | `/api/v1/debt/transactions` | Read debt grants and repayment allocations | No |
+| Agent | `POST` | `/api/v1/agent/enrollments` | Redeem one-time enrollment and provision device credential | **Required** |
+| Agent | `POST` | `/api/v1/agent/leases/renew` | Submit prior lease usage and receive next bounded lease | **Required** |
+| Agent | `POST` | `/api/v1/agent/leases/{lease_id}/report` | Submit final/early lease usage report | **Required** |
+| Agent | `POST` | `/api/v1/agent/devices/{device_id}/revoke` | Revoke an enrolled enforcement device | **Required** |
 | Wallet | `GET` | `/api/v1/wallet` | Read-only balance & non-expired credit lots | No |
 | Wallet | `GET` | `/api/v1/wallet/transactions` | Read-only paginated ledger history | No |
 | Policy | `GET` | `/api/v1/policy` | Get active reward policy | No |
@@ -155,56 +163,55 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 
 ---
 
-### 6.2 Timed Entertainment Sessions
+### 6.2 Timed Entertainment Sessions (Milestone 3 — Accepted Architecture; Not Implemented)
 
-#### `POST /api/v1/entertainment-sessions` — Start Entertainment Session
-Requires `X-Tymora-Request`.
-- Returns `409 ACTIVE_ENTERTAINMENT_SESSION_EXISTS` if an entertainment session is already `active` or `paused`.
-- Returns `409 CONFLICTING_ACTIVE_SESSION` if a focus session is currently `active`.
-- Checks live non-expired wallet balance; returns `409 INSUFFICIENT_CREDITS` if balance is `<= 0`.
-- Creates `entertainment_sessions` (`status: "active"`) and `entertainment_session_segments` #1.
+#### Start, pause, resume, and stop
 
-#### `POST /api/v1/entertainment-sessions/{session_id}/pause` & `/resume`
-- `pause` (`active` → `paused`): Closes the open `entertainment_session_segments` row. Paused periods do not consume credits.
-- `resume` (`paused` → `active`): Checks that no focus session is currently `active` (`409 CONFLICTING_ACTIVE_SESSION` otherwise), then opens a new segment.
+- `POST /api/v1/entertainment-sessions` requires positive unexpired spendable wallet credit, no active focus session, and an enrolled/available Windows enforcement agent for the selected device.
+- Only one non-terminal entertainment session (`active` or `paused`) may exist. ADR-010 checks remain atomic inside `BEGIN IMMEDIATE`.
+- The session is enforced only against the user's configured Windows desktop-app targets. Website/browser blocking is out of Milestone 3 scope.
+- Active time is counted once when one or more configured target processes are running. Multiple configured apps do not multiply the debit. The agent records process identity/running state only.
+- Pausing closes and reconciles the current lease. Paused periods consume no credit. Resuming requires a new lease and rechecks credit-lot expiry.
+- `stop` closes/reconciles the final lease, releases unused reservations, and completes the session. It never creates debt merely because the user stopped late or the agent was delayed.
 
-#### `POST /api/v1/entertainment-sessions/{session_id}/stop` — Stop & Settle
-Requires `Idempotency-Key` and `X-Tymora-Request`.
-- Materializes overdue expired credit lots.
-- Closes any open segment and computes `total_active_seconds`.
-- Deducts `min(total_active_seconds, available_unexpired_balance)` earliest-expiring-first.
-- Closes session (`status: "completed"`) even if `total_active_seconds > available_balance`, recording `credits_deducted_seconds` and `overdraft_seconds`. Wallet balance never drops below `0`.
+#### Agent lease and normal-credit settlement
 
-**Response `200 OK` (including overdraft settlement example):**
-```json
-{
-  "entertainment_session": {
-    "id": "e4444444-5555-4666-8777-888888888888",
-    "activity_label": "YouTube",
-    "status": "completed",
-    "started_at": "2026-12-19T10:00:00Z",
-    "ended_at": "2026-12-19T10:35:00Z",
-    "total_active_seconds": 2100,
-    "credits_deducted_seconds": 1800,
-    "overdraft_seconds": 300
-  },
-  "transaction": {
-    "id": "d2222222-3333-4444-8555-666666666666",
-    "transaction_type": "spend",
-    "amount_seconds": -1800,
-    "created_at": "2026-12-19T10:35:00Z"
-  },
-  "allocations": [
-    {
-      "credit_lot_id": "c9999999-1111-4222-8333-444444444444",
-      "seconds_deducted": 1800
-    }
-  ],
-  "wallet_balance_seconds": 0
-}
-```
+- The backend issues sequential, bounded leases of at most `30` seconds. There may be only one unsettled lease per device/session.
+- A normal-credit lease reserves a specific amount from eligible FIFO `credit_lots` using `credit_lot_reservations`. The lease expiry must be no later than the next applicable lot-expiry boundary.
+- A lease never extends a credit lot's original `expires_at`. Credit expiry continues on wall-clock time, including while an entertainment session is paused.
+- The agent uses a monotonic clock to enforce its received lease, then reports the exact lease ID, sequence, and active seconds used. The backend validates the report against the lease's allowed seconds and time window, consumes the reported reservation FIFO, and releases the unused reservation atomically.
+- Lease reports must be reconciled before reserved amounts are materialized as expired. A valid report can settle only its own lease window; it cannot make a credit spendable after the original lot expiry.
+- If a report is missing or cannot be reconciled, the session/device enters an unresolved recovery state. The backend issues no new entertainment lease/session until an audited recovery action resolves it. Missing/uncertain usage is never treated as debt.
+- When normal credit reaches zero, no further normal lease is issued and configured apps are blocked unless a separately confirmed extension authorization is active (ADR-012).
 
----
+#### Extension request and confirmation
+
+- `POST /api/v1/extension-requests` creates a non-binding quote only. It does not create debt, reserve extension time, or extend an agent lease.
+- The quote is available only when ordinary spendable wallet credit is zero. It shows requested seconds, resulting outstanding debt, productive focus time required to repay, current policy limits, and quote expiry.
+- `POST /api/v1/extension-requests/{request_id}/confirm` is a separate explicit user action. It confirms the exact quoted duration; the backend rejects an expired quote, a changed policy/limit, or a request that would exceed the maximum.
+- Maximum extension is `900` seconds per authorization; maximum outstanding debt is `3,600` seconds. These are versioned policy values. A request over a limit is rejected, never silently shortened.
+- Unused authorization is released when the session ends or authorization is revoked. Only actual active seconds reported against valid extension leases create debt lots. A late stop, missing report, agent/network failure, or enforcement overrun never creates debt.
+
+#### Debt read APIs
+
+- `GET /api/v1/debt` returns a read-only outstanding total and debt lots ordered oldest-first.
+- `GET /api/v1/debt/transactions` returns a read-only, paginated history of extension debt grants and focus-reward repayment allocations.
+- Both routes are strictly read-only: no expiry materialization, debt mutation, lease reconciliation, or idempotency pruning.
+
+#### Agent device APIs and authentication
+
+- `POST /api/v1/agent/enrollments` redeems a one-time enrollment token and provisions a unique per-device credential. The server stores a verifier/hash; the Windows agent stores the credential using Windows-protected local storage.
+- `POST /api/v1/agent/leases/renew` submits the previous lease's usage report and, only after successful settlement, returns the next bounded lease.
+- `POST /api/v1/agent/leases/{lease_id}/report` finalizes an early-ended lease or reports usage before pause/stop.
+- `POST /api/v1/agent/devices/{device_id}/revoke` revokes the device credential and prevents future lease issuance.
+- Agent mutations require device authentication, lease/sequence validation, replay protection, and idempotency. `X-Tymora-Request` is not agent authentication. The browser dashboard never receives the device credential.
+
+#### Failure behavior
+
+- If the backend is unavailable, the agent honors only the remaining part of the last valid lease. When the lease expires, it blocks configured apps; no offline extension is possible.
+- On agent startup/restart, the agent reconciles device, session, and outstanding lease state before allowing configured entertainment apps.
+- At exhaustion the agent requests graceful close, then uses the configured blocked state to prevent relaunch/continued interaction. Force termination is opt-in per app and disabled by default.
+- User-space enforcement is best-effort and not tamper-proof. The product must disclose that a sufficiently privileged user may stop or bypass the agent.
 
 ### 6.3 Wallet (Read-Only) & Policy
 
