@@ -1,22 +1,22 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-20  
-**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Complete (Stages 1–6 merged); Stage 5 Architecture Decision Record integrated into `main`; superseded documentation PR `#7` closed**  
+**Current Development Phase:** Tymora — **Milestone 2 Complete; Milestone 3 Stage 0 architecture accepted (PR `#11` draft); implementation not started or authorized**  
 **Latest Implementation Commit:** `dd6355fc88ddc7703eaee49581aa86d22c387a008c3d81ba75760483fd9eeb57` (Stage 6 PR `#9` merged; subsequent closeout is documentation-only)  
 **Active Development Branch:** None — Milestone 2 implementation is merged to `main`.  
-**Authorization Boundary:** Milestone 2 Stages 1–6 are merged. The accepted Stage 5 architecture record and historical handoff are now incorporated into `main`, and PR `#7` is closed. Milestone 3 planning may proceed; Milestone 3 implementation is not yet authorized.
+**Authorization Boundary:** Milestone 2 Stages 1–6 are merged. Milestone 3 Stage 0 architecture decisions are owner-approved and recorded in ADR-011–013 on the PR #11 branch. Milestone 3 implementation remains a separate authorization gate.
 
 ---
 
 ## 1. Project Overview
 
-Tymora is a personal time-intelligence and productivity reward system built around **Work → Earn → Enjoy**. Users complete manual productive focus sessions to earn entertainment credits into a server-authoritative SQLite ledger wallet and spend them via manually controlled timed entertainment sessions, operated as an independent service inside **Lovshik Hub** (`127.0.0.1:8000`).
+Tymora is a personal time-intelligence and productivity reward system built around **Work → Earn → Enjoy**. Users complete manual productive focus sessions to earn entertainment credits into a server-authoritative SQLite ledger wallet. Milestone 3's accepted architecture adds controlled timed entertainment, explicit extensions, debt repayment, and a separate Windows enforcement agent; those features are not implemented yet. The backend remains an independent service inside **Lovshik Hub** (`127.0.0.1:8000`).
 
 ---
 
 ## 2. Approved Architecture & Milestone 2 Progress (`Option B: Focus-to-Earn`)
 
-- **Approved Core ADRs:** `ADR-001` through `ADR-010` ([docs/adr/](../adr/README.md)).
+- **Approved Core ADRs:** `ADR-001` through `ADR-013`, with ADR-005 and ADR-007 superseded by ADR-011/012 ([docs/adr/](../adr/README.md)).
 - **Milestone 2 Staged Implementation Sequence:**
   1. **Stage 1 (Merged at `3843e94`):** Synchronous SQLite driver hardening, `FocusSession.review_audits` `delete-orphan` removal, `env.py` SQLite FK migration lifecycle, and online-only Migration `0002_wallet_tx_sign_invariant`.
   2. **Stage 2 (Merged at `e14a5dc`):** FastAPI `lifespan`, `app.state` DB dependencies (`dependencies.py`), atomic default `RewardPolicy` startup bootstrap (`BEGIN IMMEDIATE`), and reusable transaction-scoped 7-day `IdempotencyRecord` infrastructure.
@@ -50,6 +50,16 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 ---
 
-## 5. Next Authorized Step
+## 5. Next Step — Implementation Authorization Pending
 
-**Next Step:** Scope Milestone 3 (`FEAT-005` FIFO spending, `FEAT-006` entertainment endpoints, and dashboard `FEAT-007`) against the completed Milestone 2 baseline. No Milestone 3 implementation work is authorized until its scope and architecture are separately approved.
+**Next Step:** Prepare Milestone 3 implementation plans from the accepted Stage 0 architecture: Stage 3.1 wallet FIFO/reservations; Stage 3.2 debt accounting; Stage 3.3 entertainment leases; Stage 3.4 Windows agent; Stage 3.5 dashboard. Stage 0 is accepted, but implementation is not authorized until the owner explicitly authorizes it.
+
+
+## 6. Milestone 3 Architecture Handoff
+
+- **Accepted Stage 0 record:** [MILESTONE_3_STAGE_0_ARCHITECTURE_REVIEW.md](../planning/MILESTONE_3_STAGE_0_ARCHITECTURE_REVIEW.md)
+- **Accepted decisions:** [ADR-011](../adr/ADR-011-server-authoritative-entertainment-entitlements.md) · [ADR-012](../adr/ADR-012-explicit-extension-debt-accounting.md) · [ADR-013](../adr/ADR-013-windows-enforcement-agent.md)
+- **Core rules:** ordinary wallet credit is consumed FIFO through reserved bounded leases (maximum 30 seconds, not crossing lot expiry); extension requires explicit quote + confirmation; maximum 900 seconds per extension and 3,600 seconds outstanding debt; unused extension time creates no debt; focus rewards repay oldest debt first; wallet remains non-negative.
+- **Agent boundary:** Windows desktop apps selected by the user only; least privilege; per-device credentials; outage blocks at lease expiry; no private-content monitoring; best-effort user-space enforcement.
+- **Current PR:** [PR #11 — Stage 0 architecture documentation](https://github.com/lovshikvinnu/Tymora/pull/11). It is still a draft and is not merged.
+- **Implementation status:** No Milestone 3 application code, migrations, or tests have been implemented. Explicit implementation authorization is still required.
