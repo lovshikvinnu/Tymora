@@ -172,14 +172,14 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 - The session is enforced only against the user's configured Windows desktop-app targets. Website/browser blocking is out of Milestone 3 scope.
 - Active time is counted once when one or more configured target processes are running. Multiple configured apps do not multiply the debit. The agent records process identity/running state only.
 - Pausing closes and reconciles the current lease. Paused periods consume no credit. Resuming requires a new lease and rechecks credit-lot expiry.
-- `stop` closes/reconciles the final lease, releases unused reservations, and completes the session. It never creates debt merely because the user stopped late or the agent was delayed.
+- `stop` closes/reconciles the final lease, releases unused reservations, and completes the session. It does not create an aggregate duplicate spend transaction and never creates debt merely because the user stopped late or the agent was delayed.
 
 #### Agent lease and normal-credit settlement
 
 - The backend issues sequential, bounded leases of at most `30` seconds. There may be only one unsettled lease per device/session.
 - A normal-credit lease reserves a specific amount from eligible FIFO `credit_lots` using `credit_lot_reservations`. The lease expiry must be no later than the next applicable lot-expiry boundary.
 - A lease never extends a credit lot's original `expires_at`. Credit expiry continues on wall-clock time, including while an entertainment session is paused.
-- The agent uses a monotonic clock to enforce its received lease, then reports the exact lease ID, sequence, and active seconds used. The backend validates the report against the lease's allowed seconds and time window, consumes the reported reservation FIFO, and releases the unused reservation atomically.
+- The agent uses a monotonic clock to enforce its received lease, then reports the exact lease ID, sequence, and active seconds used. The backend validates the report against the lease's allowed seconds and time window, creates one negative spend WalletTransaction linked to that lease for positive normal-credit usage, allocates it FIFO across the reserved lots, updates lot balances, and releases unused reservation atomically. A zero-use report creates no zero-value transaction. A session can therefore have multiple spend transactions, but a lease can settle only once.
 - Lease reports must be reconciled before reserved amounts are materialized as expired. A valid report can settle only its own lease window; it cannot make a credit spendable after the original lot expiry.
 - If a report is missing or cannot be reconciled, the session/device enters an unresolved recovery state. The backend issues no new entertainment lease/session until an audited recovery action resolves it. Missing/uncertain usage is never treated as debt.
 - When normal credit reaches zero, no further normal lease is issued and configured apps are blocked unless a separately confirmed extension authorization is active (ADR-012).
