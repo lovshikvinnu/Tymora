@@ -73,19 +73,19 @@ All features follow Tymora's permanent documentation rules.
 - **Implementation Status:** `In Progress` *(Milestone 2 Stage 1 added DB `ck_wallet_transactions_sign` constraint & Migration `0002`; Stage 2 added `idempotency_service`; Stage 3 implemented & tested wallet repositories, atomic earning with permanent ledger protection & policy provenance, write-path expiry materialization with `WalletAllocation`, and strictly read-only `/api/v1/wallet` & `/api/v1/wallet/transactions`; Stage 6 verified end-to-end focus → wallet → expiry reconciliation; FIFO spending remains deferred to Milestone 3 alongside `FEAT-006`)*
 - **Known Limitations:** None.
 
-### `FEAT-006`: Timed Entertainment Sessions & Overdraft Settlement
+### `FEAT-006`: Controlled Entertainment Sessions, Live Entitlements & Explicit Extensions
 - **Priority:** `P1`
-- **Problem:** Allow users to spend credits manually in real time without trapping sessions open if elapsed time exceeds balance.
-- **Functional Requirements:** Single non-terminal entertainment session (`active`, `paused`); mutual exclusion blocking `start`/`resume` if a focus session is `active` (`HTTP 409`); `start` (requires balance > 0), `pause`, `resume`, `stop` (no `cancel` in v0.1); `entertainment_session_segments` so paused time never consumes credits; on `stop`, deduct `min(total_active_seconds, available_balance)`, close session `completed`, record `overdraft_seconds`, never allow negative balance.
-- **Technical Design:** [API_SPEC.md](../api/API_SPEC.md), [DATABASE.md](../database/DATABASE.md), [ADR-005](../adr/ADR-005-timed-entertainment-sessions.md), [ADR-007](../adr/ADR-007-entertainment-overdraft-and-session-lifecycle.md), [ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md).
-- **Dependencies:** `FEAT-005`.
-- **Implementation Tasks:** `entertainment_sessions` & `entertainment_session_segments` models/repos/service, `/api/v1/entertainment-sessions*` routes.
-- **API & Database Changes:** `entertainment_sessions`, `entertainment_session_segments`, `/api/v1/entertainment-sessions/*`.
-- **Testing Requirements:** Start with `0` balance (`409`), single-open `409`, pause/resume exclusion, idempotent stop, overdraft settlement (`overdraft_seconds > 0`, balance `== 0`), absence of cancel.
-- **Acceptance Criteria:** Previous consumption is never erased; `stop` always settles cleanly with non-negative wallet balance.
-- **Implementation Status:** `Approved` *(not started)*
-- **Known Limitations:** Manual control only; automatic cutoff enforcement deferred to `v0.4`.
-
+- **Problem:** Deliver timed entertainment that stops at authorized credit exhaustion and permits additional time only through deliberate user confirmation.
+- **Functional Requirements:** Single non-terminal entertainment session; ADR-010 mutual exclusion; active use of configured Windows desktop apps consumes normal wallet credit FIFO; paused time consumes none; backend issues sequential leases (maximum 30 seconds initially) and reserves specific credit lots; leases cannot cross lot expiry; stop/pause/report reconcile reserved usage; normal credit exhaustion blocks configured apps; explicit two-step extension quote/confirm only when ordinary spendable credit is zero; maximum 900 seconds per extension and 3,600 seconds outstanding debt; unused extension time creates no debt; late stop, missing report, or enforcement failure creates no debt.
+- **Technical Design:** [API_SPEC.md](../api/API_SPEC.md), [DATABASE.md](../database/DATABASE.md), [ADR-011](../adr/ADR-011-server-authoritative-entertainment-entitlements.md), [ADR-012](../adr/ADR-012-explicit-extension-debt-accounting.md), [ADR-013](../adr/ADR-013-windows-enforcement-agent.md), [ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md).
+- **Dependencies:** `FEAT-005`, `FEAT-103`, enrolled Windows agent.
+- **Implementation Tasks:** Entertainment session and segment lifecycle; reservation-aware FIFO wallet consumption; sequential lease/report API; extension quote/confirm and idempotency; stop/pause reconciliation; unresolved lease recovery; strict read-only wallet/debt GETs.
+- **API & Database Changes:** Entertainment sessions/segments; extension requests/authorizations; lease/report/reservation records; `GET /api/v1/debt`, `GET /api/v1/debt/transactions`; agent lease routes.
+- **Testing Requirements:** FIFO with multiple lots; exact expiry boundaries; lease never crosses a lot expiry; reservations cannot exceed unreserved lot seconds; pause consumes zero; out-of-order/duplicate/missing lease reports; retry idempotency; backend outage and agent restart; zero-credit cutoff; no debt on late stop or missing report; explicit extension consent; per-extension/debt caps; unused extension no debt; atomic wallet/debt settlement; read-only GET snapshots; concurrency under `BEGIN IMMEDIATE`.
+- **Acceptance Criteria:** The backend is authoritative for time entitlement and accounting; the agent blocks configured applications at exhaustion; only actual use under a confirmed extension creates debt; future focus rewards repay FIFO debt before wallet credits; wallet never becomes negative.
+- **Implementation Status:** `Approved` *(Milestone 3 architecture accepted; implementation not started)*
+- **Known Limitations:** Windows user-space enforcement is best-effort and can be bypassed by a sufficiently privileged user. Website/browser enforcement is deferred.
+ 
 ### `FEAT-007`: Basic Web Dashboard UI (`dashboard/`)
 - **Priority:** `P1`
 - **Problem:** Provide a responsive local UI for all v0.1 workflows.
@@ -101,12 +101,21 @@ All features follow Tymora's permanent documentation rules.
 
 ---
 
+## Milestone 3 Planned Features (Architecture Accepted; Not Started)
+
+| ID | Feature | Priority | Stage | Status |
+| --- | --- | --- | --- | --- |
+| `FEAT-005` | Wallet FIFO Spending & Reservation-Aware Credit Expiry | `P1` | `3.1` | `Approved` |
+| `FEAT-006` | Controlled Entertainment, Entitlements & Explicit Extensions | `P1` | `3.2–3.3` | `Approved` |
+| `FEAT-103` | Windows Desktop App Enforcement Agent | `P1` | `3.4` | `Approved` |
+| `FEAT-007` | Dashboard with Wallet, Debt, App Configuration & Timers | `P1` | `3.5` | `Approved` |
+
 ## Deferred Post-v0.1 Features
 
 | ID | Feature | Priority | Release Target | Status |
 | --- | --- | --- | --- | --- |
 | `FEAT-101` | Windows Activity Monitoring Agent (Python) | `P2` | `v0.2` | `Deferred` |
 | `FEAT-102` | Chrome/Edge Activity Tracking Extension (MV3) | `P2` | `v0.3` | `Deferred` |
-| `FEAT-103` | Windows App & Website Blocking Enforcement | `P2` | `v0.4` | `Deferred` |
+| `FEAT-106` | Website/Browser Blocking Enforcement | `P2` | `Post-Milestone 3` | `Deferred` |
 | `FEAT-104` | Android Companion App (Kotlin) & Offline Sync | `P2` | `v0.5` | `Deferred` |
 | `FEAT-105` | Lovshik Hub Server Migration, Auto-Classification & Analytics | `P2` | `v1.0` | `Deferred` |
