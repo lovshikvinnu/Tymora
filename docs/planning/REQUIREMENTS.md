@@ -1,4 +1,4 @@
-# Tymora Requirements (v0.1)
+# Tymora Requirements (v0.1 baseline + Milestone 3 accepted)
 
 ---
 
@@ -18,13 +18,31 @@
   - Ledger-derived wallet balance using `wallet_transactions`, `credit_lots`, and `wallet_allocations`.
   - Transaction sign invariant (to be enforced in DB `CHECK` constraint and service validation in `FEAT-005`): `earn` transactions always carry positive `amount_seconds`, while `spend` and `expire` transactions always carry negative `amount_seconds`.
   - `48`-hour (`172,800`s) credit expiry; earliest-expiring-first spending; expired lots cannot be consumed.
-- **FR-08 (Timed Entertainment Sessions & Overdraft):**
-  - Only one non-terminal entertainment session (`active` or `paused`) may exist at a time.
-  - Support `start` (requires unexpired balance `> 0`), `pause`, `resume`, and `stop` using `entertainment_session_segments` (no `cancel` in v0.1; previous consumption never erased).
-  - Paused entertainment sessions do not consume credits.
-  - On `stop`, deduct only available unexpired balance, close session `completed`, record elapsed duration, deducted amount, and `overdraft_seconds`; never allow negative balance or trap session open.
+- **FR-08 (Timed Entertainment Sessions & Live Entitlement):**
+  - Only one non-terminal entertainment session (`active` or `paused`) may exist at a time; ADR-010 mutual exclusion remains mandatory.
+  - Start requires positive unexpired spendable wallet credit. Active configured Windows desktop-app use consumes authorized time FIFO from credit lots; paused time consumes none.
+  - A separate local Windows agent enforces backend-issued, sequential leases of at most `30` seconds. Leases cannot cross the next credit-lot expiry boundary. Credit reservations are reconciled before expiry materialization; no credit is spendable after its original `expires_at`.
+  - At ordinary credit exhaustion, no further normal lease is issued and configured apps are blocked. Stop finalizes the session and lease accounting; late stop, agent delay, or enforcement failure must not create debt.
+  - Preserve non-negative wallet balance, integer-second accounting, idempotent write operations, and strictly read-only GET APIs.
 - **FR-09 (Focus & Entertainment Mutual Exclusion):** An `active` focus session and an `active` entertainment session must never overlap. Running one blocks `start` or `resume` of the other (`HTTP 409`), enforced in the backend service layer. Paused sessions do not count as actively running and may coexist with a running session of the other type, but cannot resume until the active conflict is resolved ([ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md)).
 - **FR-10 (Transaction History & Policy Config):** Read-only ledger history and versioned reward policy configuration.
+- **FR-11 (Explicit Entertainment Extensions):**
+  - Extensions are available only after ordinary spendable wallet credit reaches zero.
+  - The dashboard must show an extension quote first and require a separate explicit confirmation of the exact duration before creating an authorization.
+  - Maximum extension: `900` seconds per authorization. Maximum outstanding debt: `3,600` seconds. Both are versioned policy values; requests exceeding either limit are rejected, not silently truncated.
+  - Unused extension authorization creates no debt. Debt is created only for actual authorized extension seconds reported against valid agent leases.
+  - A late stop, missing lease report, agent/network failure, or time beyond the confirmed extension authorization never creates debt automatically.
+- **FR-12 (Separate Debt Ledger & Productive Repayment):**
+  - Debt is represented by immutable debt lots linked to the source extension authorization and accepted usage report; debt does not expire and is separate from `wallet_transactions`.
+  - Each completed focus reward is calculated normally, then applied to the oldest outstanding debt first (FIFO). Only the remainder is eligible for wallet credit and is subject to the existing wallet cap.
+  - Preserve `focus_sessions.reward_seconds_granted` as the actual amount credited to the wallet. Record gross reward, debt repayment, wallet-eligible remainder, actual wallet grant, and cap forfeiture in an append-only settlement record.
+  - Debt repayment and wallet credit settlement occur atomically within the same `BEGIN IMMEDIATE` transaction.
+- **FR-13 (Windows Enforcement Agent & Device Security):**
+  - A separate least-privilege Windows user-space agent enforces only explicitly configured Windows desktop applications; web/browser blocking is deferred.
+  - The agent uses per-device credentials, bounded leases, idempotent usage reports, local protected credential storage, and revocation. `X-Tymora-Request` alone is not agent authentication.
+  - If the backend is unavailable, the agent may honor only the remaining part of its last valid lease, then must block configured apps. An agent restart must reconcile with the backend before allowing entertainment.
+  - Unreconciled lease reports block new leases/sessions until an audited recovery action resolves the state.
+- **FR-14 (Privacy Boundary):** The agent may inspect only configured application/process identities and running state. It must not collect screenshots, keystrokes, window titles, document/page contents, messages, or other private content.
 
 ---
 
@@ -35,3 +53,4 @@
 - **NFR-03 (Idempotency & HTTP Semantics):** Completion/review/stop operations require `Idempotency-Key`; insufficient balance on start and idempotency payload mismatches return `HTTP 409`; `GET` endpoints never mutate wallet state.
 - **NFR-04 (Security):** Loopback-only (`127.0.0.1:8000`), `Host` + `Origin` + `Sec-Fetch-Site` + `X-Tymora-Request` validation, strict CORS allowlist, `403` CSRF rejections, no embedded frontend secrets, browser vs trusted local service distinction.
 - **NFR-05 (Server Independence):** Backend remains independent of the monitored Windows laptop for future Lovshik Hub relocation.
+- **NFR-06 (Agent Authorization & Fail-Closed Operation):** Agent mutations require a unique revocable per-device credential, replay protection, lease identity, and idempotency; leases are backend-authoritative and limited to at most `30` seconds in the initial release. No new authorization is available offline..
