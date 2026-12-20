@@ -12,17 +12,17 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
   - `backend/tests/test_milestone2_integration.py`: Added 6 end-to-end HTTP + FastAPI lifespan + SQLite integration tests covering:
     1. Focus → Reward → Wallet lifecycle with `Idempotency-Key` replay/`409` conflict, paused interval exclusion, and strictly read-only `GET /wallet`, `GET /wallet/transactions`, and `GET /sessions/current` (verified via full-table DB snapshots).
     2. Mid-session `PUT /api/v1/policy` reassignment of active/paused sessions with monotonic `focus_session_policy_audits`, cap-clamped completion under new policy, and `Q2` cap reduction below live balance without confiscating existing credits.
-    3. Multi-boot FastAPI lifespan startup recovery (`active` → `needs_review` with `server_restart_open_segment`), policy reassignment while `needs_review`, audited `/review` (`adjust_and_complete`), post-7d cache-expiry terminal state protection (`409 INVALID_STATE_TRANSITION`), and `paused` preservation across server restart (`ADR-008`).
-    4. Multi-lot wallet expiry materialization (`materialize_expired_lots`), read-only `GET /wallet` excluding overdue unmaterialized lots, and exact ledger reconciliation (`sum(transactions) == sum(active_lots.remaining_seconds) == available_balance_seconds >= 0`).
-    5. `ADR-010` mutual exclusion blocking focus `start` and `resume` (`409 CONFLICTING_ACTIVE_SESSION`) when an active `EntertainmentSession` exists.
+    3. Multi-boot FastAPI lifespan startup recovery (`active` → `needs_review` with `server_restart_open_segment`), policy reassignment while `needs_review`, audited `/review` (`adjust_and_complete` and `discard_session` with mandatory `review_note`, zero reward, and zero wallet/lot writes), post-7d cache-expiry terminal state protection (`409 INVALID_STATE_TRANSITION`), and `paused` preservation across server restart (`ADR-008`).
+    4. Multi-lot wallet expiry materialization (`materialize_expired_lots`), read-only `GET /wallet` excluding overdue unmaterialized lots, and time-aware ledger reconciliation distinguishing ledger balance, spendable unexpired balance (`expires_at > now_utc`), and overdue-unmaterialized gaps (`spendable + overdue == ledger_sum`).
+    5. `ADR-010` mutual exclusion blocking focus `start` and `resume` (`409 CONFLICTING_ACTIVE_SESSION`) when an active `EntertainmentSession` exists (closing completed `EntertainmentSessionSegment` rows cleanly).
     6. Localhost security & CSRF middleware verification (`INVALID_HOST`, `CSRF_FAILED`, `ORIGIN_NOT_ALLOWED`, `LOCAL_SERVICE_NOT_ENABLED`) across all 7 Milestone 2 mutation routes (`PUT /api/v1/policy`, `POST /api/v1/sessions`, `/pause`, `/resume`, `/complete`, `/cancel`, `/review`) with zero DB mutation.
   - Documentation synchronization across `CURRENT_HANDOFF.md`, `IMPLEMENTATION_STATUS.md`, `FEATURE_BACKLOG.md`, `FEATURE_LOG.md`, `CHANGELOG.md`, `TEST_PLAN.md`, `TEST_RESULTS.md`, and `KNOWN_ISSUES.md` (correcting stale PR `#8` / Stage 6 references while preserving PR `#7`).
 - **Tests & Checks Executed (Local):**
-  - `pytest -v tests/test_milestone2_integration.py` → **6 passed, 0 failed** (`13` expected warnings) in `2.96s`.
-  - Full `pytest -v` → **245 passed, 0 failed** (`271` expected non-blocking warnings) in `23.78s`.
+  - `pytest -v tests/test_milestone2_integration.py` → **6 passed, 0 failed** (`13` expected warnings) in `8.24s`.
+  - Full `pytest -v` → **245 passed, 0 failed** (`271` expected non-blocking warnings) in `40.56s`.
   - `pip check` → `No broken requirements found.` (`exit 0`).
   - Temporary SQLite DB Alembic lifecycle: `upgrade head` → `check` → `downgrade -1` → `upgrade head` → `check` → `downgrade base` → `upgrade head` → `check` (`No new upgrade operations detected.`, `exit 0`), plus runtime check confirming `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, and `foreign_key_check=[]`.
-- **Remaining Work:** Submit Stage 6 PR (`test(stage6): complete Milestone 2 integration and regression hardening`) targeting `main` for independent architecture review and owner merge decision prior to Milestone 3.
+- **Remaining Work:** PR `#9` (`test(stage6): complete Milestone 2 integration and regression hardening`) is open and awaiting follow-up architecture review and owner merge decision prior to Milestone 3 (`PR #7` preserved open and untouched).
 
 ---
 

@@ -4,6 +4,34 @@
 
 ---
 
+## Run #16 — PR #9 Stage 6 Review Findings Follow-Up Verification (`2026-12-20`, Local)
+
+- **Branch / Interpreter:** `test/007-milestone2-stage6-integration` (from `main` at `2868078526ff793600fdff1316bd882114721c69b5a7687644c0436e25b9b394`) · Python `3.12.13` (`.venv`) · **Execution Environment:** Local only (no GitHub Actions CI checks configured on repository; only Markdown documentation files edited afterward to record these exact run outputs).
+- **Commands Executed:**
+  ```powershell
+  Set-Location backend
+  ..\.venv\Scripts\pytest.exe -v tests/test_milestone2_integration.py
+  ..\.venv\Scripts\pip.exe check
+  ..\.venv\Scripts\pytest.exe -v
+  # Temporary SQLite DB online Alembic upgrade/check/downgrade/re-upgrade & pragma check (cleaned up afterward):
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe downgrade -1
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe downgrade base
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ```
+- **Outcome:**
+  - Cross-stage Milestone 2 integration suite (`tests/test_milestone2_integration.py`): **6 passed, 0 failed** (`13` expected warnings) in `8.24s`.
+  - `..\.venv\Scripts\pip.exe check` → `No broken requirements found.` (`exit 0`).
+  - Complete backend suite (`pytest -v`): **245 passed, 0 failed** (`271` expected non-blocking warnings) in `40.56s` (`test_core`: 36, `test_database`: 19, `test_focus_sessions`: 29, `test_idempotency`: 16, `test_lifespan_and_dependencies`: 11, `test_milestone2_integration`: 6, `test_policy`: 34, `test_reward_engine`: 40, `test_security`: 22, `test_wallet`: 32).
+  - Temporary SQLite DB Alembic lifecycle (`upgrade head` → `check` → `downgrade -1` → `upgrade head` → `check` → `downgrade base` → `upgrade head` → `check`) → `No new upgrade operations detected.` (`exit 0`).
+  - SQLite runtime pragma & FK integrity check on migrated temporary DB → `journal_mode: wal`, `foreign_keys: 1`, `busy_timeout: 5000`, `fk_check: []` (`exit 0`).
+
+---
+
 ## Run #15 — Milestone 2 Stage 6 Cross-Stage Integration, Alembic Lifecycle & Full Regression (`2026-12-19`, Local)
 
 - **Branch / Interpreter:** `test/007-milestone2-stage6-integration` (from `main` at `2868078526ff793600fdff1316bd882114721c69b5a7687644c0436e25b9b394`) · Python `3.12.13` (`.venv`) · **Execution Environment:** Local only (no GitHub Actions CI checks configured on repository).

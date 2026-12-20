@@ -66,8 +66,8 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
 - **Milestone 2 Cross-Stage Integration (`test_milestone2_integration.py`, Stage 6 — Implemented & Verified):**
   - End-to-end Focus → Reward → Wallet HTTP + lifespan workflow with `Idempotency-Key` replay/`409` conflict, paused interval exclusion, and strictly read-only GET snapshots.
   - Mid-session `PUT /api/v1/policy` reassignment of active/paused/`needs_review` sessions, cap-clamped completion under new policy, and `Q2` cap reduction below live balance without confiscating existing credits.
-  - Multi-boot lifespan startup recovery (`active` → `needs_review` with `server_restart_open_segment`, `paused` survival across restart), audited `/review`, and post-7d cache-expiry terminal state protection.
-  - Multi-lot wallet expiry materialization, read-only overdue lot exclusion on `GET /api/v1/wallet`, and exact accounting reconciliation (`sum(transactions) == sum(active_lots.remaining_seconds) == available_balance_seconds >= 0`).
+  - Multi-boot lifespan startup recovery (`active` → `needs_review` with `server_restart_open_segment`, `paused` survival across restart), audited `/review` (`adjust_and_complete` and `discard_session` with zero reward/ledger writes), and post-7d cache-expiry terminal state protection.
+  - Multi-lot wallet expiry materialization, read-only overdue lot exclusion on `GET /api/v1/wallet`, and time-aware accounting reconciliation distinguishing ledger balance, spendable unexpired balance (`expires_at > now_utc`), and overdue-unmaterialized gaps.
   - `ADR-010` mutual exclusion (`409 CONFLICTING_ACTIVE_SESSION`) on focus `start` and `resume` when an active `EntertainmentSession` exists.
   - Systematic localhost security & CSRF verification (`INVALID_HOST`, `CSRF_FAILED`, `ORIGIN_NOT_ALLOWED`, `LOCAL_SERVICE_NOT_ENABLED`) across all 7 Milestone 2 mutation routes (`PUT /api/v1/policy`, `POST /api/v1/sessions`, `/pause`, `/resume`, `/complete`, `/cancel`, `/review`) with zero DB mutation.
 

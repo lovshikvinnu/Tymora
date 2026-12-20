@@ -8,15 +8,16 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, select, text
 
 from app.core.config import Settings
 from app.core.security import REQUIRED_CUSTOM_HEADER
+from app.core.time import coerce_utc, ensure_utc
 import app.core.time as time_module
-from app.database.session import immediate_transaction
+from app.database.session import create_session_factory, immediate_transaction
 import app.main as main_module
 from app.models.entertainment import EntertainmentSession, EntertainmentSessionSegment
-from app.models.wallet import IdempotencyRecord
+from app.models.wallet import CreditLot, IdempotencyRecord, WalletTransaction
 from app.services import focus_service, idempotency_service, policy_service, wallet_service
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -128,39 +129,53 @@ def _seed_active_entertainment(engine: Engine, now_utc: datetime) -> UUID:
 
 
 def _assert_wallet_accounting_invariants(
-    engine: Engine, *, expected_balance: int
+    engine: Engine,
+    *,
+    now_utc: datetime,
+    expected_spendable_balance: int,
+    expected_ledger_balance: int | None = None,
 ) -> None:
-    """Verify ledger sign, non-negativity, active lot sum, and transaction sum."""
-    with engine.connect() as conn:
-        tx_rows = conn.execute(
-            text("SELECT transaction_type, amount_seconds FROM wallet_transactions")
-        ).fetchall()
-        lot_rows = conn.execute(
-            text("SELECT status, initial_seconds, remaining_seconds FROM credit_lots")
-        ).fetchall()
+    """Verify ledger sign, non-negativity, spendable unexpired balance, and overdue gap."""
+    resolved_now = ensure_utc(now_utc)
+    resolved_ledger_expected = (
+        expected_spendable_balance
+        if expected_ledger_balance is None
+        else expected_ledger_balance
+    )
+
+    with create_session_factory(engine)() as session:
+        tx_rows = session.execute(select(WalletTransaction)).scalars().all()
+        lot_rows = session.execute(select(CreditLot)).scalars().all()
 
     tx_sum = 0
-    for tx_type, amount in tx_rows:
-        assert amount != 0
-        if tx_type == "earn":
-            assert amount > 0
-        elif tx_type in {"spend", "expire"}:
-            assert amount < 0
-        tx_sum += amount
+    for tx in tx_rows:
+        assert tx.amount_seconds != 0
+        if tx.transaction_type == "earn":
+            assert tx.amount_seconds > 0
+        elif tx.transaction_type in {"spend", "expire"}:
+            assert tx.amount_seconds < 0
+        tx_sum += tx.amount_seconds
 
-    active_remaining_sum = 0
-    for status, initial, remaining in lot_rows:
-        assert initial > 0
-        assert 0 <= remaining <= initial
-        if status == "active":
-            assert remaining > 0
-            active_remaining_sum += remaining
-        elif status == "expired":
-            assert remaining == 0
+    spendable_unexpired_sum = 0
+    overdue_unmaterialized_sum = 0
+    for lot in lot_rows:
+        assert lot.initial_seconds > 0
+        assert 0 <= lot.remaining_seconds <= lot.initial_seconds
+        if lot.status == "active":
+            assert lot.remaining_seconds > 0
+            if coerce_utc(lot.expires_at) > resolved_now:
+                spendable_unexpired_sum += lot.remaining_seconds
+            else:
+                overdue_unmaterialized_sum += lot.remaining_seconds
+        elif lot.status == "expired":
+            assert lot.remaining_seconds == 0
 
-    assert tx_sum == expected_balance
-    assert active_remaining_sum == expected_balance
-    assert expected_balance >= 0
+    assert expected_spendable_balance >= 0
+    assert resolved_ledger_expected >= 0
+    assert spendable_unexpired_sum == expected_spendable_balance
+    assert tx_sum == resolved_ledger_expected
+    assert spendable_unexpired_sum + overdue_unmaterialized_sum == tx_sum
+    assert overdue_unmaterialized_sum == tx_sum - spendable_unexpired_sum
 
 
 class TestMilestone2CrossStageIntegration:
@@ -276,7 +291,11 @@ class TestMilestone2CrossStageIntegration:
                 "session"
             ] is None
             assert _snapshot_all_tables(engine) == snap_before_gets
-            _assert_wallet_accounting_invariants(engine, expected_balance=140)
+            _assert_wallet_accounting_invariants(
+                engine,
+                now_utc=clock.current,
+                expected_spendable_balance=140,
+            )
 
     def test_policy_update_reassigns_active_sessions_and_governs_completion(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -392,7 +411,11 @@ class TestMilestone2CrossStageIntegration:
             assert reward_b["credit_lot_id"] is None
             assert reward_b["available_balance_seconds"] == 120
 
-            _assert_wallet_accounting_invariants(engine, expected_balance=120)
+            _assert_wallet_accounting_invariants(
+                engine,
+                now_utc=clock.current,
+                expected_spendable_balance=120,
+            )
 
     def test_startup_recovery_review_policy_reassignment_and_post_7d_guard(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -519,7 +542,90 @@ class TestMilestone2CrossStageIntegration:
             assert cancelled.status_code == 200
             assert cancelled.json()["status"] == "cancelled"
             assert cancelled.json()["reward_seconds_granted"] == 0
-            _assert_wallet_accounting_invariants(engine3, expected_balance=180)
+
+            # Wallet GET reports 0 spendable while overdue lot remains unmaterialized (180s ledger gap).
+            wallet_overdue = client3.get("/api/v1/wallet", headers=_SAFE_HEADERS).json()
+            assert wallet_overdue["available_balance_seconds"] == 0
+            assert wallet_overdue["active_lots"] == []
+            _assert_wallet_accounting_invariants(
+                engine3,
+                now_utc=clock.current,
+                expected_spendable_balance=0,
+                expected_ledger_balance=180,
+            )
+
+            # Start an interrupted second session to exercise discard_session recovery flow.
+            discard_start = client3.post(
+                "/api/v1/sessions",
+                headers=_mutation_headers(),
+                json={"title": "Accidental Restart Session", "category": "admin"},
+            )
+            assert discard_start.status_code == 201
+            discard_id = discard_start.json()["id"]
+            clock.advance(40)
+
+        # Boot 4: recover interrupted second session to needs_review and resolve with discard_session.
+        clock.advance(15)
+        app4 = main_module.create_app(_make_settings(db_url))
+        with TestClient(app4, base_url="http://127.0.0.1:8000") as client4:
+            engine4 = app4.state.db_engine
+            curr_discard = client4.get("/api/v1/sessions/current", headers=_SAFE_HEADERS).json()
+            assert curr_discard["session"]["id"] == discard_id
+            assert curr_discard["session"]["status"] == "needs_review"
+            assert (
+                curr_discard["session"]["interruption_reason"]
+                == "server_restart_open_segment"
+            )
+
+            snap_before_discard = _snapshot_all_tables(engine4)
+            discard_key = str(uuid4())
+            discard_payload = {
+                "action": "discard_session",
+                "review_note": "Discarded accidental session after restart",
+            }
+            discarded = client4.post(
+                f"/api/v1/sessions/{discard_id}/review",
+                headers=_mutation_headers(idempotency_key=discard_key),
+                json=discard_payload,
+            )
+            assert discarded.status_code == 200
+            discard_body = discarded.json()
+            assert discard_body["focus_session"]["status"] == "cancelled"
+            assert discard_body["focus_session"]["reward_seconds_granted"] == 0
+            assert discard_body["review_audit"]["action"] == "discard_session"
+            assert discard_body["review_audit"]["approved_active_seconds"] == 0
+            assert (
+                discard_body["review_audit"]["review_note"]
+                == "Discarded accidental session after restart"
+            )
+            assert discard_body["reward"] is None
+
+            # Idempotent replay of discard_session returns identical response without extra writes.
+            discard_replay = client4.post(
+                f"/api/v1/sessions/{discard_id}/review",
+                headers=_mutation_headers(idempotency_key=discard_key),
+                json=discard_payload,
+            )
+            assert discard_replay.status_code == 200
+            assert discard_replay.json() == discard_body
+
+            # Confirm persisted review audit and zero wallet/lot additions.
+            detail_discard = client4.get(
+                f"/api/v1/sessions/{discard_id}", headers=_SAFE_HEADERS
+            ).json()
+            assert detail_discard["status"] == "cancelled"
+            assert len(detail_discard["review_audits"]) == 1
+            assert detail_discard["review_audits"][0]["action"] == "discard_session"
+
+            snap_after_discard = _snapshot_all_tables(engine4)
+            assert snap_after_discard["wallet_transactions"] == snap_before_discard["wallet_transactions"]
+            assert snap_after_discard["credit_lots"] == snap_before_discard["credit_lots"]
+            _assert_wallet_accounting_invariants(
+                engine4,
+                now_utc=clock.current,
+                expected_spendable_balance=0,
+                expected_ledger_balance=180,
+            )
 
     def test_wallet_expiry_materialization_and_accounting_reconciliation(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -606,7 +712,11 @@ class TestMilestone2CrossStageIntegration:
                 ).scalar_one()
             assert expire_txs == [-180]
             assert alloc_count == 1
-            _assert_wallet_accounting_invariants(engine, expected_balance=240)
+            _assert_wallet_accounting_invariants(
+                engine,
+                now_utc=clock.current,
+                expected_spendable_balance=240,
+            )
 
     def test_adr010_mutual_exclusion_on_start_and_resume(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -632,12 +742,22 @@ class TestMilestone2CrossStageIntegration:
             assert blocked_start.json()["error"]["code"] == "CONFLICTING_ACTIVE_SESSION"
             assert _snapshot_all_tables(engine) == snap_with_ent
 
-            # Complete entertainment session -> focus start + pause succeeds.
+            # Complete entertainment session and close its open segment -> focus start + pause succeeds.
+            clock.advance(10)
             with immediate_transaction(engine) as db_sess:
                 ent = db_sess.get(EntertainmentSession, ent_id)
                 assert ent is not None
+                open_seg = db_sess.execute(
+                    select(EntertainmentSessionSegment).where(
+                        EntertainmentSessionSegment.entertainment_session_id == ent_id,
+                        EntertainmentSessionSegment.ended_at.is_(None),
+                    )
+                ).scalar_one()
+                open_seg.ended_at = clock.current
+                open_seg.duration_seconds = 10
                 ent.status = "completed"
                 ent.ended_at = clock.current
+                ent.total_active_seconds = 10
 
             started = client.post(
                 "/api/v1/sessions",
