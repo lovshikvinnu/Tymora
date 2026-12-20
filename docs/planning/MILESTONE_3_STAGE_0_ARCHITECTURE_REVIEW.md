@@ -1,0 +1,253 @@
+# Milestone 3 — Stage 0 Architecture Review
+
+> **Status:** Draft — owner decisions required; not an accepted ADR or implementation authorization.  
+> **Baseline:** main at 26d3c332c91103ffa7adf79b2726203ff6e7ac654f5b2198b68e00b1f279eaf1 (2026-12-20).  
+> **Scope:** Product rules, backend accounting, entertainment-session contract, Windows enforcement boundary, security, and Milestone 3 sequencing.  
+> **Change policy:** Existing accepted ADRs and approved v0.1 contracts remain authoritative until the owner approves the decisions in this review.
+
+---
+
+## 1. Executive summary
+
+Tymora's next milestone changes the entertainment model from **manual time accounting** to **controlled, explicitly authorized entertainment**.
+
+The intended product behavior is:
+
+1. Normal entertainment consumes available, unexpired wallet credits.
+2. When authorized entertainment time reaches zero, configured entertainment apps must be blocked by a local Windows enforcement agent.
+3. A user may deliberately request an extension. The extension must show the additional time and resulting debt before the user confirms it.
+4. Debt is created only for extension time actually used after ordinary wallet credits are exhausted. A late stop, agent delay, or enforcement failure must not silently create debt.
+5. Future productive rewards repay existing debt before any remainder is credited to the wallet.
+6. Debt and wallet credits remain separate accounting domains. The wallet never becomes negative.
+
+This is an architecture proposal, not an accepted decision. The owner decisions in §10 must be resolved before changing ADR-005/ADR-007 or authorizing implementation.
+
+## 2. Existing contracts to preserve
+
+Unless explicitly changed by the owner, Milestone 3 preserves:
+
+- **Work → Earn → Enjoy** as the product rule.
+- Default reward ratio: 1 productive minute earns 2 entertainment minutes.
+- Minimum cumulative productive duration: 60 active seconds.
+- Maximum wallet balance: 10,800 seconds (180 minutes).
+- Credit-lot expiry: 172,800 seconds (48 hours).
+- Integer seconds, UTC timestamps, UUIDv4 identifiers.
+- Non-negative wallet balance and the existing wallet transaction sign invariant.
+- FIFO consumption of credit lots, which is still pending under FEAT-005.
+- GET routes remain strictly read-only; expiry materialization remains on write paths.
+- SQLite write operations remain atomic under BEGIN IMMEDIATE; repositories flush but do not commit.
+- Focus and entertainment sessions remain mutually exclusive while both are active, enforced by the backend as specified in ADR-010.
+- The backend remains independent of the monitored Windows laptop. The enforcement agent is a separate client, not backend business logic running inside the server process.
+- No screenshots, keylogging, message inspection, page-content inspection, or other private-content surveillance.
+
+## 3. Current documentation conflict and implementation gap
+
+The current accepted contracts describe a different behavior:
+
+- FR-08 and ADR-007 currently settle at stop by deducting the lesser of elapsed time and available balance, recording the remainder as overdraft_seconds.
+- ADR-007 says that a user who stops late may accumulate overdraft.
+- FEAT-006 currently describes manual start/pause/resume/stop and overdraft settlement.
+- FEAT-103 (Windows app and website blocking) is still deferred to v0.4.
+- API_SPEC.md describes entertainment spending as a single settlement at stop; there is no enforcement lease or explicit extension endpoint.
+- DATABASE.md records overdraft_seconds on entertainment_sessions, but has no extension authorization, debt, or debt-repayment records.
+- SECURITY.md anticipates trusted local agents but says dedicated per-client credentials are still future work. X-Tymora-Request alone is not an agent authentication scheme.
+
+**Important accounting gap:** The present wallet is debited when the entertainment session is stopped. That is sufficient for manual tracking, but it does not tell an enforcement agent how much entertainment time is still authorized while a session is running. Automatic cutoff requires a server-authoritative, renewable entitlement/lease and clearly defined credit-expiry behavior during an active or paused session.
+
+The review therefore proposes a new contract rather than treating automatic app closure as a small addition to the existing stop endpoint.
+
+## 4. Proposed product lifecycle
+
+### 4.1 Normal entertainment
+
+- A session can start only when the backend confirms positive spendable credit and no active focus session.
+- The backend provides the enforcement agent with a bounded authorization for the configured apps.
+- Active entertainment consumes authorized credit time; paused entertainment consumes none.
+- The backend remains authoritative for balances, lot expiry, session state, and time. The agent enforces the authorization locally.
+- When no ordinary credit remains, the agent blocks configured entertainment apps unless a confirmed extension is active.
+
+### 4.2 Explicit extension
+
+Proposed extension flow:
+
+1. The user reaches the ordinary credit limit and the configured app is blocked.
+2. The user opens the Tymora dashboard and requests a specific extension duration.
+3. The dashboard presents the exact added time, maximum resulting debt, and the productive time required to repay it.
+4. The user deliberately confirms. No extension is created by timeout, delayed stop, or an agent retry.
+5. The backend records an immutable extension authorization and issues a bounded agent authorization.
+6. Debt is incurred only for the actual active entertainment seconds used beyond ordinary wallet credit, up to the confirmed extension allowance.
+7. Unused authorized extension time creates no debt.
+8. Any time beyond the explicit extension allowance is an enforcement overrun, not automatic debt. It should be recorded separately for diagnosis and must not silently become a debt obligation.
+
+Example at the default 2:1 reward rate: using 10 minutes of explicitly approved extension creates 600 seconds of entertainment debt, requiring 300 seconds of eligible productive focus time to repay.
+
+### 4.3 Debt repayment
+
+Proposed settlement when a focus session earns a gross reward:
+
+1. Calculate the gross reward using the focus session's assigned reward policy, exactly as today.
+2. Apply the gross reward to outstanding debt, oldest debt first.
+3. Credit only the remaining reward to the wallet, subject to the existing wallet cap.
+4. Record gross reward, debt repaid, wallet amount requested, and wallet amount actually granted distinctly.
+5. Preserve focus_sessions.reward_seconds_granted as the number actually credited to the wallet. Do not silently redefine this existing field.
+
+Debt is measured in entertainment seconds. The 2:1 policy converts productive time into entertainment-seconds of reward before debt repayment; it does not change the unit or sign rules in the wallet ledger.
+
+## 5. Proposed accounting model
+
+Keep the existing wallet ledger separate from debt.
+
+### 5.1 Extension and debt records
+
+Proposed conceptual records:
+
+- **Extension authorization:** immutable record of session, requested/approved seconds, confirmation timestamp, expiry, and idempotency identity.
+- **Debt grant:** immutable debt lot created from the actual authorized extension time used. One grant per consumed extension (or one grant per authorization with a final settled amount).
+- **Debt repayment allocation:** immutable allocation from a completed focus reward to a specific debt grant, including the focus session and seconds repaid.
+
+Outstanding debt is derived from grants minus repayment allocations. It is not stored as a negative wallet balance and does not produce a wallet_transactions row.
+
+This supports an auditable history: which extension created a debt, how much was actually used, and which productive sessions repaid it.
+
+### 5.2 Focus reward settlement
+
+The accounting should distinguish:
+
+| Quantity | Meaning |
+|---|---|
+| gross_reward_seconds | Reward calculator output before debt or wallet-cap handling |
+| debt_repaid_seconds | Portion applied to oldest outstanding debt |
+| wallet_requested_seconds | Gross reward minus debt repayment |
+| reward_seconds_granted | Actual wallet credit after the existing cap is applied |
+| forfeited_seconds | Wallet-requested amount not granted because of the cap |
+
+A dedicated append-only settlement/allocation record is preferable to overloading the wallet ledger. Exact table/column names are intentionally not finalized here.
+
+### 5.3 Debt rules proposed for approval
+
+- Debt is created only from an explicitly confirmed extension actually used.
+- Repayment is oldest-first (FIFO).
+- Debt does not expire. Normal wallet credit lots continue to expire after 48 hours.
+- Debt repayments are not reversed by wallet expiry and do not count toward the wallet cap.
+- If gross reward is smaller than outstanding debt, all gross reward repays debt and no wallet lot is created.
+- If debt is cleared partway through a focus reward, the remainder can be granted to the wallet and is subject to the usual cap.
+
+## 6. Windows enforcement architecture
+
+### 6.1 Responsibilities
+
+**Backend**
+- Owns wallet balances, lot expiry, session state, extension approval, debt creation, debt repayment, and audit history.
+- Issues short-lived, bounded authorizations to the agent.
+- Does not attempt to enumerate or terminate Windows processes itself.
+
+**Windows enforcement agent**
+- Runs on the laptop whose apps are controlled, independently of where the backend is hosted.
+- Enforces only apps explicitly configured by the user.
+- Receives server-authorized time allowances and reports session/enforcement state.
+- Blocks configured apps when the current authorization is exhausted or expires.
+- Does not collect app content, screenshots, keystrokes, messages, or browsing content.
+
+**Dashboard**
+- Starts and manages focus/entertainment sessions.
+- Shows wallet, expiring lots, debt, repayment history, configured apps, and extension confirmation.
+- Does not itself provide enforcement; closing the browser or dashboard must not disable the agent.
+
+### 6.2 Authorization lease proposal
+
+The agent should not infer entitlement from its own local countdown or a browser timer.
+
+Proposed model:
+
+- The backend issues a short-lived authorization lease containing the authorized session/device, allowed app policy, remaining ordinary credit or confirmed extension allowance, server issue time, and hard expiry.
+- The lease is bounded by the current entitlement and a short renewal interval; it cannot create additional credit or approve an extension.
+- The agent renews while connected. The backend validates session state and recalculates the remaining entitlement on every renewal.
+- If the backend cannot be reached, the agent may honor only the remaining portion of the last valid lease. When that lease expires, configured apps are blocked.
+- An extension cannot be approved offline. It must be committed by the backend before a new lease includes extension time.
+- On agent startup/restart, the agent must reconcile with the backend before allowing configured entertainment apps.
+- Exact lease duration, signing/authentication mechanism, heartbeat cadence, and clock-skew tolerance require implementation-level design and security review.
+
+### 6.3 Agent security boundary
+
+- Do not enable trusted local service writes merely by setting X-Tymora-Request.
+- Give each installed agent a distinct credential with an explicit enrollment, storage, revocation, and rotation lifecycle.
+- Keep credentials out of frontend assets and logs. Windows-protected local storage (for example, DPAPI) is a candidate for the local credential.
+- For a future remote Lovshik Hub server, use an authenticated encrypted private-network/TLS connection and device-specific credentials.
+- Run with the least privileges needed. Administrative or kernel-level enforcement is not assumed by this proposal.
+
+### 6.4 Enforcement action and honest limitations
+
+The agent must act only on the user's configured entertainment targets. Proposed default behavior is a graceful close request followed by a lock/blocked state. Force-termination should be opt-in per application because it can cause loss of unsaved work.
+
+A user-space agent is not equivalent to tamper-proof operating-system policy. A user with sufficient privileges may kill or disable it. The product must state whether best-effort user-space enforcement is acceptable for the first Windows release or whether stronger OS policy enforcement is a requirement.
+
+## 7. Credit expiry during an entertainment session — unresolved design point
+
+The existing 48-hour rule says expired lots cannot be consumed, while the current entertainment contract calculates the spend at stop. Automatic cutoff introduces a timing issue: a credit lot could expire while a session is active or paused.
+
+Proposed direction:
+
+- Active seconds consume the oldest eligible, unexpired credit lots.
+- Paused seconds consume nothing.
+- Lot expiry continues on wall-clock time; a lot that expires while the session is paused is unavailable when the session resumes.
+- The backend recalculates entitlement at start, resume, and lease renewal. The agent may enforce only the lease it has received.
+- Session stop performs final reconciliation; it must not retroactively make expired credits spendable.
+
+This likely requires either bounded server-side consumption/heartbeat accounting or a carefully specified reservation model. The choice must be made before implementing FEAT-005/FEAT-006 integration. The existing stop-only settlement cannot, by itself, support accurate automatic cutoff.
+
+## 8. Proposed API surface (names are illustrative)
+
+Existing focus/wallet routes remain. Candidate Milestone 3 additions:
+
+- POST /api/v1/entertainment-sessions/{session_id}/extensions — request and explicitly confirm an extension (or use a two-step request/confirm resource if the review chooses that).
+- GET /api/v1/debt — current outstanding debt and oldest debt lots.
+- GET /api/v1/debt/transactions — immutable debt grants and repayment history.
+- Agent enrollment/authentication routes.
+- Agent lease issuance/renewal and enforcement status reporting routes.
+- Entertainment-session heartbeat or cumulative-active-time report, if the selected accounting model requires it.
+
+Every mutating route needs idempotency and atomic persistence. GET routes remain strictly read-only. Exact schemas, auth scopes, status codes, and names are not yet approved.
+
+## 9. Proposed Milestone 3 sequencing
+
+| Stage | Scope | Exit condition |
+|---|---|---|
+| **3.0 Architecture** | Owner decisions; revised requirements; ADR-005/007 changes; new debt and agent ADRs; schema/API plan; threat model | All product/accounting/security questions approved |
+| **3.1 Wallet FIFO** | Complete FEAT-005 lot allocation and expiry boundaries | Deterministic, tested FIFO spending and read-only balance |
+| **3.2 Debt accounting** | Extension authorization records, debt grants, repayment allocations, debt read APIs, focus reward integration | Explicit extension is auditable; rewards repay debt atomically before wallet grants |
+| **3.3 Entertainment backend** | FEAT-006 lifecycle, active entitlement, lease API, stop reconciliation and enforcement event handling | Backend is authoritative for available time, extension use, and cutoff |
+| **3.4 Windows agent** | Bring the Windows-app subset of FEAT-103 forward; enrollment, leases, app allowlist, lock behavior, recovery | Configured apps block at exhaustion; no extension without server approval |
+| **3.5 Dashboard** | FEAT-007 focus/entertainment UX, app configuration, wallet/debt and extension UX | User can see and operate the complete Work → Earn → Enjoy loop |
+
+Website/browser blocking should remain separate from native Windows-app enforcement until the Windows agent and lease contract are proven. This is a proposed scope boundary, not an approved deferral.
+
+## 10. Owner decision register
+
+The recommendations below are proposals. None is approved merely by appearing in this document.
+
+| ID | Decision required | Recommended default |
+|---|---|---|
+| **M3-Q1** | When does extension debt arise? | Only after ordinary credits reach zero, only after an explicit confirmed extension, and only for actual active seconds used within that authorization. Unused extension time creates no debt. |
+| **M3-Q2** | How is debt repaid and does it expire? | Apply gross focus reward to oldest debt first; debt never expires. Apply the existing wallet cap only to reward remaining after debt repayment. |
+| **M3-Q3** | What happens when credit/extension time runs out? | Block configured apps automatically. Request graceful close first; use a lock/blocked state by default. Force-terminate only when the user explicitly enables it per app. |
+| **M3-Q4** | What happens during backend/network/agent failure? | No new entertainment authorization or extension without backend confirmation. Honor only the last valid bounded lease; block configured apps when it expires. Agent restart requires reconciliation before allowing entertainment. |
+| **M3-Q5** | What is the first enforcement scope? | Windows desktop apps only for Milestone 3. Website/browser blocking follows in a later milestone. No private-content monitoring. |
+| **M3-Q6** | What extension and debt limits apply? | Make both configurable policy values with conservative defaults. Candidate starting limits: 15 minutes per extension and 60 minutes of outstanding debt. Values require owner approval. |
+| **M3-Q7** | How do 48-hour credit lots behave during a session? | Consume eligible lots as active time accrues; expiry continues during pauses; expired lots cannot be used on resume. Implement with backend-authoritative heartbeat/lease accounting rather than stop-only settlement. |
+| **M3-Q8** | Is user-space enforcement sufficient? | Accept a least-privilege Windows agent for the first release, clearly documenting that an administrator can disable it; defer stronger OS-level policy enforcement unless it is a release requirement. |
+
+## 11. Required documentation changes after approval
+
+After the owner resolves §10:
+
+1. Revise docs/planning/REQUIREMENTS.md FR-08 and add explicit extension, debt, agent, and failure-mode requirements.
+2. Revise ADR-005 to define the controlled timed-entertainment model.
+3. Revise ADR-007 to remove implicit late-stop debt and define explicit extension settlement.
+4. Add a debt-accounting ADR covering append-only debt grants and repayment allocations.
+5. Add a Windows enforcement-agent/security ADR covering enrollment, leases, outage behavior, scope, and limitations.
+6. Update docs/api/API_SPEC.md, docs/database/DATABASE.md, docs/architecture/SECURITY.md, FEATURE_BACKLOG.md, test plan, implementation status, and handoff documents consistently.
+7. Only after the architecture is accepted should implementation authorization be requested for Milestone 3.1 onward.
+
+---
+
+**Current decision status:** No new product rule, ADR, schema, API contract, or implementation task has been accepted by this draft. Existing main remains unchanged.
