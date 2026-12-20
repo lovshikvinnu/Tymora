@@ -290,7 +290,7 @@ Application-level append-only audit log recording every immediate policy reassig
 
 ### 3.5 `entertainment_sessions`
 
-Tracks manually controlled timed entertainment sessions (`start`, `pause`, `resume`, `stop`; **no cancel** in v0.1). Only **one non-terminal entertainment session** (`active` or `paused`) may exist at a time ([ADR-007](../adr/ADR-007-entertainment-overdraft-and-session-lifecycle.md)).
+Current v0.1 schema baseline for timed entertainment sessions (`start`, `pause`, `resume`, `stop`; no `cancel`). The Milestone 3 target behavior is defined by ADR-011 and ADR-012; ADR-007 is superseded. Only one non-terminal entertainment session (`active` or `paused`) may exist.
 
 | Column | SQLAlchemy Type | SQLite Type | Constraints | Notes |
 | --- | --- | --- | --- | --- |
@@ -301,8 +301,8 @@ Tracks manually controlled timed entertainment sessions (`start`, `pause`, `resu
 | `started_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 | `paused_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC; populated when paused |
 | `ended_at` | `DateTime(timezone=True)` | `DATETIME` | `NULL` | UTC; populated on `stop` |
-| `total_active_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (total_active_seconds >= 0)` | Actual elapsed active entertainment seconds |
-| `credits_deducted_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (credits_deducted_seconds >= 0)` | Unexpired credits actually deducted on `stop` |
+| `total_active_seconds` | `Integer` | `INTEGER` | `NOT NULL`, `CHECK (total_active_seconds >= 0)` | Cumulative active configured-app seconds reconciled from accepted lease reports in M3 |
+| `credits_deducted_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (credits_deducted_seconds >= 0)` | Cumulative normal wallet credits consumed through reconciled leases |
 | `overdraft_seconds` | `Integer` | `INTEGER` | `NULL`, `CHECK (overdraft_seconds >= 0)` | Legacy v0.1 compatibility column; new M3 sessions set `0`; never used as debt |
 | `created_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
 | `updated_at` | `DateTime(timezone=True)` | `DATETIME` | `NOT NULL` | UTC |
@@ -431,7 +431,7 @@ Stores completed mutation results keyed by `(operation, idempotency_key)`. Repla
 
 ---
 
-## 4. Wallet Ledger, Reward, Expiry & Overdraft Logic
+## 4. Wallet Ledger, Reward, Expiry & Legacy Overdraft History
 
 ### 4.1 Read-Only Balance Calculation (`GET` Paths)
 
@@ -441,10 +441,12 @@ $$\text{available\_balance\_seconds} = \sum_{\substack{\text{status='active'} \\
 
 ### 4.2 Expiry Materialization (Write Paths Only)
 
-At the start of wallet-mutating write transactions inside `BEGIN IMMEDIATE` (`wallet_service.materialize_expired_lots`):
+At the start of v0.1 wallet-mutating write transactions inside `BEGIN IMMEDIATE` (`wallet_service.materialize_expired_lots`). This is the current no-lease behavior; Milestone 3 adds the reservation-aware exception in §5.1:
 1. Select `credit_lots` where `status = 'active'` and `expires_at <= now_utc` (ordered deterministically by `expires_at ASC, created_at ASC, id ASC`).
 2. For each overdue lot with `remaining_seconds > 0`, append `wallet_transactions` (`expire`, `-lot.remaining_seconds`, `created_at = lot.expires_at`), append `wallet_allocations` (`seconds_deducted = lot.remaining_seconds`, `created_at = now_utc`), and set `lot.remaining_seconds = 0`, `lot.status = 'expired'`.
 3. For any zero-remaining active overdue lot (`remaining_seconds == 0`), mark `lot.status = 'expired'` without creating zero-value transactions or allocations.
+
+In Milestone 3, an overdue lot with an unsettled lease reservation must not be expired until the accepted lease report or audited recovery releases/settles that reservation (§5.1).
 
 ### 4.2.1 Accounting Reconciliation Identities
 
