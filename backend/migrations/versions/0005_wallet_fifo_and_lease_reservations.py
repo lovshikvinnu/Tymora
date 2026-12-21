@@ -28,45 +28,220 @@ _SIGN_CONSTRAINT_SQL = (
 )
 
 
-def _ensure_wallet_tx_partial_indexes(*, entertainment_mode: str) -> None:
-    """Ensure SQLite partial unique indexes on wallet_transactions match target state."""
-    bind = op.get_bind()
-    expected = {
-        "uq_wallet_tx_focus_session": ("focus_session_id", "focus_session_id IS NOT NULL"),
+def _normalize_sql_predicate(predicate: str) -> str:
+    """Normalize whitespace and redundant outer parentheses in a SQLite WHERE predicate."""
+    collapsed = " ".join(predicate.strip().rstrip(";").split()).lower()
+    while collapsed.startswith("(") and collapsed.endswith(")"):
+        depth = 0
+        wraps_entire = True
+        for i, ch in enumerate(collapsed):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and i < len(collapsed) - 1:
+                    wraps_entire = False
+                    break
+        if wraps_entire and depth == 0:
+            collapsed = collapsed[1:-1].strip()
+        else:
+            break
+    return collapsed
+
+
+def _extract_where_predicate(index_sql: str | None) -> str | None:
+    """Extract and normalize the WHERE clause after the column list in CREATE INDEX SQL."""
+    if not index_sql:
+        return None
+    open_idx = index_sql.find("(")
+    if open_idx == -1:
+        return None
+    depth = 0
+    close_idx = -1
+    for i in range(open_idx, len(index_sql)):
+        ch = index_sql[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                close_idx = i
+                break
+    if close_idx == -1:
+        return None
+    tail = index_sql[close_idx + 1 :].strip()
+    if not tail.lower().startswith("where"):
+        return None
+    # Ensure keyword boundary after WHERE
+    if len(tail) > 5 and not tail[5].isspace() and tail[5] != "(":
+        return None
+    return _normalize_sql_predicate(tail[5:])
+
+
+def _inspect_sqlite_index(bind: sa.Connection, idx_name: str) -> dict[str, object] | None:
+    """Return full SQLite definition details for idx_name or None if absent."""
+    master_row = bind.execute(
+        sa.text("SELECT tbl_name, sql FROM sqlite_master WHERE type = 'index' AND name = :name"),
+        {"name": idx_name},
+    ).fetchone()
+    if master_row is None:
+        return None
+
+    tbl_name = str(master_row[0])
+    index_sql = str(master_row[1]) if master_row[1] is not None else None
+
+    list_rows = bind.execute(sa.text(f'PRAGMA index_list("{tbl_name}")')).fetchall()
+    is_unique = False
+    is_partial = False
+    origin = None
+    for row in list_rows:
+        if row[1] == idx_name:
+            is_unique = bool(row[2])
+            origin = row[3]
+            is_partial = bool(row[4])
+            break
+
+    info_rows = bind.execute(sa.text(f'PRAGMA index_info("{idx_name}")')).fetchall()
+    ordered_cols = tuple(
+        str(row[2]) if row[2] is not None else ""
+        for row in sorted(info_rows, key=lambda r: int(r[0]))
+    )
+
+    return {
+        "table_name": tbl_name,
+        "sql": index_sql,
+        "unique": is_unique,
+        "partial": is_partial,
+        "origin": origin,
+        "columns": ordered_cols,
+        "normalized_where": _extract_where_predicate(index_sql),
+    }
+
+
+def _wallet_tx_expected_indexes(
+    *, entertainment_mode: str
+) -> dict[str, tuple[tuple[str, ...], bool, str]]:
+    expected: dict[str, tuple[tuple[str, ...], bool, str]] = {
+        "uq_wallet_tx_focus_session": (("focus_session_id",), True, "focus_session_id IS NOT NULL"),
         "uq_wallet_tx_idempotency": (
             ("transaction_type", "idempotency_key"),
+            True,
             "idempotency_key IS NOT NULL",
         ),
     }
     if entertainment_mode == "lease":
         expected["uq_wallet_tx_entertainment_lease"] = (
-            "entertainment_lease_id",
+            ("entertainment_lease_id",),
+            True,
             "entertainment_lease_id IS NOT NULL",
         )
     else:
         expected["uq_wallet_tx_entertainment_session"] = (
-            "entertainment_session_id",
+            ("entertainment_session_id",),
+            True,
             "entertainment_session_id IS NOT NULL",
         )
+    return expected
 
-    for idx_name, (cols, where_clause) in expected.items():
-        existing = bind.execute(
-            sa.text(
-                "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = :name"
-            ),
-            {"name": idx_name},
-        ).scalar_one_or_none()
-        col_list = [cols] if isinstance(cols, str) else list(cols)
-        if existing is None or where_clause.lower() not in existing.lower():
-            if existing is not None:
-                op.drop_index(idx_name, table_name="wallet_transactions")
+
+def _verify_index_spec_matches(
+    bind: sa.Connection,
+    idx_name: str,
+    *,
+    expected_cols: tuple[str, ...],
+    expected_unique: bool,
+    expected_where: str,
+    allow_missing: bool,
+) -> dict[str, object] | None:
+    """Verify an existing index's table, uniqueness, column order, and WHERE predicate."""
+    spec = _inspect_sqlite_index(bind, idx_name)
+    if spec is None:
+        if allow_missing:
+            return None
+        raise RuntimeError(
+            f"Expected partial unique index '{idx_name}' on 'wallet_transactions' is missing."
+        )
+
+    expected_norm_where = _normalize_sql_predicate(expected_where)
+    mismatches: list[str] = []
+    if spec["table_name"] != "wallet_transactions":
+        mismatches.append(f"table={spec['table_name']!r} (expected 'wallet_transactions')")
+    if spec["unique"] != expected_unique:
+        mismatches.append(f"unique={spec['unique']!r} (expected {expected_unique!r})")
+    if spec["columns"] != expected_cols:
+        mismatches.append(f"columns={spec['columns']!r} (expected {expected_cols!r})")
+    if not spec["partial"] or spec["normalized_where"] != expected_norm_where:
+        mismatches.append(
+            f"where={spec['normalized_where']!r} partial={spec['partial']!r} "
+            f"(expected {expected_norm_where!r})"
+        )
+
+    if mismatches:
+        raise RuntimeError(
+            f"Cannot proceed in migration 0005_wallet_fifo_and_lease_reservations: "
+            f"index '{idx_name}' has an unexpected definition ({'; '.join(mismatches)}). "
+            "Refusing to silently accept or blindly replace a mismatched index."
+        )
+    return spec
+
+
+def _preflight_wallet_tx_indexes(bind: sa.Connection, *, source_mode: str) -> None:
+    """Validate pre-existing wallet_transactions partial unique indexes before DDL mutation."""
+    source_expected = _wallet_tx_expected_indexes(entertainment_mode=source_mode)
+    for idx_name, (cols, is_unique, where_clause) in source_expected.items():
+        # All pre-existing source partial indexes present before upgrade/downgrade must match exactly.
+        _verify_index_spec_matches(
+            bind,
+            idx_name,
+            expected_cols=cols,
+            expected_unique=is_unique,
+            expected_where=where_clause,
+            allow_missing=True,
+        )
+
+    forbidden_target_idx = (
+        "uq_wallet_tx_entertainment_lease"
+        if source_mode == "session"
+        else "uq_wallet_tx_entertainment_session"
+    )
+    stale_spec = _inspect_sqlite_index(bind, forbidden_target_idx)
+    if stale_spec is not None:
+        raise RuntimeError(
+            f"Cannot proceed in migration 0005_wallet_fifo_and_lease_reservations: "
+            f"index '{forbidden_target_idx}' already exists on table {stale_spec['table_name']!r}."
+        )
+
+
+def _ensure_wallet_tx_partial_indexes(*, entertainment_mode: str) -> None:
+    """Verify existing or create missing partial unique indexes on wallet_transactions."""
+    bind = op.get_bind()
+    expected = _wallet_tx_expected_indexes(entertainment_mode=entertainment_mode)
+
+    for idx_name, (cols, is_unique, where_clause) in expected.items():
+        spec = _verify_index_spec_matches(
+            bind,
+            idx_name,
+            expected_cols=cols,
+            expected_unique=is_unique,
+            expected_where=where_clause,
+            allow_missing=True,
+        )
+        if spec is None:
             op.create_index(
                 idx_name,
                 "wallet_transactions",
-                col_list,
-                unique=True,
+                list(cols),
+                unique=is_unique,
                 sqlite_where=sa.text(where_clause),
                 postgresql_where=sa.text(where_clause),
+            )
+            _verify_index_spec_matches(
+                bind,
+                idx_name,
+                expected_cols=cols,
+                expected_unique=is_unique,
+                expected_where=where_clause,
+                allow_missing=False,
             )
 
 
@@ -107,6 +282,8 @@ def upgrade() -> None:
             f"credit_lots={invalid_lots}, wallet_allocations={invalid_allocs}). "
             "No historical rows were modified."
         )
+
+    _preflight_wallet_tx_indexes(bind, source_mode="session")
 
     op.create_table(
         "entertainment_session_leases",
@@ -344,6 +521,8 @@ def downgrade() -> None:
             f"reports={report_count}, lease_linked_txs={lease_tx_count}, "
             f"multi_spend_sessions={multi_spend_sessions}). Refusing destructive downgrade."
         )
+
+    _preflight_wallet_tx_indexes(bind, source_mode="lease")
 
     op.drop_table("entertainment_lease_reports")
 

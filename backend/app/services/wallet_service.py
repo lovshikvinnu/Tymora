@@ -517,6 +517,16 @@ def _build_reservation_slices(
     return tuple(slices)
 
 
+def _resolve_trusted_lease_issuance_time() -> datetime:
+    """Resolve the authoritative server UTC timestamp for issuing a credit lease.
+
+    Production callers cannot pass an issuance timestamp. Tests override module-level
+    ``wallet_service.utc_now`` (for example via ``monkeypatch.setattr``) to inject a
+    deterministic clock through this internal seam.
+    """
+    return ensure_utc(utc_now())
+
+
 def reserve_credits_for_lease_in_tx(
     session: Session,
     *,
@@ -524,11 +534,16 @@ def reserve_credits_for_lease_in_tx(
     sequence_number: int,
     requested_seconds: int,
     idempotency_key: str,
-    issued_at: datetime | None = None,
-    lease_expires_at: datetime | None = None,
     max_lease_seconds: int = DEFAULT_MAX_LEASE_SECONDS,
 ) -> LeaseReservationResult:
-    """Atomically reserve FIFO unexpired spendable credits for a new wallet lease."""
+    """Atomically reserve FIFO unexpired spendable credits for a new wallet lease.
+
+    Uses the server-trusted issuance clock resolved via
+    ``_resolve_trusted_lease_issuance_time()`` consistently for overdue expiry
+    materialization, eligible lot selection, earliest-lot-expiry boundary rejection,
+    lease ``issued_at`` / ``expires_at`` derivation, and reservation creation.
+    Callers cannot supply a custom issuance or expiry timestamp.
+    """
     validated_session_id = _validate_uuidv4(
         entertainment_session_id, field_name="entertainment_session_id"
     )
@@ -546,18 +561,8 @@ def reserve_credits_for_lease_in_tx(
     )
     normalized_key = validate_idempotency_key(idempotency_key)
 
-    resolved_issued_at = ensure_utc(issued_at) if issued_at is not None else utc_now()
-    resolved_expires_at = (
-        ensure_utc(lease_expires_at)
-        if lease_expires_at is not None
-        else resolved_issued_at + timedelta(seconds=validated_requested)
-    )
-    if resolved_expires_at <= resolved_issued_at:
-        raise ValidationError("lease_expires_at must be strictly after issued_at.")
-    if resolved_expires_at - resolved_issued_at < timedelta(seconds=validated_requested):
-        raise ValidationError(
-            "lease_expires_at window cannot be shorter than requested_seconds."
-        )
+    resolved_issued_at = _resolve_trusted_lease_issuance_time()
+    resolved_expires_at = resolved_issued_at + timedelta(seconds=validated_requested)
 
     ent_session = wallet_repository.get_entertainment_session_by_id(
         session, validated_session_id
@@ -578,8 +583,6 @@ def reserve_credits_for_lease_in_tx(
             and existing_by_key.sequence_number == validated_seq
             and existing_by_key.authorized_seconds == validated_requested
         )
-        if lease_expires_at is not None and coerce_utc(existing_by_key.expires_at) != resolved_expires_at:
-            same_target = False
         if not same_target:
             raise ConflictError(
                 code="IDEMPOTENCY_KEY_CONFLICT",
@@ -744,11 +747,13 @@ def reserve_credits_for_lease(
     sequence_number: int,
     requested_seconds: int,
     idempotency_key: str,
-    issued_at: datetime | None = None,
-    lease_expires_at: datetime | None = None,
     max_lease_seconds: int = DEFAULT_MAX_LEASE_SECONDS,
 ) -> LeaseReservationResult:
-    """Atomically reserve credits for a new lease inside BEGIN IMMEDIATE."""
+    """Atomically reserve credits for a new lease inside BEGIN IMMEDIATE.
+
+    Issuance and expiry timestamps are resolved exclusively from the trusted
+    server UTC clock inside the write transaction.
+    """
     validated_session_id = _validate_uuidv4(
         entertainment_session_id, field_name="entertainment_session_id"
     )
@@ -759,8 +764,6 @@ def reserve_credits_for_lease(
             sequence_number=sequence_number,
             requested_seconds=requested_seconds,
             idempotency_key=idempotency_key,
-            issued_at=issued_at,
-            lease_expires_at=lease_expires_at,
             max_lease_seconds=max_lease_seconds,
         )
 

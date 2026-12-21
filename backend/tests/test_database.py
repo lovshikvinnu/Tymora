@@ -2106,3 +2106,110 @@ class TestDatabaseInfrastructureAndMigrations:
         generated_sql = output_buf.getvalue()
         assert "entertainment_session_leases" not in generated_sql
         assert "version_num='0005_wallet_fifo_and_lease_reservations'" not in generated_sql
+
+    def test_migration_0005_rejects_mismatched_partial_indexes_on_upgrade_and_downgrade(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Case 1: Wrong indexed column with expected index name & WHERE substring fails safely on upgrade.
+        db_cols = tmp_path / "bad_idx_cols.db"
+        cfg_cols, url_cols = _make_alembic_config(db_cols)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", url_cols)
+        command.upgrade(cfg_cols, "0004_focus_persisted_duration_bounds")
+        eng_cols = build_engine(url_cols)
+        with eng_cols.begin() as conn:
+            conn.execute(text("DROP INDEX uq_wallet_tx_focus_session"))
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX uq_wallet_tx_focus_session "
+                    "ON wallet_transactions (policy_id) "
+                    "WHERE focus_session_id IS NOT NULL"
+                )
+            )
+        eng_cols.dispose()
+
+        with pytest.raises(RuntimeError, match="uq_wallet_tx_focus_session.*columns="):
+            command.upgrade(cfg_cols, "head")
+
+        check_cols = build_engine(url_cols)
+        with check_cols.connect() as conn:
+            assert (
+                MigrationContext.configure(conn).get_current_revision()
+                == "0004_focus_persisted_duration_bounds"
+            )
+            assert (
+                conn.execute(
+                    text(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name='entertainment_session_leases'"
+                    )
+                ).scalar_one_or_none()
+                is None
+            )
+        check_cols.dispose()
+
+        # Case 2: Non-unique index with expected name & columns fails safely on upgrade.
+        db_nonuniq = tmp_path / "bad_idx_nonuniq.db"
+        cfg_nonuniq, url_nonuniq = _make_alembic_config(db_nonuniq)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", url_nonuniq)
+        command.upgrade(cfg_nonuniq, "0004_focus_persisted_duration_bounds")
+        eng_nonuniq = build_engine(url_nonuniq)
+        with eng_nonuniq.begin() as conn:
+            conn.execute(text("DROP INDEX uq_wallet_tx_focus_session"))
+            conn.execute(
+                text(
+                    "CREATE INDEX uq_wallet_tx_focus_session "
+                    "ON wallet_transactions (focus_session_id) "
+                    "WHERE focus_session_id IS NOT NULL"
+                )
+            )
+        eng_nonuniq.dispose()
+
+        with pytest.raises(RuntimeError, match="uq_wallet_tx_focus_session.*unique="):
+            command.upgrade(cfg_nonuniq, "head")
+
+        # Case 3: Swapped column order on composite uq_wallet_tx_idempotency fails safely on upgrade.
+        db_order = tmp_path / "bad_idx_order.db"
+        cfg_order, url_order = _make_alembic_config(db_order)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", url_order)
+        command.upgrade(cfg_order, "0004_focus_persisted_duration_bounds")
+        eng_order = build_engine(url_order)
+        with eng_order.begin() as conn:
+            conn.execute(text("DROP INDEX uq_wallet_tx_idempotency"))
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX uq_wallet_tx_idempotency "
+                    "ON wallet_transactions (idempotency_key, transaction_type) "
+                    "WHERE idempotency_key IS NOT NULL"
+                )
+            )
+        eng_order.dispose()
+
+        with pytest.raises(RuntimeError, match="uq_wallet_tx_idempotency.*columns="):
+            command.upgrade(cfg_order, "head")
+
+        # Case 4: Extra predicate condition on uq_wallet_tx_entertainment_lease fails safely on downgrade.
+        db_down = tmp_path / "bad_idx_downgrade.db"
+        cfg_down, url_down = _make_alembic_config(db_down)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", url_down)
+        command.upgrade(cfg_down, "head")
+        eng_down = build_engine(url_down)
+        with eng_down.begin() as conn:
+            conn.execute(text("DROP INDEX uq_wallet_tx_entertainment_lease"))
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX uq_wallet_tx_entertainment_lease "
+                    "ON wallet_transactions (entertainment_lease_id) "
+                    "WHERE entertainment_lease_id IS NOT NULL AND 1 = 1"
+                )
+            )
+        eng_down.dispose()
+
+        with pytest.raises(RuntimeError, match="uq_wallet_tx_entertainment_lease.*where="):
+            command.downgrade(cfg_down, "-1")
+
+        check_down = build_engine(url_down)
+        with check_down.connect() as conn:
+            assert (
+                MigrationContext.configure(conn).get_current_revision()
+                == "0005_wallet_fifo_and_lease_reservations"
+            )
+        check_down.dispose()

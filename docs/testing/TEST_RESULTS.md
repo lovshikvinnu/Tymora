@@ -4,6 +4,34 @@
 
 ---
 
+## Run #18 — PR #12 Review Corrections Verification (`2026-12-21`, Local)
+
+- **Branch / Interpreter:** `m3/stage-3-1-wallet-fifo-reservations` (from `main` at `0da86a59a0280d90790ca26d7e1322fedde0fd2c16523032416a3e474ea748c5`) · Python `3.12.13` (`.venv`) · **Execution Environment:** Local only (no GitHub Actions CI checks configured on repository; only Markdown documentation and `graphify-out/` were updated afterward).
+- **Commands Executed:**
+  ```powershell
+  Set-Location backend
+  ..\.venv\Scripts\pytest.exe -v tests/test_wallet_fifo_reservations.py tests/test_wallet.py tests/test_database.py
+  ..\.venv\Scripts\pytest.exe -v
+  ..\.venv\Scripts\pip.exe check
+  # Temporary SQLite DB online Alembic upgrade/check/downgrade/re-upgrade & pragma check (cleaned up afterward):
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe downgrade -1
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe downgrade base
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ```
+- **Outcome:**
+  - Focused reservation, wallet, and migration suites (`tests/test_wallet_fifo_reservations.py`, `tests/test_wallet.py`, `tests/test_database.py`): **68 passed, 0 failed** (`141` expected non-blocking warnings) in `34.69s`.
+  - Complete backend suite (`pytest -v`): **262 passed, 0 failed** (`305` expected non-blocking warnings) in `68.00s` (`test_core`: 36, `test_database`: 24, `test_focus_sessions`: 29, `test_idempotency`: 16, `test_lifespan_and_dependencies`: 11, `test_milestone2_integration`: 6, `test_policy`: 34, `test_reward_engine`: 40, `test_security`: 22, `test_wallet`: 32, `test_wallet_fifo_reservations`: 12).
+  - `..\.venv\Scripts\pip.exe check` → `No broken requirements found.` (`exit 0`).
+  - Temporary SQLite DB Alembic lifecycle (`upgrade head` → `check` → `downgrade -1` → `upgrade head` → `check` → `downgrade base` → `upgrade head` → `check`) → `No new upgrade operations detected.` (`exit 0`).
+  - SQLite runtime pragma & FK integrity check on migrated temporary DB → `journal_mode= wal`, `foreign_keys= 1`, `fk_check= []` (`exit 0`).
+
+---
+
 ## Run #17 — Milestone 3 Stage 3.1 Implementation & Full Regression Verification (`2026-12-21`, Local)
 
 - **Branch / Interpreter:** `m3/stage-3-1-wallet-fifo-reservations` (from `main` at `0da86a59a0280d90790ca26d7e1322fedde0fd2c16523032416a3e474ea748c5`) · Python `3.12.13` (`.venv`) · **Execution Environment:** Local only (no GitHub Actions CI checks configured on repository; only Markdown documentation and `graphify-out/` were updated afterward).

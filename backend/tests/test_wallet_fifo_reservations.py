@@ -103,7 +103,9 @@ def _snapshot_all_wallet_and_lease_tables(engine: Engine) -> dict[str, list[tupl
 
 
 class TestFIFOSpendingAndDeterministicTieBreaking:
-    def test_multi_lot_fifo_partial_consumption_and_depletion(self, tmp_path: Path) -> None:
+    def test_multi_lot_fifo_partial_consumption_and_depletion(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         db_url = _setup_migrated_db(tmp_path)
         engine = build_engine(db_url)
         try:
@@ -127,13 +129,13 @@ class TestFIFOSpendingAndDeterministicTieBreaking:
             )
 
             reserve_t = t0 + timedelta(hours=3)
+            monkeypatch.setattr(wallet_service, "utc_now", lambda: reserve_t)
             res_result = wallet_service.reserve_credits_for_lease(
                 engine,
                 entertainment_session_id=ent_id,
                 sequence_number=1,
                 requested_seconds=25,
                 idempotency_key=str(uuid4()),
-                issued_at=reserve_t,
             )
             assert res_result.authorized_seconds == 25
             assert [s.credit_lot_id for s in res_result.reservations] == [
@@ -201,7 +203,9 @@ class TestFIFOSpendingAndDeterministicTieBreaking:
         finally:
             engine.dispose()
 
-    def test_deterministic_fifo_tie_breaking_by_created_at_and_uuid(self, tmp_path: Path) -> None:
+    def test_deterministic_fifo_tie_breaking_by_created_at_and_uuid(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         db_url = _setup_migrated_db(tmp_path, "tiebreak.db")
         engine = build_engine(db_url)
         try:
@@ -246,13 +250,13 @@ class TestFIFOSpendingAndDeterministicTieBreaking:
                         )
                     )
 
+            monkeypatch.setattr(wallet_service, "utc_now", lambda: t0 + timedelta(hours=1))
             res = wallet_service.reserve_credits_for_lease(
                 engine,
                 entertainment_session_id=ent_id,
                 sequence_number=1,
                 requested_seconds=25,
                 idempotency_key=str(uuid4()),
-                issued_at=t0 + timedelta(hours=1),
             )
             # Same expires_at: earliest created_at comes first, then UUID ASC (low_lot_id before high_lot_id)
             assert [s.credit_lot_id for s in res.reservations] == [
@@ -265,7 +269,7 @@ class TestFIFOSpendingAndDeterministicTieBreaking:
             engine.dispose()
 
     def test_exact_expiry_boundary_and_lease_crossing_lot_expiry_rejected_without_clamping(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         db_url = _setup_migrated_db(tmp_path, "expiry_bounds.db")
         engine = build_engine(db_url)
@@ -284,6 +288,7 @@ class TestFIFOSpendingAndDeterministicTieBreaking:
 
             # Request 30s at 20s before lot expiry: MUST BE REJECTED, never silently clamped to 20s.
             t_twenty_left = lot_expiry - timedelta(seconds=20)
+            monkeypatch.setattr(wallet_service, "utc_now", lambda: t_twenty_left)
             with pytest.raises(ConflictError) as exc_info:
                 wallet_service.reserve_credits_for_lease(
                     engine,
@@ -291,7 +296,6 @@ class TestFIFOSpendingAndDeterministicTieBreaking:
                     sequence_number=1,
                     requested_seconds=30,
                     idempotency_key=str(uuid4()),
-                    issued_at=t_twenty_left,
                 )
             assert exc_info.value.code == "INSUFFICIENT_CREDITS"
 
@@ -306,7 +310,6 @@ class TestFIFOSpendingAndDeterministicTieBreaking:
                 sequence_number=1,
                 requested_seconds=20,
                 idempotency_key=str(uuid4()),
-                issued_at=t_twenty_left,
             )
             assert ok_res.authorized_seconds == 20
             assert ok_res.expires_at == lot_expiry
@@ -314,6 +317,7 @@ class TestFIFOSpendingAndDeterministicTieBreaking:
             # Exact lot expiry boundary (now == expires_at): cannot reserve against expired lot.
             with immediate_transaction(engine) as session:
                 ent2_id = _seed_entertainment_session(session).id
+            monkeypatch.setattr(wallet_service, "utc_now", lambda: lot_expiry)
             with pytest.raises(ConflictError) as exc_exact:
                 wallet_service.reserve_credits_for_lease(
                     engine,
@@ -321,16 +325,111 @@ class TestFIFOSpendingAndDeterministicTieBreaking:
                     sequence_number=1,
                     requested_seconds=10,
                     idempotency_key=str(uuid4()),
-                    issued_at=lot_expiry,
                 )
             assert exc_exact.value.code == "INSUFFICIENT_CREDITS"
+        finally:
+            engine.dispose()
+
+    def test_expired_lot_cannot_be_reserved_via_backdated_timestamp_and_uses_single_trusted_clock(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_url = _setup_migrated_db(tmp_path, "trusted_clock.db")
+        engine = build_engine(db_url)
+        try:
+            policy_id = policy_service.initialize_default_policy(engine)
+            t0 = datetime(2026, 12, 20, 8, 0, 0, tzinfo=timezone.utc)
+            with immediate_transaction(engine) as session:
+                fs1 = _seed_focus_session(session, policy_id=policy_id).id
+                fs2 = _seed_focus_session(session, policy_id=policy_id).id
+                ent1 = _seed_entertainment_session(session, label="BackdateAttempt").id
+                ent2 = _seed_entertainment_session(session, label="SingleClockAttempt").id
+
+            # Earn Lot 1 (100s, expires t0 + 48h)
+            lot1 = wallet_service.earn_credits(
+                engine, fs1, policy_id, 100, str(uuid4()), now_utc=t0
+            )
+            assert lot1.expires_at is not None
+
+            # Real server clock advances past lot1 expiry: caller cannot supply historical issued_at.
+            after_expiry = lot1.expires_at + timedelta(minutes=5)
+            monkeypatch.setattr(wallet_service, "utc_now", lambda: after_expiry)
+
+            with pytest.raises(TypeError):
+                wallet_service.reserve_credits_for_lease(  # type: ignore[call-arg]
+                    engine,
+                    entertainment_session_id=ent1,
+                    sequence_number=1,
+                    requested_seconds=30,
+                    idempotency_key=str(uuid4()),
+                    issued_at=t0 + timedelta(hours=1),
+                )
+
+            with pytest.raises(TypeError):
+                with immediate_transaction(engine) as session:
+                    wallet_service.reserve_credits_for_lease_in_tx(  # type: ignore[call-arg]
+                        session,
+                        entertainment_session_id=ent1,
+                        sequence_number=1,
+                        requested_seconds=30,
+                        idempotency_key=str(uuid4()),
+                        issued_at=t0 + timedelta(hours=1),
+                    )
+
+            # At real server time (after_expiry), reserving fails cleanly with INSUFFICIENT_CREDITS.
+            with pytest.raises(ConflictError) as exc_expired:
+                wallet_service.reserve_credits_for_lease(
+                    engine,
+                    entertainment_session_id=ent1,
+                    sequence_number=1,
+                    requested_seconds=30,
+                    idempotency_key=str(uuid4()),
+                )
+            assert exc_expired.value.code == "INSUFFICIENT_CREDITS"
+
+            with create_session_factory(engine)() as ro:
+                assert ro.execute(select(EntertainmentSessionLease)).scalars().all() == []
+                assert ro.execute(select(CreditLotReservation)).scalars().all() == []
+
+            # Earn Lot 2 at after_expiry + 10s, then prove single utc_now() read is reused identically
+            # across expiry materialization, eligibility check, lease creation, and reservation row.
+            base_clock = after_expiry + timedelta(seconds=10)
+            wallet_service.earn_credits(
+                engine, fs2, policy_id, 60, str(uuid4()), now_utc=base_clock
+            )
+            clock_calls = 0
+
+            def _ticking_clock() -> datetime:
+                nonlocal clock_calls
+                ts = base_clock + timedelta(seconds=5 + clock_calls * 100)
+                clock_calls += 1
+                return ts
+
+            monkeypatch.setattr(wallet_service, "utc_now", _ticking_clock)
+            res = wallet_service.reserve_credits_for_lease(
+                engine,
+                entertainment_session_id=ent2,
+                sequence_number=1,
+                requested_seconds=20,
+                idempotency_key=str(uuid4()),
+            )
+            assert clock_calls == 1
+            expected_ts = base_clock + timedelta(seconds=5)
+            assert res.issued_at == expected_ts
+            assert res.expires_at == expected_ts + timedelta(seconds=20)
+            with create_session_factory(engine)() as ro:
+                db_lease = ro.get(EntertainmentSessionLease, res.lease_id)
+                db_res = ro.get(CreditLotReservation, res.reservations[0].reservation_id)
+                assert db_lease is not None and db_res is not None
+                assert db_lease.issued_at.replace(tzinfo=timezone.utc) == expected_ts
+                assert db_lease.expires_at.replace(tzinfo=timezone.utc) == expected_ts + timedelta(seconds=20)
+                assert db_res.created_at.replace(tzinfo=timezone.utc) == expected_ts
         finally:
             engine.dispose()
 
 
 class TestReservationsConcurrencyAndIdempotency:
     def test_reservation_exclusivity_concurrency_and_multi_lease_spend_per_session(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         db_url = _setup_migrated_db(tmp_path, "concurrent_res.db")
         engine = build_engine(db_url)
@@ -343,6 +442,7 @@ class TestReservationsConcurrencyAndIdempotency:
 
             wallet_service.earn_credits(engine, fs_id, policy_id, 40, str(uuid4()), now_utc=t0)
 
+            monkeypatch.setattr(wallet_service, "utc_now", lambda: t0 + timedelta(seconds=10))
             barrier = threading.Barrier(4)
             results: list[tuple[str, object]] = []
             lock = threading.Lock()
@@ -356,7 +456,6 @@ class TestReservationsConcurrencyAndIdempotency:
                         sequence_number=1,
                         requested_seconds=30,
                         idempotency_key=str(uuid4()),
-                        issued_at=t0 + timedelta(seconds=10),
                     )
                     with lock:
                         results.append(("ok", res))
@@ -405,13 +504,13 @@ class TestReservationsConcurrencyAndIdempotency:
             assert {r.available_balance_seconds for r in settle_results} == {15}
 
             # Same entertainment session can now obtain lease #2 and produce a 2nd spend transaction.
+            monkeypatch.setattr(wallet_service, "utc_now", lambda: t0 + timedelta(seconds=41))
             lease2 = wallet_service.reserve_credits_for_lease(
                 engine,
                 entertainment_session_id=winner.entertainment_session_id,
                 sequence_number=2,
                 requested_seconds=15,
                 idempotency_key=str(uuid4()),
-                issued_at=t0 + timedelta(seconds=41),
             )
             settle2 = wallet_service.settle_lease_reservation(
                 engine,
@@ -435,7 +534,7 @@ class TestReservationsConcurrencyAndIdempotency:
             engine.dispose()
 
     def test_reservation_and_zero_use_settlement_idempotency_conflicts_and_rollback(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         db_url = _setup_migrated_db(tmp_path, "idem_zero.db")
         engine = build_engine(db_url)
@@ -448,6 +547,7 @@ class TestReservationsConcurrencyAndIdempotency:
 
             wallet_service.earn_credits(engine, fs_id, policy_id, 100, str(uuid4()), now_utc=t0)
 
+            monkeypatch.setattr(wallet_service, "utc_now", lambda: t0)
             res_key = str(uuid4())
             first_res = wallet_service.reserve_credits_for_lease(
                 engine,
@@ -455,7 +555,6 @@ class TestReservationsConcurrencyAndIdempotency:
                 sequence_number=1,
                 requested_seconds=30,
                 idempotency_key=res_key,
-                issued_at=t0,
             )
             assert first_res.replayed is False
 
@@ -466,7 +565,6 @@ class TestReservationsConcurrencyAndIdempotency:
                 sequence_number=1,
                 requested_seconds=30,
                 idempotency_key=res_key,
-                issued_at=t0,
             )
             assert replay_res.replayed is True
             assert replay_res.lease_id == first_res.lease_id
@@ -479,7 +577,6 @@ class TestReservationsConcurrencyAndIdempotency:
                     sequence_number=1,
                     requested_seconds=20,
                     idempotency_key=res_key,
-                    issued_at=t0,
                 )
             assert res_conflict.value.code == "IDEMPOTENCY_KEY_CONFLICT"
 
@@ -580,7 +677,12 @@ class TestReservationsConcurrencyAndIdempotency:
 
 class TestOverdueReservationsAndWalletCapHeadroom:
     def _seed_overdue_partial_reservation(
-        self, engine: Engine, *, initial_seconds: int = 100, reserved_seconds: int = 30
+        self,
+        engine: Engine,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        initial_seconds: int = 100,
+        reserved_seconds: int = 30,
     ) -> tuple[UUID, UUID, UUID, datetime, datetime]:
         policy_id = policy_service.initialize_default_policy(engine)
         t0 = datetime(2026, 12, 20, 8, 0, 0, tzinfo=timezone.utc)
@@ -593,13 +695,13 @@ class TestOverdueReservationsAndWalletCapHeadroom:
         )
         lot_expiry = earned.expires_at
         assert lot_expiry is not None
+        monkeypatch.setattr(wallet_service, "utc_now", lambda: lot_expiry - timedelta(seconds=35))
         res = wallet_service.reserve_credits_for_lease(
             engine,
             entertainment_session_id=ent_id,
             sequence_number=1,
             requested_seconds=reserved_seconds,
             idempotency_key=str(uuid4()),
-            issued_at=lot_expiry - timedelta(seconds=35),
         )
         overdue_now = lot_expiry + timedelta(seconds=10)
         return res.lease_id, earned.credit_lot_id, ent_id, lot_expiry, overdue_now
@@ -615,6 +717,7 @@ class TestOverdueReservationsAndWalletCapHeadroom:
     def test_overdue_partially_reserved_lot_cases_1_to_3(
         self,
         tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
         reported_seconds: int,
         expected_spend: int,
         expected_release: int,
@@ -623,7 +726,9 @@ class TestOverdueReservationsAndWalletCapHeadroom:
         db_url = _setup_migrated_db(tmp_path, f"overdue_{reported_seconds}.db")
         engine = build_engine(db_url)
         try:
-            lease_id, lot_id, _, _, overdue_now = self._seed_overdue_partial_reservation(engine)
+            lease_id, lot_id, _, _, overdue_now = self._seed_overdue_partial_reservation(
+                engine, monkeypatch
+            )
 
             # Before settlement: 30s active_reserved, 70s overdue_unreserved, 0s spendable.
             # Direct materialization must not expire the unsettled lot while reservation is active.
@@ -681,12 +786,14 @@ class TestOverdueReservationsAndWalletCapHeadroom:
             engine.dispose()
 
     def test_case_4_unsettled_missing_fails_closed_until_late_valid_report(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         db_url = _setup_migrated_db(tmp_path, "missing_late.db")
         engine = build_engine(db_url)
         try:
-            lease_id, lot_id, ent_id, _, overdue_now = self._seed_overdue_partial_reservation(engine)
+            lease_id, lot_id, ent_id, _, overdue_now = self._seed_overdue_partial_reservation(
+                engine, monkeypatch
+            )
 
             missing_lease = wallet_service.mark_lease_unsettled_missing(
                 engine, lease_id=lease_id, now_utc=overdue_now
@@ -694,6 +801,7 @@ class TestOverdueReservationsAndWalletCapHeadroom:
             assert missing_lease.status == "unsettled_missing"
 
             # New reservation for the session fails closed while lease is unsettled_missing.
+            monkeypatch.setattr(wallet_service, "utc_now", lambda: overdue_now)
             with pytest.raises(ConflictError) as exc_info:
                 wallet_service.reserve_credits_for_lease(
                     engine,
@@ -701,7 +809,6 @@ class TestOverdueReservationsAndWalletCapHeadroom:
                     sequence_number=2,
                     requested_seconds=10,
                     idempotency_key=str(uuid4()),
-                    issued_at=overdue_now,
                 )
             assert exc_info.value.code == "LEASE_UNRECONCILED"
 
@@ -733,7 +840,7 @@ class TestOverdueReservationsAndWalletCapHeadroom:
             engine.dispose()
 
     def test_cap_headroom_uses_s_plus_a_plus_o_unreserved_and_blocks_artificial_headroom(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         db_url = _setup_migrated_db(tmp_path, "cap_headroom.db")
         engine = build_engine(db_url)
@@ -758,13 +865,13 @@ class TestOverdueReservationsAndWalletCapHeadroom:
             # Reserve 30s from earliest-expiring Lot B, then let Lot B go overdue (30s reserved, 70s overdue_unreserved).
             lot_b_expiry = lot_b.expires_at
             assert lot_b_expiry is not None
+            monkeypatch.setattr(wallet_service, "utc_now", lambda: lot_b_expiry - timedelta(seconds=35))
             lease = wallet_service.reserve_credits_for_lease(
                 engine,
                 entertainment_session_id=ent_id,
                 sequence_number=1,
                 requested_seconds=30,
                 idempotency_key=str(uuid4()),
-                issued_at=lot_b_expiry - timedelta(seconds=35),
             )
             overdue_now = lot_b_expiry + timedelta(seconds=10)
 
@@ -844,22 +951,22 @@ class TestOverdueReservationsAndWalletCapHeadroom:
             lot2 = wallet_service.earn_credits(
                 engine, fs2, policy_id, 200, str(uuid4()), now_utc=t0 + timedelta(hours=2)
             )
+            monkeypatch.setattr(wallet_service, "utc_now", lambda: lot1.expires_at - timedelta(seconds=20))
             wallet_service.reserve_credits_for_lease(
                 engine,
                 entertainment_session_id=ent1,
                 sequence_number=1,
                 requested_seconds=15,
                 idempotency_key=str(uuid4()),
-                issued_at=lot1.expires_at - timedelta(seconds=20),
             )
             t_check = lot1.expires_at + timedelta(seconds=10)
+            monkeypatch.setattr(wallet_service, "utc_now", lambda: t_check)
             wallet_service.reserve_credits_for_lease(
                 engine,
                 entertainment_session_id=ent2,
                 sequence_number=1,
                 requested_seconds=25,
                 idempotency_key=str(uuid4()),
-                issued_at=t_check,
             )
             snapshot_before = _snapshot_all_wallet_and_lease_tables(engine)
         finally:
