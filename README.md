@@ -8,7 +8,7 @@ Tymora is a personal time-intelligence and productivity reward system. Users ear
 
 ## Current Status
 
-**Phase:** Tymora `v0.1` — **Milestone 2 Complete & Merged** (Stages 1–6, `245` passing backend tests); **Milestone 3 Stage 0 Architecture Accepted** (`ADR-011`–`ADR-013`, awaiting implementation authorization)
+**Phase:** Tymora `v0.1` — **Milestone 2 Complete & Merged** (Stages 1–6, `245` passing backend tests); **Milestone 3 Stage 0 Architecture Accepted (2026-12-20)** (`ADR-011`–`ADR-013`); **Stage 3.1 Authorized (2026-12-21)** to begin once PR `#11` merges (no Milestone 3 code implemented yet)
 
 - Approved architecture decisions: [docs/adr/README.md](docs/adr/README.md) (`ADR-001`–`ADR-013`; `ADR-005` and `ADR-007` superseded by `ADR-011`/`ADR-012`)
 - Implementation status & active handoff:
@@ -47,7 +47,7 @@ See [docs/engineering/DEVELOPMENT_SETUP.md](docs/engineering/DEVELOPMENT_SETUP.m
 
 ```powershell
 Copy-Item .env.example .env
-py -V:Astral/CPython3.12.13 -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r backend\requirements-dev.txt
 cd backend

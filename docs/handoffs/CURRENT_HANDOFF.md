@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
-**Handoff Date:** 2026-12-20  
-**Current Development Phase:** Tymora — **Milestone 2 Complete; Milestone 3 Stage 0 architecture accepted (PR `#11` draft); implementation not started or authorized**  
+**Handoff Date:** 2026-12-21  
+**Current Development Phase:** Tymora — **Milestone 2 Complete; Milestone 3 Stage 0 architecture accepted (2026-12-20, PR `#11` draft); Milestone 3 implementation authorized (2026-12-21) — Stage 3.1 begins after PR `#11` merges; no Milestone 3 code implemented yet**  
 **Latest Implementation Commit:** `dd6355fc88ddc7703eaee49581aa86d22c387a008c3d81ba75760483fd9eeb57` (Stage 6 PR `#9` merged; subsequent closeout is documentation-only)  
 **Active Development Branch:** `docs/009-milestone3-stage0-architecture-review` — documentation-only draft PR #11; no implementation branch is active.  
-**Authorization Boundary:** Milestone 2 Stages 1–6 are merged. Milestone 3 Stage 0 architecture decisions are owner-approved and recorded in ADR-011–013 on the PR #11 branch. Milestone 3 implementation remains a separate authorization gate.
+**Authorization Boundary:** Milestone 2 Stages 1–6 are merged. Milestone 3 Stage 0 architecture decisions (`ADR-011`–`ADR-013`) were accepted on **2026-12-20**, and owner implementation authorization was given on **2026-12-21**. PR #11 is documentation-only and must still be merged into `main` before coding begins. **Stage 3.1** is authorized to begin after PR #11 merges; **Stages 3.2 onwards** remain subject to stage-by-stage review and authorization.
 
 ---
 
@@ -50,9 +50,9 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 ---
 
-## 5. Next Step — Implementation Authorization Pending
+## 5. Next Step — Merge PR #11, Then Begin Authorized Stage 3.1
 
-**Next Step:** Prepare Milestone 3 implementation plans from the accepted Stage 0 architecture: Stage 3.1 wallet FIFO/reservations; Stage 3.2 debt accounting; Stage 3.3 entertainment leases; Stage 3.4 Windows agent; Stage 3.5 dashboard. Stage 0 is accepted, but implementation is not authorized until the owner explicitly authorizes it.
+**Next Step:** Complete independent review and merge of documentation-only PR #11 into `main`. Stage 0 architecture acceptance was recorded on **2026-12-20** and owner implementation authorization was given on **2026-12-21**; **Stage 3.1** (wallet FIFO spending and reservation-aware expiry) is authorized to begin once PR #11 merges, while **Stages 3.2 onwards** (debt accounting, entertainment leases, Windows agent, and dashboard) remain subject to stage-by-stage review and authorization. No Milestone 3 code or migration has been implemented yet.
 
 
 ## 6. Milestone 3 Architecture Handoff
@@ -61,5 +61,5 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 - **Accepted decisions:** [ADR-011](../adr/ADR-011-server-authoritative-entertainment-entitlements.md) · [ADR-012](../adr/ADR-012-explicit-extension-debt-accounting.md) · [ADR-013](../adr/ADR-013-windows-enforcement-agent.md)
 - **Core rules:** ordinary wallet credit is consumed FIFO through reserved bounded leases (maximum 30 seconds, not crossing lot expiry); each positive normal lease report creates one FIFO wallet spend transaction linked to the lease, so a session may have multiple spend rows; extension requires explicit quote + confirmation; maximum 900 seconds per extension and 3,600 seconds outstanding debt; unused extension time creates no debt; focus rewards repay oldest debt first; wallet remains non-negative.
 - **Agent boundary:** Windows desktop apps selected by the user only; least privilege; per-device credentials; outage blocks at lease expiry; no private-content monitoring; best-effort user-space enforcement.
-- **Current PR:** [PR #11 — Stage 0 architecture documentation](https://github.com/lovshikvinnu/Tymora/pull/11). It is still a draft and is not merged.
-- **Implementation status:** No Milestone 3 application code, migrations, or tests have been implemented. Explicit implementation authorization is still required.
+- **Current PR:** [PR #11 — Stage 0 architecture documentation](https://github.com/lovshikvinnu/Tymora/pull/11). It is documentation-only, still in draft, and must be merged before Stage 3.1 implementation starts.
+- **Implementation status:** No Milestone 3 application code, migrations, or tests have been implemented yet. Stage 3.1 is authorized to begin after PR #11 merges; Stages 3.2 onwards remain subject to stage-by-stage review and authorization.

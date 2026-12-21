@@ -1,6 +1,6 @@
 # Tymora Development Setup Guide
 
-> **Current Stage:** Milestone 2 Backend Implemented & Verified Locally; Milestone 3 Stage 0 Architecture Accepted (Implementation Pending Authorization)
+> **Current Stage:** Milestone 2 Backend Implemented & Verified Locally; Milestone 3 Stage 0 Accepted (2026-12-20) & Stage 3.1 Authorized Post-PR `#11` Merge (2026-12-21) — No M3 Code Implemented Yet
 
 ---
 

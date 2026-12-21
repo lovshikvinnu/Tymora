@@ -1,6 +1,6 @@
 # Tymora Core Architecture
 
-> **Status:** Approved Architecture (Milestone 1 & Milestone 2 Stages 1–6 Implemented & Verified; Milestone 3 Stage 0 Architecture Accepted, Implementation Pending Authorization)  
+> **Status:** Approved Architecture (Milestone 1 & Milestone 2 Stages 1–6 Implemented & Verified; Milestone 3 Stage 0 Accepted 2026-12-20, Stage 3.1 Authorized 2026-12-21 Post-PR `#11` Merge, No M3 Code Implemented Yet)  
 > **Sources of Truth:** [ADR Index](../adr/README.md) (`ADR-001` through `ADR-013`; `ADR-005` & `ADR-007` superseded by `ADR-011`/`ADR-012`)
 
 ---

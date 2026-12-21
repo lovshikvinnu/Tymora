@@ -1,9 +1,9 @@
 # Milestone 3 — Stage 0 Architecture Review
 
-> **Status:** Accepted Milestone 3 Stage 0 Architecture Record — owner approval recorded 2026-12-20. Implementation is not authorized.  
+> **Status:** Accepted Milestone 3 Stage 0 Architecture Record — Stage 0 architecture accepted 2026-12-20; owner implementation authorization given 2026-12-21 (Stage 3.1 begins after PR #11 merges; no Milestone 3 code implemented yet).  
 > **Baseline:** main at 26d3c332c91103ffa7adf79b2726203ff6e7ac654f5b2198b68e00b1f279eaf1 (2026-12-20).  
 > **Scope:** Product rules, backend accounting, entertainment-session contract, Windows enforcement boundary, security, and Milestone 3 sequencing.  
-> **Governance:** M3-Q1 through M3-Q8 were approved by the repository owner with the recommended defaults. This record governs Milestone 3 architecture; implementation remains a separate authorization gate.
+> **Governance:** M3-Q1 through M3-Q8 were approved by the repository owner on 2026-12-20. On 2026-12-21, the owner authorized Milestone 3 implementation: PR #11 remains documentation-only and must merge first, Stage 3.1 is authorized to begin post-merge, and Stages 3.2 onwards remain subject to stage-by-stage review and authorization.
 
 ---
 
@@ -20,7 +20,7 @@ The intended product behavior is:
 5. Future productive rewards repay existing debt before any remainder is credited to the wallet.
 6. Debt and wallet credits remain separate accounting domains. The wallet never becomes negative.
 
-This architecture was approved by the repository owner on 2026-12-20. The accepted decisions are recorded in §10 and formalized in ADR-011 through ADR-013. Implementation remains unauthorized.
+This architecture was approved by the repository owner on 2026-12-20. The accepted decisions are recorded in §10 and formalized in ADR-011 through ADR-013. Owner implementation authorization was subsequently given on 2026-12-21 for Stage 3.1 to begin once PR #11 merges, with Stages 3.2 onwards subject to stage-by-stage review and authorization. No Milestone 3 code or migration has been implemented yet.
 
 ## 2. Existing contracts to preserve
 
@@ -258,8 +258,8 @@ The owner-approved architecture has been synchronized across the following norma
 5. `docs/architecture/SECURITY.md`, `SYSTEM_OVERVIEW.md`, `ARCHITECTURE.md`, `COMPONENTS.md`, and `DATA_FLOW.md` — device identity, per-device credentials, privacy boundary, fail-closed agent behavior, and controlled lease/extension flows.
 6. `README.md`, `docs/README.md`, `docs/planning/PRODUCT_VISION.md`, `ROADMAP.md`, `RELEASE_PLAN.md`, `FEATURE_BACKLOG.md`, `docs/engineering/DEVELOPMENT_SETUP.md`, `DEPLOYMENT.md`, `TESTING_STRATEGY.md`, `docs/implementation/IMPLEMENTATION_STATUS.md`, `FEATURE_LOG.md`, `CHANGELOG.md`, `docs/testing/TEST_PLAN.md`, `KNOWN_ISSUES.md`, and `docs/handoffs/CURRENT_HANDOFF.md` — synchronized roadmap, engineering guides, and authorization status.
 
-**Implementation gate:** Stage 0 architecture is accepted. No application code, Alembic migration, dashboard, Windows agent, or Milestone 3 test suite is authorized or included by this PR. A separate explicit owner authorization is required before implementation.
+**Implementation gate:** Stage 0 architecture was accepted on 2026-12-20, and owner implementation authorization was given on 2026-12-21. PR #11 is documentation-only (no application code, Alembic migration, dashboard, Windows agent, or Milestone 3 test suite is included) and still must be merged into `main`. Stage 3.1 is authorized to begin after PR #11 merges; Stages 3.2 onwards remain subject to stage-by-stage review and authorization.
 
 ---
 
-**Decision status:** Milestone 3 Stage 0 architecture is accepted. ADR-011, ADR-012, and ADR-013 are the normative decisions; requirements, API/database/security contracts, backlog, and handoff are synchronized in this PR. No application code, migration, runtime behavior, or test result is changed. Implementation authorization remains pending.
+**Decision status:** Milestone 3 Stage 0 architecture is accepted (2026-12-20), and Milestone 3 implementation was authorized by the owner (2026-12-21). ADR-011, ADR-012, and ADR-013 are the normative decisions; requirements, API/database/security contracts, backlog, and handoff are synchronized in this PR. No Milestone 3 application code, migration, runtime behavior, or test result has been implemented yet; Stage 3.1 begins after PR #11 merges, with Stages 3.2+ gated per stage.

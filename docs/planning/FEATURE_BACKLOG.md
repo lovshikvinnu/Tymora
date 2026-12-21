@@ -70,7 +70,7 @@ All features follow Tymora's permanent documentation rules.
 - **API & Database Changes:** `wallet_transactions` (`ck_wallet_transactions_sign` added in Milestone 2 Stage 1 Migration `0002_wallet_tx_sign_invariant`), `credit_lots`, `wallet_allocations`, `idempotency_records`; Stage 3 implemented `wallet_repository`, `wallet_service` (`earn_credits`, `earn_credits_in_tx`, `materialize_expired_lots`, read-only queries), `GET /api/v1/wallet`, and `GET /api/v1/wallet/transactions`.
 - **Testing Requirements:** Multi-lot FIFO deduction (Milestone 3), 48h boundary expiry, zero DB writes/pruning on `GET`, permanent ledger vs 7-day cache idempotency & `409` conflicts, selective `IntegrityError` translation, policy provenance, cap clamping, zero-credit omission, sign-invariant rejection tests (`earn <= 0`, `spend >= 0`, `expire >= 0`) at both DB (`Stage 1` tested) and service layers (`Stage 3` tested).
 - **Acceptance Criteria:** Ledger sum equals active unexpired lot sum after materialization (and equals sum of all lot remaining seconds at all times); wallet balance never negative; `earn` always positive and `spend`/`expire` always negative.
-- **Implementation Status:** `In Progress` *(Milestone 2 Stage 1 added DB `ck_wallet_transactions_sign` constraint & Migration `0002`; Stage 2 added `idempotency_service`; Stage 3 implemented & tested wallet repositories, atomic earning with permanent ledger protection & policy provenance, write-path expiry materialization with `WalletAllocation`, and strictly read-only `/api/v1/wallet` & `/api/v1/wallet/transactions`; Stage 6 verified end-to-end focus → wallet → expiry reconciliation; FIFO spending remains deferred to Milestone 3 alongside `FEAT-006`)*
+- **Implementation Status:** `In Progress` *(Milestone 2 Stage 1 added DB `ck_wallet_transactions_sign` constraint & Migration `0002`; Stage 2 added `idempotency_service`; Stage 3 implemented & tested wallet repositories, atomic earning with permanent ledger protection & policy provenance, write-path expiry materialization with `WalletAllocation`, and strictly read-only `/api/v1/wallet` & `/api/v1/wallet/transactions`; Stage 6 verified end-to-end focus → wallet → expiry reconciliation; Stage 3.1 FIFO spending & reservations authorized 2026-12-21 to begin after PR `#11` merges, not started yet)*
 - **Known Limitations:** None.
 
 ### `FEAT-006`: Controlled Entertainment Sessions, Live Entitlements & Explicit Extensions
@@ -83,7 +83,7 @@ All features follow Tymora's permanent documentation rules.
 - **API & Database Changes:** Entertainment sessions/segments; extension requests/authorizations; lease/report/reservation records; `GET /api/v1/debt`, `GET /api/v1/debt/transactions`; agent lease routes.
 - **Testing Requirements:** FIFO with multiple lots; exact expiry boundaries; lease never crosses a lot expiry; reservations cannot exceed unreserved lot seconds; each positive lease report creates one per-lease spend transaction with FIFO allocations and idempotent retries; multiple spends per session; pause consumes zero; out-of-order/duplicate/missing lease reports; backend outage and agent restart; zero-credit cutoff; no debt on late stop or missing report; explicit extension consent; per-extension/debt/exposure caps; unused extension no debt; atomic wallet/debt settlement; read-only GET snapshots; concurrency under `BEGIN IMMEDIATE`.
 - **Acceptance Criteria:** The backend is authoritative for time entitlement and accounting; the agent blocks configured applications at exhaustion; only actual use under a confirmed extension creates debt; future focus rewards repay FIFO debt before wallet credits; wallet never becomes negative.
-- **Implementation Status:** `Approved` *(Milestone 3 architecture accepted; implementation not started)*
+- **Implementation Status:** `Approved` *(Milestone 3 Stage 0 architecture accepted 2026-12-20; Stage 3.2–3.3 subject to stage-by-stage review and authorization after Stage 3.1; not started)*
 - **Known Limitations:** Windows user-space enforcement is best-effort and can be bypassed by a sufficiently privileged user. Website/browser enforcement is deferred.
  
 ### `FEAT-007`: Basic Web Dashboard UI (`dashboard/`)
@@ -101,14 +101,14 @@ All features follow Tymora's permanent documentation rules.
 
 ---
 
-## Milestone 3 Planned Features (Architecture Accepted; Not Started)
+## Milestone 3 Planned Features (Stage 0 Accepted 2026-12-20; Stage 3.1 Authorized 2026-12-21 Post-PR #11 Merge; Not Started)
 
 | ID | Feature | Priority | Stage | Status |
 | --- | --- | --- | --- | --- |
-| `FEAT-005` | Wallet FIFO Spending & Reservation-Aware Credit Expiry | `P0` | `3.1` | `Approved` |
-| `FEAT-006` | Controlled Entertainment, Entitlements & Explicit Extensions | `P1` | `3.2–3.3` | `Approved` |
-| `FEAT-103` | Windows Desktop App Enforcement Agent | `P1` | `3.4` | `Approved` |
-| `FEAT-007` | Dashboard with Wallet, Debt, App Configuration & Timers | `P1` | `3.5` | `Approved` |
+| `FEAT-005` | Wallet FIFO Spending & Reservation-Aware Credit Expiry | `P0` | `3.1` | `Authorized (Post-PR #11 Merge)` |
+| `FEAT-006` | Controlled Entertainment, Entitlements & Explicit Extensions | `P1` | `3.2–3.3` | `Approved (Per-Stage Gate)` |
+| `FEAT-103` | Windows Desktop App Enforcement Agent | `P1` | `3.4` | `Approved (Per-Stage Gate)` |
+| `FEAT-007` | Dashboard with Wallet, Debt, App Configuration & Timers | `P1` | `3.5` | `Approved (Per-Stage Gate)` |
 
 ## Deferred Post-v0.1 Features
 

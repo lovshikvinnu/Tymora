@@ -1,8 +1,8 @@
 # Tymora Implementation Status
 
-**Last Updated:** 2026-12-20  
+**Last Updated:** 2026-12-21  
 **Current Release Target:** Tymora v0.1 (`Unreleased`)  
-**Current Phase:** Milestone 2 Stages 1–6 complete and merged; Milestone 3 Stage 0 architecture accepted in draft PR `#11` (ADR-011–013); Milestone 3 implementation not authorized or started
+**Current Phase:** Milestone 2 Stages 1–6 complete and merged; Milestone 3 Stage 0 architecture accepted (2026-12-20, draft PR `#11`, `ADR-011`–`013`); Milestone 3 implementation authorized (2026-12-21) — Stage 3.1 ready to start once PR `#11` merges (no Milestone 3 code implemented yet)
 
 ---
 
@@ -32,9 +32,10 @@
 
 ## Milestone 3 Architecture Status
 
-- **Stage 0:** Architecture accepted 2026-12-20; documented in [Stage 0 Architecture Record](../planning/MILESTONE_3_STAGE_0_ARCHITECTURE_REVIEW.md) and accepted ADR-011 through ADR-013. Documentation is in draft PR `#11`.
-- **Stage 3.1:** Wallet FIFO and credit-lot reservation/expiry reconciliation — planned, not started.
-- **Stage 3.2–3.3:** Explicit extension/debt accounting and controlled entertainment backend — planned, not started.
-- **Stage 3.4:** Windows desktop enforcement agent — planned, not started.
-- **Stage 3.5:** Dashboard — planned, not started.
-- No new application code, migration, or test suite has been created or run for Milestone 3. Implementation authorization remains a separate owner decision.
+- **Stage 0:** Architecture accepted 2026-12-20; documented in [Stage 0 Architecture Record](../planning/MILESTONE_3_STAGE_0_ARCHITECTURE_REVIEW.md) and accepted ADR-011 through ADR-013. Documentation-only draft PR `#11` must still be merged into `main`.
+- **Implementation Authorization (2026-12-21):** Owner authorized Milestone 3 implementation on 2026-12-21. **Stage 3.1** is authorized to begin once PR `#11` merges; **Stages 3.2 onwards** remain subject to stage-by-stage review and authorization.
+- **Stage 3.1:** Wallet FIFO and credit-lot reservation/expiry reconciliation — authorized (post-PR `#11` merge), not started.
+- **Stage 3.2–3.3:** Explicit extension/debt accounting and controlled entertainment backend — planned, subject to stage-by-stage review and authorization, not started.
+- **Stage 3.4:** Windows desktop enforcement agent — planned, subject to stage-by-stage review and authorization, not started.
+- **Stage 3.5:** Dashboard — planned, subject to stage-by-stage review and authorization, not started.
+- No Milestone 3 application code, migration, or test suite has been created or run yet.

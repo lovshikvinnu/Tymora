@@ -25,7 +25,7 @@ Per Tymora's permanent engineering governance, no milestone or release is comple
 ### Implementation Milestones
 1. **Milestone 1 (`FEAT-001` + `FEAT-002`, Complete):** Python `3.12` venv + pinned `requirements.txt`/`requirements-dev.txt`, SQLite WAL + Alembic initial schema, Host/Origin/Sec-Fetch-Site/`X-Tymora-Request` security middleware.
 2. **Milestone 2 (`FEAT-003` + `FEAT-004` + partial `FEAT-005`, Complete):** Focus sessions, segments, restart/>4h recovery review + audit records, reward calculation & policy API, wallet earning, expiry materialization, and read-only wallet APIs.
-3. **Milestone 3 (`FEAT-005` completion + `FEAT-006` + `FEAT-103` + `FEAT-007`, Architecture Accepted / Implementation Pending Authorization):**
+3. **Milestone 3 (`FEAT-005` completion + `FEAT-006` + `FEAT-103` + `FEAT-007`, Stage 0 Accepted 2026-12-20; Implementation Authorized 2026-12-21 — Stage 3.1 Post-PR `#11` Merge, Stages 3.2+ Per-Stage Gate; Not Started Yet):**
    - **Stage 3.1:** Wallet FIFO spending, lease reservations, and reservation-aware expiry.
    - **Stage 3.2:** Explicit extension authorizations, separate non-expiring debt ledger, and atomic FIFO debt repayment from focus rewards.
    - **Stage 3.3:** Controlled entertainment session lifecycle, sequential bounded leases (`<= 30s`), and usage-report settlement (`ADR-011`, `ADR-012`).
