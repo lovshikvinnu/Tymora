@@ -1172,6 +1172,7 @@ class TestReadOnlyWalletAPIs:
             body = resp.json()
 
             assert body["available_balance_seconds"] == 650
+            assert body["reserved_balance_seconds"] == 0
             assert body["max_balance_seconds"] == 10800
             assert body["as_of"] == "2026-12-21T08:00:00Z"
             assert "expiring_soon_seconds" not in body
@@ -1183,12 +1184,16 @@ class TestReadOnlyWalletAPIs:
                 "earn_transaction_id",
                 "initial_seconds",
                 "remaining_seconds",
+                "reserved_seconds",
+                "spendable_seconds",
                 "expires_at",
                 "created_at",
             }
             for lot in lots:
                 assert "status" not in lot
                 assert set(lot.keys()) == expected_lot_keys
+                assert lot["reserved_seconds"] == 0
+                assert lot["spendable_seconds"] == lot["remaining_seconds"]
             # Lot C expires at 09:00Z before Lot B at 10:00Z
             assert lots[0]["id"] == str(lot_c.credit_lot_id)
             assert lots[0]["remaining_seconds"] == 250

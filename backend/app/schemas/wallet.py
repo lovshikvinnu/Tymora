@@ -17,14 +17,17 @@ class CreditLotResponse(BaseModel):
     earn_transaction_id: UUID
     initial_seconds: int
     remaining_seconds: int
+    reserved_seconds: int
+    spendable_seconds: int
     expires_at: UtcDateTime
     created_at: UtcDateTime
 
 
 class WalletSummaryResponse(BaseModel):
-    """Read-only summary of live wallet balance, cap, and active unexpired lots."""
+    """Read-only summary of spendable balance, reserved balance, cap, and active lots."""
 
     available_balance_seconds: int
+    reserved_balance_seconds: int
     max_balance_seconds: int
     active_lots: list[CreditLotResponse]
     as_of: UtcDateTime

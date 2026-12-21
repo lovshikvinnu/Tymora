@@ -1,6 +1,6 @@
 # Tymora Test Plan (v0.1)
 
-> **Status:** Active (`v0.1` Milestone 2 Verified; Milestone 3 Architecture Accepted) — Milestone 2 test evidence is recorded in [TEST_RESULTS.md](TEST_RESULTS.md). Milestone 3 (`FEAT-005`, `FEAT-006`, `FEAT-103`) and `FEAT-007` test suites are specified below but have not been implemented or run.
+> **Status:** Active (`v0.1` Milestone 2 + Milestone 3 Stage 3.1 Verified; Stages 3.2–3.5 Pending) — Milestone 2 and Stage 3.1 test evidence is recorded in [TEST_RESULTS.md](TEST_RESULTS.md). Remaining Milestone 3 (`FEAT-006`, `FEAT-103`) and `FEAT-007` suites are specified below for later authorized stages.
 
 ---
 
@@ -56,7 +56,10 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
     - Permanent positive-earning idempotency surviving 7-day `idempotency_records` cache pruning: same session + same key replay (preserving `credited_seconds` from ledger with `requested_reward_seconds=None` and `forfeited_seconds=None` even if retried with a different requested amount), same key + different session (`409 IDEMPOTENCY_KEY_CONFLICT`), same session + different key (`409 INVALID_STATE_TRANSITION`), `threading.Barrier(4)` concurrent duplicate & cross-session attempts, selective duplicate-constraint `IntegrityError` translation, and unrelated `IntegrityError` propagation.
     - Expiry materialization (`materialize_expired_lots`): exact/`-1s`/`+1s` boundary checks, partially consumed lots, zero-remaining active lots marked expired without zero-value entries, distinct `expire` tx (`lot.expires_at`) vs `WalletAllocation` (`now_utc`) timestamps, repeated materialization idempotence, `threading.Barrier(4)` concurrent materialization, atomic rollback, expiry freeing cap headroom, and full pre/post-materialization ledger reconciliation.
     - Strictly read-only `GET /api/v1/wallet` and `GET /api/v1/wallet/transactions`: excluding overdue unmaterialized lots, omitting `status` from `CreditLotResponse`, deterministic sorting (`expires_at ASC, created_at ASC, id ASC` / `created_at DESC, id DESC`), filtering, pagination, exact total count, zero `idempotency_key` exposure, zero DB writes or idempotency pruning, `500 INTERNAL_ERROR` on missing active policy, and security middleware protection.
-  - **Milestone 3 Pending:** Multi-lot FIFO deduction (`spend`) and entertainment settlement reconciliation.
+  - **Stage 3.1 Implemented & Tested (`backend/tests/test_wallet_fifo_reservations.py` + `test_wallet.py` + `test_database.py`):**
+    - Multi-lot FIFO allocation (`expires_at ASC, created_at ASC, id ASC`), deterministic `created_at` and UUID tie-breaking, partial consumption (`partially_consumed`), exact depletion (`depleted`/`consumed`), exact `expires_at == now_utc` exclusion, trusted server issuance clock rejection of backdated timestamps (`TypeError`) with single-timestamp consistency, and strict rejection (never clamping) when requested lease duration crosses earliest reserved lot expiry.
+    - `threading.Barrier(4)` concurrent reservation exclusivity and concurrent lease settlement serialization, reservation & durable `0s`-report idempotency/conflict tests surviving `idempotency_records` deletion, multiple spend transactions per `entertainment_session_id`, and atomic rollback.
+    - Overdue `100s` lot / `30s` active reservation cases (`0s`, `20s`, `30s`, `unsettled_missing` blocking new leases until late valid report), `S + A + O_unreserved` wallet cap headroom blocking artificial headroom until settlement + expiry materialization, read-only `GET /api/v1/wallet` (`reserved_balance_seconds` + per-lot `reserved_seconds`/`spendable_seconds`), and Migration `0005` populated upgrade, `downgrade()` safety refusals, mismatched partial-index rejection (columns, uniqueness, order, `WHERE` predicate), historical preflight failure, and offline rejection.
 - **Controlled Entertainment Sessions (`FEAT-006`, Milestone 3 — Not Yet Implemented):**
   - Single non-terminal entertainment session (`active` or `paused`) enforced (`HTTP 409`); ADR-010 active-session exclusion remains atomic.
   - `start` requires positive unexpired spendable credit and an enrolled/available Windows agent; configured app-process use is counted once across all targets.
@@ -94,9 +97,9 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
 
 ---
 
-## 5. Milestone 3 Architecture Acceptance Test Expectations (Not Yet Implemented)
+## 5. Milestone 3 Architecture Acceptance Test Expectations
 
-### 5.1 Wallet FIFO, Reservations, and Expiry (`FEAT-005`, Stage 3.1)
+### 5.1 Wallet FIFO, Reservations, and Expiry (`FEAT-005`, Stage 3.1 — Implemented & Tested Locally)
 
 - Spend multiple lots strictly earliest-expiring-first, with deterministic tie-breakers; exact `expires_at == now_utc` is expired.
 - Reserve only unreserved remaining seconds; concurrent leases and other wallet mutations cannot reserve/spend the same seconds.
