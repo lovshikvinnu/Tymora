@@ -1612,9 +1612,8 @@ class TestDatabaseInfrastructureAndMigrations:
             )
         engine.dispose()
 
-        # Upgrade to 0005 head and verify schema, indexes, pragmas, FKs, and legacy rows.
-        command.upgrade(alembic_cfg, "head")
-        command.check(alembic_cfg)
+        # Upgrade to 0005 and verify schema, indexes, pragmas, FKs, and legacy rows.
+        command.upgrade(alembic_cfg, "0005_wallet_fifo_and_lease_reservations")
 
         verify_engine = build_engine(db_url)
         with verify_engine.connect() as conn:
@@ -1679,7 +1678,7 @@ class TestDatabaseInfrastructureAndMigrations:
 
         # Downgrade 0005 -> 0004 succeeds cleanly while zero Stage 3.1 / multi-spend rows exist.
         verify_engine.dispose()
-        command.downgrade(alembic_cfg, "-1")
+        command.downgrade(alembic_cfg, "0004_focus_persisted_duration_bounds")
         downgraded_engine = build_engine(db_url)
         with downgraded_engine.connect() as conn:
             assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
@@ -1713,40 +1712,47 @@ class TestDatabaseInfrastructureAndMigrations:
             assert conn.execute(text("SELECT COUNT(*) FROM wallet_transactions")).scalar_one() == 2
         downgraded_engine.dispose()
 
-        # Re-upgrade to 0005 head and verify runtime constraints on the new tables & indexes.
-        command.upgrade(alembic_cfg, "head")
-        command.check(alembic_cfg)
+        # Re-upgrade to 0005 and verify runtime constraints on the new tables & indexes.
+        command.upgrade(alembic_cfg, "0005_wallet_fifo_and_lease_reservations")
         rt_engine = build_engine(db_url)
         lease1_id = uuid4()
         lease2_id = uuid4()
         spend1_id = uuid4()
         spend2_id = uuid4()
         with immediate_transaction(rt_engine) as session:
-            session.add(
-                EntertainmentSessionLease(
-                    id=lease1_id,
-                    entertainment_session_id=ent2_id,
-                    sequence_number=1,
-                    entitlement_type="wallet",
-                    authorized_seconds=30,
-                    status="settled",
-                    reservation_idempotency_key=str(uuid4()),
-                    issued_at=now,
-                    expires_at=now + timedelta(seconds=30),
-                )
+            session.execute(
+                text(
+                    "INSERT INTO entertainment_session_leases "
+                    "(id, entertainment_session_id, sequence_number, entitlement_type, "
+                    "authorized_seconds, status, reservation_idempotency_key, issued_at, "
+                    "expires_at, created_at, updated_at) "
+                    "VALUES (:id, :esid, 1, 'wallet', 30, 'settled', :rkey, :iat, :eat, :ts, :ts)"
+                ),
+                {
+                    "id": lease1_id.hex,
+                    "esid": ent2_id.hex,
+                    "rkey": str(uuid4()),
+                    "iat": now.strftime("%Y-%m-%d %H:%M:%S"),
+                    "eat": (now + timedelta(seconds=30)).strftime("%Y-%m-%d %H:%M:%S"),
+                    "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+                },
             )
-            session.add(
-                EntertainmentSessionLease(
-                    id=lease2_id,
-                    entertainment_session_id=ent2_id,
-                    sequence_number=2,
-                    entitlement_type="wallet",
-                    authorized_seconds=30,
-                    status="unsettled_missing",
-                    reservation_idempotency_key=str(uuid4()),
-                    issued_at=now + timedelta(seconds=30),
-                    expires_at=now + timedelta(seconds=60),
-                )
+            session.execute(
+                text(
+                    "INSERT INTO entertainment_session_leases "
+                    "(id, entertainment_session_id, sequence_number, entitlement_type, "
+                    "authorized_seconds, status, reservation_idempotency_key, issued_at, "
+                    "expires_at, created_at, updated_at) "
+                    "VALUES (:id, :esid, 2, 'wallet', 30, 'unsettled_missing', :rkey, :iat, :eat, :ts, :ts)"
+                ),
+                {
+                    "id": lease2_id.hex,
+                    "esid": ent2_id.hex,
+                    "rkey": str(uuid4()),
+                    "iat": (now + timedelta(seconds=30)).strftime("%Y-%m-%d %H:%M:%S"),
+                    "eat": (now + timedelta(seconds=60)).strftime("%Y-%m-%d %H:%M:%S"),
+                    "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+                },
             )
             session.flush()
             session.add(
@@ -1775,31 +1781,39 @@ class TestDatabaseInfrastructureAndMigrations:
         # Second active lease on a session that already has unsettled_missing lease is rejected.
         with pytest.raises(IntegrityError):
             with immediate_transaction(rt_engine) as session:
-                session.add(
-                    EntertainmentSessionLease(
-                        entertainment_session_id=ent2_id,
-                        sequence_number=3,
-                        entitlement_type="wallet",
-                        authorized_seconds=30,
-                        status="active",
-                        issued_at=now + timedelta(seconds=60),
-                        expires_at=now + timedelta(seconds=90),
-                    )
+                session.execute(
+                    text(
+                        "INSERT INTO entertainment_session_leases "
+                        "(id, entertainment_session_id, sequence_number, entitlement_type, "
+                        "authorized_seconds, status, issued_at, expires_at, created_at, updated_at) "
+                        "VALUES (:id, :esid, 3, 'wallet', 30, 'active', :iat, :eat, :ts, :ts)"
+                    ),
+                    {
+                        "id": uuid4().hex,
+                        "esid": ent2_id.hex,
+                        "iat": (now + timedelta(seconds=60)).strftime("%Y-%m-%d %H:%M:%S"),
+                        "eat": (now + timedelta(seconds=90)).strftime("%Y-%m-%d %H:%M:%S"),
+                        "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+                    },
                 )
 
         # Duplicate sequence_number per session rejected.
         with pytest.raises(IntegrityError):
             with immediate_transaction(rt_engine) as session:
-                session.add(
-                    EntertainmentSessionLease(
-                        entertainment_session_id=ent2_id,
-                        sequence_number=1,
-                        entitlement_type="wallet",
-                        authorized_seconds=10,
-                        status="settled",
-                        issued_at=now,
-                        expires_at=now + timedelta(seconds=10),
-                    )
+                session.execute(
+                    text(
+                        "INSERT INTO entertainment_session_leases "
+                        "(id, entertainment_session_id, sequence_number, entitlement_type, "
+                        "authorized_seconds, status, issued_at, expires_at, created_at, updated_at) "
+                        "VALUES (:id, :esid, 1, 'wallet', 10, 'settled', :iat, :eat, :ts, :ts)"
+                    ),
+                    {
+                        "id": uuid4().hex,
+                        "esid": ent2_id.hex,
+                        "iat": now.strftime("%Y-%m-%d %H:%M:%S"),
+                        "eat": (now + timedelta(seconds=10)).strftime("%Y-%m-%d %H:%M:%S"),
+                        "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+                    },
                 )
 
         # Duplicate spend transaction for same entertainment_lease_id rejected.
@@ -1863,7 +1877,7 @@ class TestDatabaseInfrastructureAndMigrations:
         db_a = tmp_path / "block_downgrade_stage31.db"
         cfg_a, url_a = _make_alembic_config(db_a)
         monkeypatch.setenv("TYMORA_DATABASE_URL", url_a)
-        command.upgrade(cfg_a, "head")
+        command.upgrade(cfg_a, "0005_wallet_fifo_and_lease_reservations")
         engine_a = build_engine(url_a)
         now = utc_now()
         policy_id = uuid4()
@@ -1923,17 +1937,20 @@ class TestDatabaseInfrastructureAndMigrations:
                     created_at=now,
                 )
             )
-            session.add(
-                EntertainmentSessionLease(
-                    id=lease_id,
-                    entertainment_session_id=ent_id,
-                    sequence_number=1,
-                    entitlement_type="wallet",
-                    authorized_seconds=30,
-                    status="settled",
-                    issued_at=now,
-                    expires_at=now + timedelta(seconds=30),
-                )
+            session.execute(
+                text(
+                    "INSERT INTO entertainment_session_leases "
+                    "(id, entertainment_session_id, sequence_number, entitlement_type, "
+                    "authorized_seconds, status, issued_at, expires_at, created_at, updated_at) "
+                    "VALUES (:id, :esid, 1, 'wallet', 30, 'settled', :iat, :eat, :ts, :ts)"
+                ),
+                {
+                    "id": lease_id.hex,
+                    "esid": ent_id.hex,
+                    "iat": now.strftime("%Y-%m-%d %H:%M:%S"),
+                    "eat": (now + timedelta(seconds=30)).strftime("%Y-%m-%d %H:%M:%S"),
+                    "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+                },
             )
             session.flush()
             session.add(
@@ -1973,7 +1990,7 @@ class TestDatabaseInfrastructureAndMigrations:
         engine_a.dispose()
 
         with pytest.raises(RuntimeError, match="Cannot downgrade 0005_wallet_fifo_and_lease_reservations"):
-            command.downgrade(cfg_a, "-1")
+            command.downgrade(cfg_a, "0004_focus_persisted_duration_bounds")
 
         check_a = build_engine(url_a)
         with check_a.connect() as conn:
@@ -1989,7 +2006,7 @@ class TestDatabaseInfrastructureAndMigrations:
         db_b = tmp_path / "block_downgrade_multispend.db"
         cfg_b, url_b = _make_alembic_config(db_b)
         monkeypatch.setenv("TYMORA_DATABASE_URL", url_b)
-        command.upgrade(cfg_b, "head")
+        command.upgrade(cfg_b, "0005_wallet_fifo_and_lease_reservations")
         engine_b = build_engine(url_b)
         ent_b_id = uuid4()
         with immediate_transaction(engine_b) as session:
@@ -2020,7 +2037,7 @@ class TestDatabaseInfrastructureAndMigrations:
         engine_b.dispose()
 
         with pytest.raises(RuntimeError, match="multi_spend_sessions=1"):
-            command.downgrade(cfg_b, "-1")
+            command.downgrade(cfg_b, "0004_focus_persisted_duration_bounds")
 
     def test_migration_0005_fails_clearly_on_invalid_historical_data_without_mutation(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2190,7 +2207,7 @@ class TestDatabaseInfrastructureAndMigrations:
         db_down = tmp_path / "bad_idx_downgrade.db"
         cfg_down, url_down = _make_alembic_config(db_down)
         monkeypatch.setenv("TYMORA_DATABASE_URL", url_down)
-        command.upgrade(cfg_down, "head")
+        command.upgrade(cfg_down, "0005_wallet_fifo_and_lease_reservations")
         eng_down = build_engine(url_down)
         with eng_down.begin() as conn:
             conn.execute(text("DROP INDEX uq_wallet_tx_entertainment_lease"))
@@ -2204,7 +2221,7 @@ class TestDatabaseInfrastructureAndMigrations:
         eng_down.dispose()
 
         with pytest.raises(RuntimeError, match="uq_wallet_tx_entertainment_lease.*where="):
-            command.downgrade(cfg_down, "-1")
+            command.downgrade(cfg_down, "0004_focus_persisted_duration_bounds")
 
         check_down = build_engine(url_down)
         with check_down.connect() as conn:

@@ -61,3 +61,55 @@ class RewardPolicy(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
+
+
+class EntertainmentPolicy(Base):
+    """Versioned entertainment policy governing extension and lease limits."""
+
+    __tablename__ = "entertainment_policies"
+    __table_args__ = (
+        CheckConstraint(
+            "max_extension_seconds >= 1",
+            name="ck_entertainment_policies_max_ext",
+        ),
+        CheckConstraint(
+            f"max_extension_seconds <= {POSTGRES_INT32_MAX}",
+            name="ck_entertainment_policies_max_ext_max",
+        ),
+        CheckConstraint(
+            "max_outstanding_debt_seconds >= 1",
+            name="ck_entertainment_policies_max_debt",
+        ),
+        CheckConstraint(
+            f"max_outstanding_debt_seconds <= {POSTGRES_INT32_MAX}",
+            name="ck_entertainment_policies_max_debt_max",
+        ),
+        CheckConstraint(
+            "max_outstanding_debt_seconds >= max_extension_seconds",
+            name="ck_entertainment_policies_debt_ge_ext",
+        ),
+        CheckConstraint(
+            "max_lease_seconds >= 1",
+            name="ck_entertainment_policies_max_lease",
+        ),
+        CheckConstraint(
+            f"max_lease_seconds <= {POSTGRES_INT32_MAX}",
+            name="ck_entertainment_policies_max_lease_max",
+        ),
+        Index(
+            "uq_entertainment_policies_single_active",
+            "is_active",
+            unique=True,
+            sqlite_where=text("is_active = 1"),
+            postgresql_where=text("is_active = true"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    max_extension_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=900)
+    max_outstanding_debt_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=3600)
+    max_lease_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
