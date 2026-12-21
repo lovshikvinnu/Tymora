@@ -32,7 +32,7 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
   - Migration `0003_focus_policy_reassignment_audit` populated upgrade, downgrade (`0003` -> `0002`), and re-upgrade verification preserving `reward_policies` rows and `uq_reward_policies_single_active` (`WHERE is_active = 1`), creating `focus_session_policy_audits` (`uq_focus_policy_audit_session_seq`, `sequence_number >= 1`, `previous_policy_id != new_policy_id`, `length(trim(reason)) >= 1`, FK parent-delete protection), validating/rejecting invalid historical `reward_policies` bounds (`> 2147483647`) cleanly without partial mutation, and rejecting offline `--sql` mode explicitly.
   - Migration `0004_focus_persisted_duration_bounds` populated upgrade, downgrade (`0004` -> `0003`), and re-upgrade verification preserving rows, `NULL` on open `FocusSessionSegment.duration_seconds`, and exact partial unique indexes `uq_focus_sessions_single_open` (`WHERE status IN ('active', 'paused', 'needs_review')`) and `uq_focus_segment_single_open` (`WHERE ended_at IS NULL`); rejecting `> 2147483647` values across all 4 focus duration columns; failing cleanly on invalid historical data without mutation; and rejecting offline `--sql` mode explicitly.
   - Invalid historical `wallet_transactions` failure test ensuring clear error message, full rollback without modifying/deleting historical rows, and `PRAGMA foreign_keys` restoration (plus failure safeguard invalidating/disposing engine if FK restoration fails).
-  - Offline SQL generation (`alembic upgrade head --sql`) test verifying Migrations `0002`, `0003`, and `0004` explicitly refuse offline generation with an actionable `RuntimeError` explaining historical-data validation rather than skipping preflight or raising an opaque error.
+  - Offline SQL generation (`alembic upgrade head --sql`) test verifying Migrations `0002`, `0003`, `0004`, and `0005` explicitly refuse offline generation with an actionable `RuntimeError` explaining historical-data/index validation rather than skipping preflight or raising an opaque error.
 - **Application Lifespan, Policy Bootstrap & Database Dependencies (Milestone 2 Stage 2):**
   - Verify `create_app()` creates zero engines at import/factory time, creates one engine during lifespan, exposes `db_engine`/`db_session_factory`/`default_policy_id` on `app.state`, preserves `/api/v1/health`, isolates separate app instances, and disposes engines on shutdown or startup failure (unmigrated DB / invalid policy state).
   - Verify `initialize_default_policy` inside `BEGIN IMMEDIATE` across empty table, custom active preservation, inactive-only failure, multiple-active failure, concurrent threads, and rollback.
@@ -99,7 +99,7 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
 
 ## 5. Milestone 3 Architecture Acceptance Test Expectations
 
-### 5.1 Wallet FIFO, Reservations, and Expiry (`FEAT-005`, Stage 3.1 — Implemented & Tested Locally)
+### 5.1 Wallet FIFO, Reservations, and Expiry (`FEAT-005`, Stage 3.1 — Merged via PR `#12`)
 
 - Spend multiple lots strictly earliest-expiring-first, with deterministic tie-breakers; exact `expires_at == now_utc` is expired.
 - Reserve only unreserved remaining seconds; concurrent leases and other wallet mutations cannot reserve/spend the same seconds.

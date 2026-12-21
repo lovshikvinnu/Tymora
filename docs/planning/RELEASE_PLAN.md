@@ -25,12 +25,12 @@ Per Tymora's permanent engineering governance, no milestone or release is comple
 ### Implementation Milestones
 1. **Milestone 1 (`FEAT-001` + `FEAT-002`, Complete):** Python `3.12` venv + pinned `requirements.txt`/`requirements-dev.txt`, SQLite WAL + Alembic initial schema, Host/Origin/Sec-Fetch-Site/`X-Tymora-Request` security middleware.
 2. **Milestone 2 (`FEAT-003` + `FEAT-004` + partial `FEAT-005`, Complete):** Focus sessions, segments, restart/>4h recovery review + audit records, reward calculation & policy API, wallet earning, expiry materialization, and read-only wallet APIs.
-3. **Milestone 3 (`FEAT-005` completion + `FEAT-006` + `FEAT-103` + `FEAT-007`, Stage 0 Accepted 2026-12-20; Implementation Authorized 2026-12-21 — Stage 3.1 Post-PR `#11` Merge, Stages 3.2+ Per-Stage Gate; Not Started Yet):**
-   - **Stage 3.1:** Wallet FIFO spending, lease reservations, and reservation-aware expiry.
-   - **Stage 3.2:** Explicit extension authorizations, separate non-expiring debt ledger, and atomic FIFO debt repayment from focus rewards.
-   - **Stage 3.3:** Controlled entertainment session lifecycle, sequential bounded leases (`<= 30s`), and usage-report settlement (`ADR-011`, `ADR-012`).
-   - **Stage 3.4:** Least-privilege Windows desktop-app enforcement agent (`FEAT-103`, `ADR-013`).
-   - **Stage 3.5:** Vite + React + TypeScript + Tailwind dashboard (`FEAT-007`) with proxy, committed `package-lock.json`, wallet/debt/extension/app-config UX, and E2E verification.
+3. **Milestone 3 (`FEAT-005` completion + `FEAT-006` + `FEAT-103` + `FEAT-007`, Stage 0 `PR #11` & Stage 3.1 `PR #12` Merged; Stages 3.2+ Unimplemented & Per-Stage Gated):**
+   - **Stage 3.1 (Complete — Merged via PR `#12` @ `ebeda64`):** Wallet FIFO spending, lease reservations, trusted issuance timestamps, `S + A + O_unreserved` cap headroom, durable `0s` settlement, `Migration 0005`, and read-only `GET /api/v1/wallet` extensions (`262` passing local backend tests; no GitHub Actions CI configured).
+   - **Stage 3.2 (Next Planning Gate — Unimplemented):** Explicit extension authorizations, separate non-expiring debt ledger, atomic FIFO debt repayment from focus rewards, and read-only `/api/v1/debt*` APIs ([MILESTONE_3_STAGE_2_ARCHITECTURE.md](MILESTONE_3_STAGE_2_ARCHITECTURE.md)).
+   - **Stage 3.3 (Gated — Unimplemented):** Controlled entertainment session lifecycle, sequential bounded leases (`<= 30s`), and usage-report settlement (`ADR-011`, `ADR-012`).
+   - **Stage 3.4 (Gated — Unimplemented):** Least-privilege Windows desktop-app enforcement agent (`FEAT-103`, `ADR-013`).
+   - **Stage 3.5 (Gated — Unimplemented):** Vite + React + TypeScript + Tailwind dashboard (`FEAT-007`) with proxy, committed `package-lock.json`, wallet/debt/extension/app-config UX, and E2E verification.
 
 ### Exit Criteria for v0.1 Tag
 - All v0.1 unit, integration, security, agent-boundary, and E2E tests pass and are recorded in [TEST_RESULTS.md](../testing/TEST_RESULTS.md).

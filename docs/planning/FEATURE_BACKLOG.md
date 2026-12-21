@@ -70,7 +70,7 @@ All features follow Tymora's permanent documentation rules.
 - **API & Database Changes:** `wallet_transactions` (`ck_wallet_transactions_sign` added in Migration `0002`; nullable `entertainment_lease_id` + partial `uq_wallet_tx_entertainment_lease` added in Migration `0005`), `credit_lots`, `wallet_allocations`, `idempotency_records`, `entertainment_session_leases`, `credit_lot_reservations`, `entertainment_lease_reports`; Stage 3 implemented `earn_credits` / `materialize_expired_lots` and read-only `/api/v1/wallet` + `/api/v1/wallet/transactions`; Stage 3.1 added internal lease reservations, accepted usage settlement with private FIFO `_allocate_and_consume_reserved_lots`, durable `0s` settlement reports, fail-closed `unsettled_missing`, `S + A + O_unreserved` cap headroom, and `reserved_balance_seconds` + per-lot `reserved_seconds`/`spendable_seconds` on `GET /api/v1/wallet`.
 - **Testing Requirements:** Multi-lot FIFO deduction & deterministic tie-breaking, exact `expires_at == now_utc` & reject-no-clamp expiry boundaries, trusted issuance timestamp enforcement rejecting backdated leases, zero DB writes/pruning on `GET`, permanent ledger vs 7-day cache idempotency & `409` conflicts, durable `0s` settlement replay, `S + A + O_unreserved` cap headroom & overdue partial-reservation reconciliation, `threading.Barrier(4)` concurrency, Migration `0005` upgrade/downgrade safety guards, mismatched partial-index rejection, & FK checks (`24` DB + `32` wallet + `12` FIFO/reservation tests).
 - **Acceptance Criteria:** `S + A + O_unreserved == ledger_balance_seconds == total_lot_remaining_seconds` in every state; wallet balance never negative; `earn` always positive and `spend`/`expire` always negative.
-- **Implementation Status:** `Completed` *(Stage 3 merged; Stage 3.1 implemented & locally verified on `m3/stage-3-1-wallet-fifo-reservations`, awaiting independent PR review)*
+- **Implementation Status:** `Completed` *(Stage 3 merged via PR `#4`; Stage 3.1 merged into `main` via PR `#12` at `ebeda64`, verified locally with `262` passing backend tests; no GitHub Actions CI configured)*
 - **Known Limitations:** None.
 
 ### `FEAT-006`: Controlled Entertainment Sessions, Live Entitlements & Explicit Extensions
@@ -83,7 +83,7 @@ All features follow Tymora's permanent documentation rules.
 - **API & Database Changes:** Entertainment sessions/segments; extension requests/authorizations; lease/report/reservation records; `GET /api/v1/debt`, `GET /api/v1/debt/transactions`; agent lease routes.
 - **Testing Requirements:** FIFO with multiple lots; exact expiry boundaries; lease never crosses a lot expiry; reservations cannot exceed unreserved lot seconds; each positive lease report creates one per-lease spend transaction with FIFO allocations and idempotent retries; multiple spends per session; pause consumes zero; out-of-order/duplicate/missing lease reports; backend outage and agent restart; zero-credit cutoff; no debt on late stop or missing report; explicit extension consent; per-extension/debt/exposure caps; unused extension no debt; atomic wallet/debt settlement; read-only GET snapshots; concurrency under `BEGIN IMMEDIATE`.
 - **Acceptance Criteria:** The backend is authoritative for time entitlement and accounting; the agent blocks configured applications at exhaustion; only actual use under a confirmed extension creates debt; future focus rewards repay FIFO debt before wallet credits; wallet never becomes negative.
-- **Implementation Status:** `Approved` *(Milestone 3 Stage 0 architecture accepted 2026-12-20; Stage 3.2–3.3 subject to stage-by-stage review and authorization after Stage 3.1; not started)*
+- **Implementation Status:** `Approved` *(Milestone 3 Stage 0 architecture accepted 2026-12-20 in PR `#11`; Stage 3.2 Debt Accounting & Reward Settlement plan prepared in [MILESTONE_3_STAGE_2_ARCHITECTURE.md](MILESTONE_3_STAGE_2_ARCHITECTURE.md) and awaiting review/authorization; Stages 3.2–3.3 unimplemented)*
 - **Known Limitations:** Windows user-space enforcement is best-effort and can be bypassed by a sufficiently privileged user. Website/browser enforcement is deferred.
  
 ### `FEAT-007`: Basic Web Dashboard UI (`dashboard/`)
@@ -101,12 +101,13 @@ All features follow Tymora's permanent documentation rules.
 
 ---
 
-## Milestone 3 Planned & Staged Features (`PR #11` Merged; Stage 3.1 In PR Review; Stages 3.2+ Gated)
+## Milestone 3 Planned & Staged Features (`PR #11` & Stage 3.1 `PR #12` Merged; Stage 3.2 Planning Gate; Stages 3.2+ Unimplemented)
 
 | ID | Feature | Priority | Stage | Status |
 | --- | --- | --- | --- | --- |
-| `FEAT-005` | Wallet FIFO Spending & Reservation-Aware Credit Expiry | `P0` | `3.1` | `Implemented (PR In Review)` |
-| `FEAT-006` | Controlled Entertainment, Entitlements & Explicit Extensions | `P1` | `3.2–3.3` | `Approved (Per-Stage Gate)` |
+| `FEAT-005` | Wallet FIFO Spending & Reservation-Aware Credit Expiry | `P0` | `3.1` | `Completed (Merged PR #12 @ ebeda64)` |
+| `FEAT-006` | Debt Accounting & Focus Reward Settlement (Subset) | `P1` | `3.2` | `Architecture Planning Gate` |
+| `FEAT-006` | Controlled Entertainment Lifecycle & Leases | `P1` | `3.3` | `Approved (Per-Stage Gate)` |
 | `FEAT-103` | Windows Desktop App Enforcement Agent | `P1` | `3.4` | `Approved (Per-Stage Gate)` |
 | `FEAT-007` | Dashboard with Wallet, Debt, App Configuration & Timers | `P1` | `3.5` | `Approved (Per-Stage Gate)` |
 
