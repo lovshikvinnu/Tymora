@@ -42,7 +42,7 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 ## 4. Relevant File Paths
 
-- Stage 3.2 Architecture & Implementation Plan (Draft Gate): [MILESTONE_3_STAGE_2_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_2_ARCHITECTURE.md)
+- Stage 3.2 Architecture & Implementation Plan (Revised per PR `#13` Review `6442497009`, Awaiting Authorization): [MILESTONE_3_STAGE_2_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_2_ARCHITECTURE.md)
 - Stage 3.1 Core Code (`PR #12`, merged at `ebeda64`): [entertainment.py](../../backend/app/models/entertainment.py) · [wallet.py](../../backend/app/models/wallet.py) · [0005_wallet_fifo_and_lease_reservations.py](../../backend/migrations/versions/0005_wallet_fifo_and_lease_reservations.py) · [wallet.py (schema)](../../backend/app/schemas/wallet.py) · [wallet_repository.py](../../backend/app/repositories/wallet_repository.py) · [wallet_service.py](../../backend/app/services/wallet_service.py)
 - Stage 3.1 Tests: [test_wallet_fifo_reservations.py](../../backend/tests/test_wallet_fifo_reservations.py) · [test_wallet.py](../../backend/tests/test_wallet.py) · [test_database.py](../../backend/tests/test_database.py)
 - Docs: [API_SPEC.md](../api/API_SPEC.md) · [DATABASE.md](../database/DATABASE.md) · [FEATURE_BACKLOG.md](../planning/FEATURE_BACKLOG.md) · [FEATURE_LOG.md](../implementation/FEATURE_LOG.md) · [IMPLEMENTATION_STATUS.md](../implementation/IMPLEMENTATION_STATUS.md) · [CHANGELOG.md](../implementation/CHANGELOG.md) · [TEST_PLAN.md](../testing/TEST_PLAN.md) · [TEST_RESULTS.md](../testing/TEST_RESULTS.md) · [KNOWN_ISSUES.md](../testing/KNOWN_ISSUES.md)
@@ -51,7 +51,7 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 ## 5. Next Step — Independent Review of Stage 3.1 Closeout & Stage 3.2 Architecture Plan
 
-**Next Step:** Independently review the open documentation-only PR (`docs/010-milestone3-stage2-architecture-and-closeout`) covering Stage 3.1 closeout synchronization and the detailed **Stage 3.2 — Debt Accounting & Reward Settlement** architecture plan ([MILESTONE_3_STAGE_2_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_2_ARCHITECTURE.md)). Do not merge the documentation PR or implement Stage 3.2 code/migrations/tests until reviewed and explicitly authorized by the owner. **Stages 3.2 onwards** remain gated stage-by-stage.
+**Next Step:** Independently review the updated documentation-only PR (`#13`, branch `docs/010-milestone3-stage2-architecture-and-closeout`) closing out Stage 3.1 (`PR #12` @ `ebeda64`) and presenting the revised **Stage 3.2 — Debt Accounting & Reward Settlement** architecture plan ([MILESTONE_3_STAGE_2_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_2_ARCHITECTURE.md)), which incorporates review `6442497009` revisions (`900s`/`18s`/`882s` cumulative partial-authorization accounting, durable `settled_zero`/`settled_debt` per-lease report replay, strictly service-internal extension lease primitives, `300s` TTL / `{}` confirm semantics, `Q1`–`Q5` owner-reviewed design recommendations, `POSTGRES_INT32_MAX` overflow rollback protection, and full `Migration 0006` downgrade safety guards). Do not merge PR `#13` or implement Stage 3.2 code/migrations/tests until reviewed and explicitly authorized by the owner. **Stages 3.2 onwards** remain unimplemented and gated stage-by-stage.
 
 ---
 
