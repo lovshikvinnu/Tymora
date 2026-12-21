@@ -1,7 +1,7 @@
 # Tymora — Milestone 3 Stage 3.2 Architecture & Implementation Plan
 # Debt Accounting, Explicit Extensions & Focus Reward Settlement (`FEAT-006` Foundation)
 
-> **Status:** Revised Architecture & Implementation Plan (`PR #13` Review `6442497009` Findings Resolved) — **Pending Independent Follow-Up Review & Owner Authorization**  
+> **Status:** Final Revised Architecture & Implementation Plan (`PR #13` Corrections Applied) — **Pending Independent Follow-Up Review & Owner Authorization**  
 > **Repository:** `lovshikvinnu/Tymora`  
 > **Verified `main` Baseline:** `ebeda64d523b1c5700c0d8f4cf1680477d2cb8a5aebb6cacb9320f926e5c24b8` (`PR #12` Stage 3.1 merged)  
 > **Authorization Boundary:** **Planning and documentation only.** Zero Stage 3.2 application code, models, migrations, APIs, or tests have been implemented yet. Decisions `Q1`–`Q5` in §9 record owner-reviewed architecture recommendations and **do not** authorize implementation until PR `#13` review completes and the owner explicitly authorizes coding. Stage 3.3+ remains deferred and gated.
@@ -108,36 +108,38 @@ Model **`EntertainmentPolicy`** (`entertainment_policies`):
 
 `ExtensionAuthorization` (`extension_authorizations`) tracks cumulative usage explicitly rather than inferring completion from a single report:
 
-- **Columns:** `id`, `request_id` (`FK UNIQUE`), `entertainment_session_id` (`FK`), `policy_id` (`FK`), `approved_seconds` (immutable), `consumed_seconds` (default `0`), `released_seconds` (default `0`), `status` (`'active' | 'consumed' | 'released' | 'revoked'`), `idempotency_key` (`UNIQUE`), `confirmed_at`, `released_at` (nullable), `resolved_at` (nullable), `created_at`.
-- **Database `CHECK` & Uniqueness Invariants:**
+- **Columns:** `id`, `request_id` (`FK UNIQUE`), `entertainment_session_id` (`FK`), `policy_id` (`FK`), `approved_seconds` (immutable), `consumed_seconds` (default `0`), `released_seconds` (default `0`), `status` (`'active' | 'consumed' | 'released' | 'revoked'`), `idempotency_key` (`UNIQUE`), `confirmed_at`, `released_at` (nullable), `resolved_at` (nullable), `revocation_reason` (nullable `Text` / `String(500)`), `created_at`.
+- **Mutually Consistent State & Database `CHECK` Invariants:**
   - `approved_seconds > 0 AND approved_seconds <= POSTGRES_INT32_MAX`
   - `consumed_seconds >= 0 AND consumed_seconds <= approved_seconds`
   - `released_seconds >= 0 AND released_seconds <= approved_seconds`
-  - `(status != 'active') OR (consumed_seconds < approved_seconds AND released_seconds = 0 AND resolved_at IS NULL AND released_at IS NULL)`
-  - `(status = 'active') OR (consumed_seconds + released_seconds = approved_seconds AND resolved_at IS NOT NULL)`
-  - `(status != 'consumed') OR (consumed_seconds = approved_seconds AND released_seconds = 0)`
-  - `(status NOT IN ('released', 'revoked')) OR (released_seconds > 0 AND released_at IS NOT NULL)`
+  - `status IN ('active', 'consumed', 'released', 'revoked')`
+  - **`active`:** `(status != 'active') OR (consumed_seconds < approved_seconds AND released_seconds = 0 AND released_at IS NULL AND resolved_at IS NULL AND revocation_reason IS NULL)`
+  - **`consumed`:** `(status != 'consumed') OR (consumed_seconds = approved_seconds AND released_seconds = 0 AND released_at IS NULL AND resolved_at IS NOT NULL AND revocation_reason IS NULL)`
+  - **`released`:** `(status != 'released') OR (consumed_seconds < approved_seconds AND released_seconds = approved_seconds - consumed_seconds AND released_at IS NOT NULL AND resolved_at IS NOT NULL AND revocation_reason IS NULL)`
+  - **`revoked`:** `(status != 'revoked') OR (consumed_seconds < approved_seconds AND released_seconds = approved_seconds - consumed_seconds AND released_at IS NOT NULL AND resolved_at IS NOT NULL AND revocation_reason IS NOT NULL AND length(trim(revocation_reason)) >= 1)`
   - Partial unique `uq_ext_auth_single_active_per_session` (`entertainment_session_id`) `WHERE status = 'active'`.
-- **Explicit Accounting Equations:**
-  - Remaining authorization exposure for an `'active'` authorization = `approved_seconds - consumed_seconds` (`> 0`). For non-active (`consumed`, `released`, `revoked`), remaining exposure is `0`.
-  - Cumulative-used invariant (verified by service assertions & reconciliation diagnostics): for every `ExtensionAuthorization`, `auth.consumed_seconds == COALESCE(SUM(debt_lots.amount_seconds WHERE extension_authorization_id = auth.id), 0)`.
+- **Cumulative-Used Accounting Invariant & Reconciliation Behavior:**
+  - Exact cumulative-used identity:
+    `consumed_seconds = SUM(debt_lots.amount_seconds WHERE extension_authorization_id = auth.id)` (treating zero rows as `0`).
+  - Remaining authorization exposure while `status = 'active'` is `approved_seconds - consumed_seconds` (`> 0`), and `0` in all terminal states (`consumed`, `released`, `revoked`).
+  - **Fail-closed reconciliation rule:** Every `BEGIN IMMEDIATE` operation touching an authorization (`issue_extension_lease_in_tx`, `settle_extension_lease_report_in_tx`, `release_extension_authorization_in_tx`, `revoke_extension_authorization_in_tx`) and internal reconciliation helpers verify `auth.consumed_seconds == SUM(debt_lots.amount_seconds for auth.id)`.
+    - If a mismatch is detected (`InternalError`), the service MUST **fail closed** (rejecting further lease issuance, authorization release, or revocation inside that transaction), **preserve all existing `debt_lots`, `entertainment_lease_reports`, and `extension_authorizations` audit evidence**, and **never silently overwrite counters (`consumed_seconds`/`released_seconds`) or fabricate synthetic debt** to repair the mismatch.
+    - Future audited recovery (out of Stage 3.2 scope; **no public recovery endpoint is introduced in Stage 3.2**) must inspect immutable `entertainment_lease_reports` and `debt_lots` with an explicit audit record before any corrective state repair.
 - **Concrete Partial-Usage Walkthrough (Multiple Leases & Reports):**
-  1. Confirmation approves `900s` -> `approved_seconds=900, consumed_seconds=0, released_seconds=0, status='active'`. Exposure = `900s`; Debt = `0s`.
+  1. Confirmation approves `900s` -> `approved_seconds=900, consumed_seconds=0, released_seconds=0, status='active', released_at=NULL, resolved_at=NULL, revocation_reason=NULL`. Exposure = `900s`; Debt = `0s`.
   2. Extension Lease #1 issued for `30s` (`requested_seconds <= min(policy.max_lease_seconds, approved_seconds - consumed_seconds)`), using `wallet_service._resolve_trusted_lease_issuance_time()`. Exposure stays `900s`; Debt stays `0s`.
   3. Lease #1 settled with accepted report `reported_active_seconds = 18`:
-     - Inside `BEGIN IMMEDIATE`, `settle_extension_lease_report_in_tx` locks/writes atomically:
-       - Inserts `EntertainmentLeaseReport(lease_id=L1, reported_active_seconds=18, settlement_outcome='settled_debt', wallet_transaction_id=None)`.
-       - Inserts **one** `DebtLot(extension_authorization_id=auth.id, lease_report_id=report.id, amount_seconds=18)`.
-       - Increments `auth.consumed_seconds += 18` (`18 < 900`, so `auth.status` remains `'active'`, `released_seconds = 0`, `resolved_at = NULL`).
-       - Transitions Lease #1 `status = 'settled'`.
-     - Result: Debt created = `18s`; remaining authorization exposure = `900 - 18 = 882s`. A single report NEVER marks a partial authorization consumed!
+     - Inside `BEGIN IMMEDIATE`, `settle_extension_lease_report_in_tx` verifies `auth.consumed_seconds == SUM(debt_lots)` (`0 == 0`), inserts `EntertainmentLeaseReport(lease_id=L1, reported_active_seconds=18, settlement_outcome='settled_debt', wallet_transaction_id=None)`, inserts **one** `DebtLot(extension_authorization_id=auth.id, lease_report_id=report.id, amount_seconds=18)`, increments `auth.consumed_seconds += 18` (`18 < 900`, keeping `auth.status = 'active'`, `released_seconds = 0`, `released_at = NULL`, `resolved_at = NULL`), and sets Lease #1 `status = 'settled'`.
+     - Result: Debt created = `18s`; remaining authorization exposure = `900 - 18 = 882s`. A single report NEVER marks a partial authorization consumed.
   4. Multiple subsequent leases (#2, #3, ...) reference the same `extension_authorization_id`:
      - An accepted `0s` report writes `EntertainmentLeaseReport(reported_active_seconds=0, settlement_outcome='settled_zero', wallet_transaction_id=None)`, writes **zero** `DebtLot`s, and leaves `consumed_seconds` (`18`) and exposure (`882`) unchanged.
-     - Only when cumulative `consumed_seconds == approved_seconds` (`900 == 900`) does `auth.status` transition `'active' -> 'consumed'` with `resolved_at = now_utc` (exposure becomes `0s`, allowing a fresh extension quote/confirm in the same session if debt cap allows).
-  5. When unused exposure is closed (`release_extension_authorization_in_tx` on session end -> `'released'`, or owner/policy revocation -> `'revoked'`):
-     - Inside `BEGIN IMMEDIATE` (requiring zero unsettled extension leases on that session), sets `auth.released_seconds = auth.approved_seconds - auth.consumed_seconds` (`882s`), `auth.status = 'released'` (or `'revoked'`), `auth.released_at = now_utc`, `auth.resolved_at = now_utc`.
-     - `approved_seconds` (`900`) and `consumed_seconds` (`18`) remain untouched; zero debt is created for the `882s` unused exposure; remaining exposure immediately drops to `0s`.
-- **Serialization:** `BEGIN IMMEDIATE` serializes all concurrent lease issuances, report settlements, and authorization releases; combined with `uq_entertainment_lease_single_unsettled` (only 1 unsettled lease per session), `uq_entertainment_lease_reports_lease`, and `uq_debt_lots_lease_report`, concurrent settlements cannot double-grant debt or lose increments on `auth.consumed_seconds`.
+     - Only when cumulative `consumed_seconds == approved_seconds` (`900 == 900`) does `auth.status` transition `'active' -> 'consumed'` with `resolved_at = now_utc` (`released_seconds = 0`, `released_at = NULL`, exposure = `0s`), allowing a fresh extension quote/confirm in the same session if debt cap allows.
+  5. When unused exposure is closed (`consumed_seconds < approved_seconds`):
+     - `release_extension_authorization_in_tx` (on session end) sets `released_seconds = approved_seconds - consumed_seconds` (`882s`), `status = 'released'`, `released_at = now_utc`, `resolved_at = now_utc`, `revocation_reason = NULL`.
+     - `revoke_extension_authorization_in_tx` sets `released_seconds = approved_seconds - consumed_seconds`, `status = 'revoked'`, `released_at = now_utc`, `resolved_at = now_utc`, with mandatory non-empty `revocation_reason`.
+     - In both cases `approved_seconds` (`900`) and `consumed_seconds` (`18`) stay intact, zero debt is created for the `882s` unused exposure, and remaining exposure drops to `0s`.
+- **Serialization:** All lease issuances, report settlements, releases, and revocations execute inside `BEGIN IMMEDIATE`; SQLite single-writer locking + `uq_entertainment_lease_single_unsettled` + `uq_entertainment_lease_reports_lease` + `uq_debt_lots_lease_report` prevent concurrent double-counting or lost updates.
 
 ### 4.4 Durable Lease Report Idempotency & `EntertainmentLeaseReport` Evolution
 
@@ -176,12 +178,19 @@ Stage 3.2 preserves the Stage 3.1 durable per-lease settlement receipt model cle
 
 #### Atomic Settlement Order (`focus_service._settle_completion_reward_in_tx`)
 Inside one `BEGIN IMMEDIATE` transaction on `POST /sessions/{id}/complete` and `POST /sessions/{id}/review` (`adjust_and_complete`):
-1. Check `debt_repository.get_settlement_by_focus_session(session, focus_session.id) is None` (fails cleanly if unexpectedly present).
+1. Look up durable settlement authority (`debt_repository.get_settlement_by_focus_session(session, focus_session.id)`): if a committed `FocusRewardSettlement` already exists (including `0/0/0/0/0` zero-gross settlements), **never** re-run FIFO debt repayment or `wallet_service.earn_credits_in_tx()`.
 2. Calculate `reward_calc = reward_service.calculate_reward(...)`; enforce `reward_calc.raw_reward_seconds <= POSTGRES_INT32_MAX` (`422` rollback if exceeded).
 3. Plan FIFO debt repayment (`debt_service.plan_fifo_repayment_in_tx(session, gross_reward_seconds=...)`): selects unpaid `debt_lots` (`amount_seconds - repaid > 0`) ordered deterministically `(created_at ASC, id ASC)`, allocating up to `min(gross, total_outstanding_debt)`. Yields `debt_repaid_seconds`, `alloc_slices`, and `wallet_requested_seconds = gross_reward_seconds - debt_repaid_seconds`.
 4. Call `wallet_service.earn_credits_in_tx(session, ..., requested_reward_seconds=wallet_requested_seconds, now_utc=resolved_now)`: atomically materializes overdue unreserved wallet expiry (`materialize_expired_lots`) and applies `S + A + O_unreserved` cap clamping to `wallet_requested_seconds`.
-5. Persist `FocusRewardSettlement` and flush, then persist `DebtRepaymentAllocation` rows and flush.
-6. Set `focus_session.status = "completed"`, `paused_at = None`, `ended_at = resolved_now`, **`focus_session.reward_seconds_granted = earn_result.credited_seconds`**, `updated_at = resolved_now`, flush, and save 7-day idempotency response.
+5. Persist **one** `FocusRewardSettlement` row (`0/0/0/0/0` when `gross_reward_seconds = 0`, zero allocations/wallet rows) and flush, then persist all `DebtRepaymentAllocation` rows and flush.
+6. Set `focus_session.status = "completed"`, `paused_at = None`, `ended_at = resolved_now`, **`focus_session.reward_seconds_granted = earn_result.credited_seconds`**, `updated_at = resolved_now`, flush, and save the 7-day idempotency response (`OP_FOCUS_COMPLETE` / `OP_FOCUS_REVIEW`).
+
+#### Durable Settlement Retry & Replay Protection (`complete` & `review`)
+Both `POST /api/v1/sessions/{session_id}/complete` and `POST /api/v1/sessions/{session_id}/review` (`adjust_and_complete`) share identical protection in `focus_service.py`:
+- **Committed authority:** The first successful completion writes `FocusRewardSettlement`, any `DebtRepaymentAllocation` rows, any `WalletTransaction` + `CreditLot`, terminal `focus_sessions.status = 'completed'`, and the 7-day `IdempotencyRecord` atomically in one `BEGIN IMMEDIATE` transaction. Zero-gross completions (`0/0/0/0/0`) receive this exact same durable protection.
+- **Retries within 7-day cache (same `Idempotency-Key` + matching target/payload):** `idempotency_service.lookup_cached_response` returns the original persisted response immediately without touching debt repayment or wallet earning; reusing the same `Idempotency-Key` with a different payload/target raises `409 IDEMPOTENCY_KEY_CONFLICT`.
+- **Retries after 7-day cache expiry or with a different `Idempotency-Key`:** Because `focus_session.status` is already terminal (`'completed'`), both `_complete_in_tx()` and `review_focus_session()` reject the request with **`409 INVALID_STATE_TRANSITION`** (preserving the established Stage 5 HTTP API contract without inventing a new retry endpoint) and never invoke FIFO debt repayment or `wallet_service.earn_credits_in_tx()`.
+- **Service & database defense-in-depth:** `_settle_completion_reward_in_tx()` checks `FocusRewardSettlement` directly as durable authority (failing closed with `409 INVALID_STATE_TRANSITION` rather than settling twice if invoked on an already-settled session), and `uq_focus_reward_settlements_session` (`UNIQUE (focus_session_id)`) + `uq_wallet_tx_focus_session` guarantee at the SQLite constraint layer that duplicate settlement, duplicate debt repayment, or double wallet credit is impossible.
 
 ### 4.6 Read-Only Debt APIs (`backend/app/api/v1/debt.py`)
 - **`GET /api/v1/debt`:** Strictly read-only (`Host` check only; `500 INTERNAL_ERROR` + error log if active `EntertainmentPolicy` missing/corrupted). Returns `outstanding_debt_seconds`, `active_extension_exposure_seconds`, `max_outstanding_debt_seconds`, `remaining_debt_capacity_seconds`, open `debt_lots` ordered oldest-first `(created_at ASC, id ASC)`, and UTC `as_of`.
@@ -243,7 +252,7 @@ Create online-only `backend/migrations/versions/0006_debt_accounting_and_extensi
 ## 8. Future Stage 3.2 Verification & Test Plan
 
 - **Database & Migration `0006`:** Empty & populated `0005 -> 0006` preservation, `downgrade()` safety refusals for **every** Stage 3.2 artifact (policies, requests, active/consumed/released/revoked authorizations, extension leases, zero-use extension reports, positive debt reports, debt lots, settlements, repayment allocations), offline `--sql` rejection, partial-index integrity, and all DB `CHECK`/`UNIQUE` constraints.
-- **Partial Authorization Accounting & Durable Reports:** Explicit multi-lease scenario (`900s` approved -> `30s` lease -> `18s` debt lot + `882s` remaining exposure -> `0s` report leaving `18s`/`882s` intact -> `release` marking `released_seconds=882` without mutating `approved_seconds=900` or creating extra debt); full `900s` consumption transitioning `active -> consumed` and permitting subsequent extension within `3600s`; `settled_zero` & `settled_debt` permanent replay surviving `DELETE FROM idempotency_records`; conflict `409` on mismatched payload/key; zero debt on `unsettled_missing` and late valid report settlement; `threading.Barrier(4)` concurrent lease/confirm serialization.
+- **Partial Authorization Accounting & Durable Reports:** Explicit multi-lease scenario (`900s` approved -> `30s` lease -> `18s` debt lot + `882s` remaining exposure -> `0s` report leaving `18s`/`882s` intact -> `release` marking `released_seconds=882` without mutating `approved_seconds=900` or creating extra debt, plus `revoked` with mandatory `revocation_reason`); fail-closed rejection without mutating counters or fabricating debt if `consumed_seconds != SUM(debt_lots.amount_seconds)` mismatch is detected; full `900s` consumption transitioning `active -> consumed` (`released_at IS NULL`) and permitting subsequent extension within `3600s`; `settled_zero` & `settled_debt` permanent replay surviving `DELETE FROM idempotency_records`; conflict `409` on mismatched payload/key; zero debt on `unsettled_missing` and late valid report settlement; `threading.Barrier(4)` concurrent lease/confirm serialization.
 - **Quote/Confirm & Cap Semantics:** `300s` TTL expiration, resulting-debt repayment estimate, empty `{}` confirm body rejecting client overrides, policy drift (`RewardPolicy` or `EntertainmentPolicy` change -> `409`), newly earned wallet credits/reservations/unsettled leases invalidating confirm, `paused` session allowed without resuming or issuing a lease, `> 900s` and `> 3600s` rejected without truncation.
 - **Focus Reward Settlement & Overflow:** `gross < debt`, multi-lot FIFO debt clearing (`(created_at ASC, id ASC)`) + partial wallet remainder + cap clamping across both `/complete` and `/review` (`adjust_and_complete`), zero-gross `0/0/0/0/0` settlement, `reward_seconds_granted == wallet_granted_seconds`, **reward integer overflow (`raw_reward_seconds > 2,147,483,647`) raising `422` and rolling back atomically with zero partial debt/wallet/session writes**, post-7d cache-expiry replay blocking double repayment/earning.
 - **Read-Only Debt APIs & Security:** `GET /api/v1/debt` (oldest-first lots, exposure, remaining capacity) and `GET /api/v1/debt/transactions` (signed `+`/`-`, `"grant"`/`"repay"` filter, pagination, zero writes via full table snapshot), plus `LocalhostSecurityMiddleware` enforcement across all new endpoints.
