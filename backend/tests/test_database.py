@@ -17,7 +17,10 @@ from app.core.time import utc_now
 from app.database.session import build_engine, create_session_factory, immediate_transaction
 from app.models import (
     CreditLot,
+    CreditLotReservation,
+    EntertainmentLeaseReport,
     EntertainmentSession,
+    EntertainmentSessionLease,
     EntertainmentSessionSegment,
     FocusSession,
     FocusSessionPolicyAudit,
@@ -72,6 +75,9 @@ class TestDatabaseInfrastructureAndMigrations:
             "focus_session_policy_audits",
             "entertainment_sessions",
             "entertainment_session_segments",
+            "entertainment_session_leases",
+            "credit_lot_reservations",
+            "entertainment_lease_reports",
             "wallet_transactions",
             "credit_lots",
             "wallet_allocations",
@@ -96,10 +102,15 @@ class TestDatabaseInfrastructureAndMigrations:
             "ix_entertainment_sessions_status",
             "ix_entertainment_sessions_started_at",
             "uq_entertainment_segment_single_open",
+            "uq_entertainment_lease_single_unsettled",
+            "uq_entertainment_lease_res_idempotency",
+            "ix_entertainment_leases_status",
+            "ix_credit_lot_res_lot_status",
             "uq_wallet_tx_focus_session",
-            "uq_wallet_tx_entertainment_session",
+            "uq_wallet_tx_entertainment_lease",
             "uq_wallet_tx_idempotency",
             "ix_wallet_transactions_created_at",
+            "ix_wallet_transactions_entertainment_session",
             "ix_credit_lots_fifo",
             "ix_wallet_allocations_lot",
         }
@@ -108,6 +119,22 @@ class TestDatabaseInfrastructureAndMigrations:
             uq["name"] for uq in inspector.get_unique_constraints("focus_session_policy_audits")
         }
         assert "uq_focus_policy_audit_session_seq" in policy_audit_uqs
+        lease_uqs = {
+            uq["name"] for uq in inspector.get_unique_constraints("entertainment_session_leases")
+        }
+        assert "uq_entertainment_lease_session_seq" in lease_uqs
+        res_uqs = {
+            uq["name"] for uq in inspector.get_unique_constraints("credit_lot_reservations")
+        }
+        assert "uq_credit_lot_res_lease_lot" in res_uqs
+        report_uqs = {
+            uq["name"] for uq in inspector.get_unique_constraints("entertainment_lease_reports")
+        }
+        assert {
+            "uq_entertainment_lease_reports_idempotency",
+            "uq_entertainment_lease_reports_lease",
+            "uq_entertainment_lease_reports_tx",
+        }.issubset(report_uqs)
         engine.dispose()
 
     def test_sqlite_pragmas_enabled_on_every_connection(
@@ -495,16 +522,20 @@ class TestDatabaseInfrastructureAndMigrations:
                 )
             )
             session.flush()
-            session.add(
-                WalletTransaction(
-                    id=earn_tx_id,
-                    focus_session_id=focus_id,
-                    policy_id=policy_id,
-                    transaction_type="earn",
-                    amount_seconds=1200,
-                    idempotency_key="11111111-1111-4111-8111-111111111111",
-                    created_at=now,
-                )
+            session.execute(
+                text(
+                    "INSERT INTO wallet_transactions "
+                    "(id, focus_session_id, entertainment_session_id, policy_id, transaction_type, "
+                    "amount_seconds, description, idempotency_key, created_at) "
+                    "VALUES (:id, :fsid, NULL, :pid, 'earn', 1200, NULL, :ikey, :ts)"
+                ),
+                {
+                    "id": earn_tx_id.hex,
+                    "fsid": focus_id.hex,
+                    "pid": policy_id.hex,
+                    "ikey": "11111111-1111-4111-8111-111111111111",
+                    "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+                },
             )
             session.flush()
             session.add(
@@ -518,23 +549,31 @@ class TestDatabaseInfrastructureAndMigrations:
                     created_at=now,
                 )
             )
-            session.add(
-                WalletTransaction(
-                    id=spend_tx_id,
-                    entertainment_session_id=ent_id,
-                    transaction_type="spend",
-                    amount_seconds=-300,
-                    idempotency_key="22222222-2222-4222-8222-222222222222",
-                    created_at=now + timedelta(minutes=5),
-                )
+            session.execute(
+                text(
+                    "INSERT INTO wallet_transactions "
+                    "(id, focus_session_id, entertainment_session_id, policy_id, transaction_type, "
+                    "amount_seconds, description, idempotency_key, created_at) "
+                    "VALUES (:id, NULL, :esid, NULL, 'spend', -300, NULL, :ikey, :ts)"
+                ),
+                {
+                    "id": spend_tx_id.hex,
+                    "esid": ent_id.hex,
+                    "ikey": "22222222-2222-4222-8222-222222222222",
+                    "ts": (now + timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S"),
+                },
             )
-            session.add(
-                WalletTransaction(
-                    id=expire_tx_id,
-                    transaction_type="expire",
-                    amount_seconds=-900,
-                    created_at=now + timedelta(hours=48),
-                )
+            session.execute(
+                text(
+                    "INSERT INTO wallet_transactions "
+                    "(id, focus_session_id, entertainment_session_id, policy_id, transaction_type, "
+                    "amount_seconds, description, idempotency_key, created_at) "
+                    "VALUES (:id, NULL, NULL, NULL, 'expire', -900, NULL, NULL, :ts)"
+                ),
+                {
+                    "id": expire_tx_id.hex,
+                    "ts": (now + timedelta(hours=48)).strftime("%Y-%m-%d %H:%M:%S"),
+                },
             )
             session.flush()
             session.add(
@@ -596,13 +635,33 @@ class TestDatabaseInfrastructureAndMigrations:
             }
             assert fks == {"focus_sessions", "entertainment_sessions", "reward_policies"}
 
+        with verify_engine.connect() as conn:
+            assert (
+                conn.execute(
+                    text("SELECT amount_seconds FROM wallet_transactions WHERE id = :id"),
+                    {"id": earn_tx_id.hex},
+                ).scalar_one()
+                == 1200
+            )
+            assert (
+                conn.execute(
+                    text("SELECT amount_seconds FROM wallet_transactions WHERE id = :id"),
+                    {"id": spend_tx_id.hex},
+                ).scalar_one()
+                == -300
+            )
+            assert (
+                conn.execute(
+                    text("SELECT amount_seconds FROM wallet_transactions WHERE id = :id"),
+                    {"id": expire_tx_id.hex},
+                ).scalar_one()
+                == -900
+            )
+
         session_factory = create_session_factory(verify_engine)
         with session_factory() as session:
             assert session.get(FocusSession, focus_id) is not None
             assert session.get(RewardPolicy, policy_id) is not None
-            assert session.get(WalletTransaction, earn_tx_id).amount_seconds == 1200
-            assert session.get(WalletTransaction, spend_tx_id).amount_seconds == -300
-            assert session.get(WalletTransaction, expire_tx_id).amount_seconds == -900
             assert session.get(CreditLot, lot_id).earn_transaction_id == earn_tx_id
             assert session.get(WalletAllocation, spend_alloc_id).seconds_deducted == 300
             assert session.get(WalletAllocation, expire_alloc_id).seconds_deducted == 900
@@ -656,22 +715,29 @@ class TestDatabaseInfrastructureAndMigrations:
         bad_id = uuid4()
         good_id = uuid4()
 
+        now = utc_now()
         with immediate_transaction(engine) as session:
-            session.add(
-                WalletTransaction(
-                    id=bad_id,
-                    transaction_type="earn",
-                    amount_seconds=-500,
-                    description="Corrupted historical sign",
-                )
-            )
-            session.add(
-                WalletTransaction(
-                    id=good_id,
-                    transaction_type="earn",
-                    amount_seconds=1000,
-                    description="Valid historical earn",
-                )
+            session.execute(
+                text(
+                    "INSERT INTO wallet_transactions "
+                    "(id, focus_session_id, entertainment_session_id, policy_id, transaction_type, "
+                    "amount_seconds, description, idempotency_key, created_at) "
+                    "VALUES (:id, NULL, NULL, NULL, 'earn', :amt, :desc, NULL, :ts)"
+                ),
+                [
+                    {
+                        "id": bad_id.hex,
+                        "amt": -500,
+                        "desc": "Corrupted historical sign",
+                        "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+                    },
+                    {
+                        "id": good_id.hex,
+                        "amt": 1000,
+                        "desc": "Valid historical earn",
+                        "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+                    },
+                ],
             )
         engine.dispose()
 
@@ -689,12 +755,16 @@ class TestDatabaseInfrastructureAndMigrations:
             )
             assert "_alembic_tmp_wallet_transactions" not in tables
 
-        session_factory = create_session_factory(check_engine)
-        with session_factory() as session:
-            bad_row = session.get(WalletTransaction, bad_id)
-            good_row = session.get(WalletTransaction, good_id)
-            assert bad_row is not None and bad_row.amount_seconds == -500
-            assert good_row is not None and good_row.amount_seconds == 1000
+            bad_amt = conn.execute(
+                text("SELECT amount_seconds FROM wallet_transactions WHERE id = :id"),
+                {"id": bad_id.hex},
+            ).scalar_one()
+            good_amt = conn.execute(
+                text("SELECT amount_seconds FROM wallet_transactions WHERE id = :id"),
+                {"id": good_id.hex},
+            ).scalar_one()
+            assert bad_amt == -500
+            assert good_amt == 1000
         check_engine.dispose()
 
     def test_ordinary_runtime_connections_enforce_foreign_keys_after_migrations(
@@ -831,16 +901,20 @@ class TestDatabaseInfrastructureAndMigrations:
                 )
             )
             session.flush()
-            session.add(
-                WalletTransaction(
-                    id=earn_tx_id,
-                    focus_session_id=focus_id,
-                    policy_id=p2_id,
-                    transaction_type="earn",
-                    amount_seconds=120,
-                    idempotency_key=str(uuid4()),
-                    created_at=now,
-                )
+            session.execute(
+                text(
+                    "INSERT INTO wallet_transactions "
+                    "(id, focus_session_id, entertainment_session_id, policy_id, transaction_type, "
+                    "amount_seconds, description, idempotency_key, created_at) "
+                    "VALUES (:id, :fsid, NULL, :pid, 'earn', 120, NULL, :ikey, :ts)"
+                ),
+                {
+                    "id": earn_tx_id.hex,
+                    "fsid": focus_id.hex,
+                    "pid": p2_id.hex,
+                    "ikey": str(uuid4()),
+                    "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+                },
             )
         engine.dispose()
 
@@ -1186,8 +1260,7 @@ class TestDatabaseInfrastructureAndMigrations:
         engine.dispose()
 
         # Upgrade to 0004 and verify constraints, partial unique indexes, NULL preservation, and FKs.
-        command.upgrade(alembic_cfg, "head")
-        command.check(alembic_cfg)
+        command.upgrade(alembic_cfg, "0004_focus_persisted_duration_bounds")
 
         verify_engine = build_engine(db_url)
         with verify_engine.connect() as conn:
@@ -1342,9 +1415,8 @@ class TestDatabaseInfrastructureAndMigrations:
             assert conn.execute(text("SELECT COUNT(*) FROM focus_sessions")).scalar_one() == 2
         downgraded_engine.dispose()
 
-        # Re-upgrade cleanly to 0004 head.
-        command.upgrade(alembic_cfg, "head")
-        command.check(alembic_cfg)
+        # Re-upgrade cleanly to 0004.
+        command.upgrade(alembic_cfg, "0004_focus_persisted_duration_bounds")
 
     def test_migration_0004_fails_clearly_on_invalid_historical_data_without_mutation(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1380,7 +1452,7 @@ class TestDatabaseInfrastructureAndMigrations:
         engine.dispose()
 
         with pytest.raises(RuntimeError, match="0004_focus_persisted_duration_bounds.*2147483647"):
-            command.upgrade(alembic_cfg, "head")
+            command.upgrade(alembic_cfg, "0004_focus_persisted_duration_bounds")
 
         check_engine = build_engine(db_url)
         with check_engine.connect() as conn:
@@ -1429,3 +1501,608 @@ class TestDatabaseInfrastructureAndMigrations:
         generated_sql = output_buf.getvalue()
         assert "ck_focus_sessions_active_secs_max" not in generated_sql
         assert "version_num='0004_focus_persisted_duration_bounds'" not in generated_sql
+
+    def test_migration_0005_populated_upgrade_downgrade_and_runtime_constraints(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_path = tmp_path / "populated_0005.db"
+        alembic_cfg, db_url = _make_alembic_config(db_path)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", db_url)
+
+        # Upgrade to 0004 and seed populated historical data including a legacy spend tx.
+        command.upgrade(alembic_cfg, "0004_focus_persisted_duration_bounds")
+        engine = build_engine(db_url)
+        now = utc_now()
+        policy_id = uuid4()
+        focus_id = uuid4()
+        ent1_id = uuid4()
+        ent2_id = uuid4()
+        earn_tx_id = uuid4()
+        legacy_spend_tx_id = uuid4()
+        lot_id = uuid4()
+        alloc_id = uuid4()
+
+        with immediate_transaction(engine) as session:
+            session.add(RewardPolicy(id=policy_id, is_active=True, created_at=now))
+            session.flush()
+            session.add(
+                FocusSession(
+                    id=focus_id,
+                    policy_id=policy_id,
+                    title="Deep Focus 0005",
+                    category="engineering",
+                    session_mode="manual_online",
+                    status="completed",
+                    started_at=now - timedelta(minutes=20),
+                    ended_at=now,
+                    total_active_seconds=1200,
+                    reward_seconds_granted=2400,
+                )
+            )
+            session.add(
+                EntertainmentSession(
+                    id=ent1_id,
+                    activity_label="Legacy Movie",
+                    status="completed",
+                    total_active_seconds=300,
+                    credits_deducted_seconds=300,
+                    overdraft_seconds=0,
+                )
+            )
+            session.add(
+                EntertainmentSession(
+                    id=ent2_id,
+                    activity_label="Multi-Lease Video",
+                    status="completed",
+                    total_active_seconds=60,
+                    credits_deducted_seconds=60,
+                    overdraft_seconds=0,
+                )
+            )
+            session.flush()
+            session.execute(
+                text(
+                    "INSERT INTO wallet_transactions "
+                    "(id, focus_session_id, entertainment_session_id, policy_id, transaction_type, "
+                    "amount_seconds, description, idempotency_key, created_at) "
+                    "VALUES (:id, :fsid, NULL, :pid, 'earn', 2400, NULL, :ikey, :ts)"
+                ),
+                {
+                    "id": earn_tx_id.hex,
+                    "fsid": focus_id.hex,
+                    "pid": policy_id.hex,
+                    "ikey": str(uuid4()),
+                    "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+                },
+            )
+            session.execute(
+                text(
+                    "INSERT INTO wallet_transactions "
+                    "(id, focus_session_id, entertainment_session_id, policy_id, transaction_type, "
+                    "amount_seconds, description, idempotency_key, created_at) "
+                    "VALUES (:id, NULL, :esid, NULL, 'spend', -300, 'legacy spend', :ikey, :ts)"
+                ),
+                {
+                    "id": legacy_spend_tx_id.hex,
+                    "esid": ent1_id.hex,
+                    "ikey": str(uuid4()),
+                    "ts": (now + timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S"),
+                },
+            )
+            session.flush()
+            session.add(
+                CreditLot(
+                    id=lot_id,
+                    earn_transaction_id=earn_tx_id,
+                    initial_seconds=2400,
+                    remaining_seconds=2100,
+                    expires_at=now + timedelta(hours=48),
+                    status="active",
+                    created_at=now,
+                )
+            )
+            session.flush()
+            session.add(
+                WalletAllocation(
+                    id=alloc_id,
+                    transaction_id=legacy_spend_tx_id,
+                    credit_lot_id=lot_id,
+                    seconds_deducted=300,
+                )
+            )
+        engine.dispose()
+
+        # Upgrade to 0005 head and verify schema, indexes, pragmas, FKs, and legacy rows.
+        command.upgrade(alembic_cfg, "head")
+        command.check(alembic_cfg)
+
+        verify_engine = build_engine(db_url)
+        with verify_engine.connect() as conn:
+            assert conn.execute(text("PRAGMA journal_mode;")).scalar_one() == "wal"
+            assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
+            assert conn.execute(text("PRAGMA foreign_key_check;")).fetchall() == []
+            assert (
+                MigrationContext.configure(conn).get_current_revision()
+                == "0005_wallet_fifo_and_lease_reservations"
+            )
+
+            wt_indexes = dict(
+                conn.execute(
+                    text(
+                        "SELECT name, sql FROM sqlite_master "
+                        "WHERE type = 'index' AND tbl_name = 'wallet_transactions' AND sql IS NOT NULL"
+                    )
+                ).fetchall()
+            )
+            assert "uq_wallet_tx_entertainment_session" not in wt_indexes
+            assert "WHERE entertainment_lease_id IS NOT NULL" in wt_indexes["uq_wallet_tx_entertainment_lease"]
+            assert "WHERE focus_session_id IS NOT NULL" in wt_indexes["uq_wallet_tx_focus_session"]
+            assert "WHERE idempotency_key IS NOT NULL" in wt_indexes["uq_wallet_tx_idempotency"]
+            assert "ix_wallet_transactions_entertainment_session" in wt_indexes
+
+            lease_indexes = dict(
+                conn.execute(
+                    text(
+                        "SELECT name, sql FROM sqlite_master "
+                        "WHERE type = 'index' AND tbl_name = 'entertainment_session_leases' AND sql IS NOT NULL"
+                    )
+                ).fetchall()
+            )
+            assert (
+                "WHERE status IN ('active', 'unsettled_missing')"
+                in lease_indexes["uq_entertainment_lease_single_unsettled"]
+            )
+            assert (
+                "WHERE reservation_idempotency_key IS NOT NULL"
+                in lease_indexes["uq_entertainment_lease_res_idempotency"]
+            )
+
+            wt_fks = {
+                row[2]
+                for row in conn.execute(text("PRAGMA foreign_key_list('wallet_transactions')")).fetchall()
+            }
+            assert wt_fks == {
+                "focus_sessions",
+                "entertainment_sessions",
+                "entertainment_session_leases",
+                "reward_policies",
+            }
+
+        session_factory = create_session_factory(verify_engine)
+        with session_factory() as ro_session:
+            legacy_tx = ro_session.get(WalletTransaction, legacy_spend_tx_id)
+            assert legacy_tx is not None
+            assert legacy_tx.amount_seconds == -300
+            assert legacy_tx.entertainment_lease_id is None
+            assert ro_session.get(CreditLot, lot_id).remaining_seconds == 2100
+            assert ro_session.get(WalletAllocation, alloc_id).seconds_deducted == 300
+
+        # Downgrade 0005 -> 0004 succeeds cleanly while zero Stage 3.1 / multi-spend rows exist.
+        verify_engine.dispose()
+        command.downgrade(alembic_cfg, "-1")
+        downgraded_engine = build_engine(db_url)
+        with downgraded_engine.connect() as conn:
+            assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
+            assert conn.execute(text("PRAGMA foreign_key_check;")).fetchall() == []
+            assert (
+                MigrationContext.configure(conn).get_current_revision()
+                == "0004_focus_persisted_duration_bounds"
+            )
+            tables = set(
+                conn.execute(
+                    text("SELECT name FROM sqlite_master WHERE type = 'table'")
+                ).scalars().all()
+            )
+            assert "entertainment_session_leases" not in tables
+            assert "credit_lot_reservations" not in tables
+            assert "entertainment_lease_reports" not in tables
+            wt_cols = {
+                row[1]
+                for row in conn.execute(text("PRAGMA table_info('wallet_transactions')")).fetchall()
+            }
+            assert "entertainment_lease_id" not in wt_cols
+            wt_indexes_down = dict(
+                conn.execute(
+                    text(
+                        "SELECT name, sql FROM sqlite_master "
+                        "WHERE type = 'index' AND tbl_name = 'wallet_transactions' AND sql IS NOT NULL"
+                    )
+                ).fetchall()
+            )
+            assert "uq_wallet_tx_entertainment_session" in wt_indexes_down
+            assert conn.execute(text("SELECT COUNT(*) FROM wallet_transactions")).scalar_one() == 2
+        downgraded_engine.dispose()
+
+        # Re-upgrade to 0005 head and verify runtime constraints on the new tables & indexes.
+        command.upgrade(alembic_cfg, "head")
+        command.check(alembic_cfg)
+        rt_engine = build_engine(db_url)
+        lease1_id = uuid4()
+        lease2_id = uuid4()
+        spend1_id = uuid4()
+        spend2_id = uuid4()
+        with immediate_transaction(rt_engine) as session:
+            session.add(
+                EntertainmentSessionLease(
+                    id=lease1_id,
+                    entertainment_session_id=ent2_id,
+                    sequence_number=1,
+                    entitlement_type="wallet",
+                    authorized_seconds=30,
+                    status="settled",
+                    reservation_idempotency_key=str(uuid4()),
+                    issued_at=now,
+                    expires_at=now + timedelta(seconds=30),
+                )
+            )
+            session.add(
+                EntertainmentSessionLease(
+                    id=lease2_id,
+                    entertainment_session_id=ent2_id,
+                    sequence_number=2,
+                    entitlement_type="wallet",
+                    authorized_seconds=30,
+                    status="unsettled_missing",
+                    reservation_idempotency_key=str(uuid4()),
+                    issued_at=now + timedelta(seconds=30),
+                    expires_at=now + timedelta(seconds=60),
+                )
+            )
+            session.flush()
+            session.add(
+                WalletTransaction(
+                    id=spend1_id,
+                    entertainment_session_id=ent2_id,
+                    entertainment_lease_id=lease1_id,
+                    transaction_type="spend",
+                    amount_seconds=-30,
+                    idempotency_key=str(uuid4()),
+                    created_at=now + timedelta(seconds=30),
+                )
+            )
+            session.add(
+                WalletTransaction(
+                    id=spend2_id,
+                    entertainment_session_id=ent2_id,
+                    entertainment_lease_id=lease2_id,
+                    transaction_type="spend",
+                    amount_seconds=-30,
+                    idempotency_key=str(uuid4()),
+                    created_at=now + timedelta(seconds=60),
+                )
+            )
+
+        # Second active lease on a session that already has unsettled_missing lease is rejected.
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(rt_engine) as session:
+                session.add(
+                    EntertainmentSessionLease(
+                        entertainment_session_id=ent2_id,
+                        sequence_number=3,
+                        entitlement_type="wallet",
+                        authorized_seconds=30,
+                        status="active",
+                        issued_at=now + timedelta(seconds=60),
+                        expires_at=now + timedelta(seconds=90),
+                    )
+                )
+
+        # Duplicate sequence_number per session rejected.
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(rt_engine) as session:
+                session.add(
+                    EntertainmentSessionLease(
+                        entertainment_session_id=ent2_id,
+                        sequence_number=1,
+                        entitlement_type="wallet",
+                        authorized_seconds=10,
+                        status="settled",
+                        issued_at=now,
+                        expires_at=now + timedelta(seconds=10),
+                    )
+                )
+
+        # Duplicate spend transaction for same entertainment_lease_id rejected.
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(rt_engine) as session:
+                session.add(
+                    WalletTransaction(
+                        entertainment_session_id=ent2_id,
+                        entertainment_lease_id=lease1_id,
+                        transaction_type="spend",
+                        amount_seconds=-10,
+                        idempotency_key=str(uuid4()),
+                    )
+                )
+
+        # CHECK constraint enforcement on credit_lot_reservations and entertainment_lease_reports.
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(rt_engine) as session:
+                session.add(
+                    CreditLotReservation(
+                        lease_id=lease2_id,
+                        credit_lot_id=lot_id,
+                        reserved_seconds=30,
+                        consumed_seconds=5,
+                        released_seconds=0,
+                        status="active",
+                        resolved_at=None,
+                    )
+                )
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(rt_engine) as session:
+                session.add(
+                    CreditLotReservation(
+                        lease_id=lease2_id,
+                        credit_lot_id=lot_id,
+                        reserved_seconds=30,
+                        consumed_seconds=10,
+                        released_seconds=10,
+                        status="partially_consumed",
+                        resolved_at=now,
+                    )
+                )
+        with pytest.raises(IntegrityError):
+            with immediate_transaction(rt_engine) as session:
+                session.add(
+                    EntertainmentLeaseReport(
+                        lease_id=lease1_id,
+                        reported_active_seconds=0,
+                        idempotency_key=str(uuid4()),
+                        settlement_outcome="settled_zero",
+                        wallet_transaction_id=spend1_id,
+                        reported_at=now,
+                    )
+                )
+        rt_engine.dispose()
+
+    def test_migration_0005_refuses_destructive_downgrade_with_stage31_or_multi_spend_data(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Case A: Stage 3.1 lease/reservation/report/lease-linked tx refuses downgrade.
+        db_a = tmp_path / "block_downgrade_stage31.db"
+        cfg_a, url_a = _make_alembic_config(db_a)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", url_a)
+        command.upgrade(cfg_a, "head")
+        engine_a = build_engine(url_a)
+        now = utc_now()
+        policy_id = uuid4()
+        focus_id = uuid4()
+        ent_id = uuid4()
+        earn_tx_id = uuid4()
+        lot_id = uuid4()
+        lease_id = uuid4()
+        spend_tx_id = uuid4()
+
+        with immediate_transaction(engine_a) as session:
+            session.add(RewardPolicy(id=policy_id, is_active=True, created_at=now))
+            session.flush()
+            session.add(
+                FocusSession(
+                    id=focus_id,
+                    policy_id=policy_id,
+                    title="Focus",
+                    category="coding",
+                    session_mode="manual_online",
+                    status="completed",
+                    total_active_seconds=60,
+                    reward_seconds_granted=120,
+                )
+            )
+            session.add(
+                EntertainmentSession(
+                    id=ent_id,
+                    activity_label="Gaming",
+                    status="completed",
+                    total_active_seconds=20,
+                    credits_deducted_seconds=20,
+                    overdraft_seconds=0,
+                )
+            )
+            session.flush()
+            session.add(
+                WalletTransaction(
+                    id=earn_tx_id,
+                    focus_session_id=focus_id,
+                    policy_id=policy_id,
+                    transaction_type="earn",
+                    amount_seconds=120,
+                    idempotency_key=str(uuid4()),
+                    created_at=now,
+                )
+            )
+            session.flush()
+            session.add(
+                CreditLot(
+                    id=lot_id,
+                    earn_transaction_id=earn_tx_id,
+                    initial_seconds=120,
+                    remaining_seconds=100,
+                    expires_at=now + timedelta(hours=48),
+                    status="active",
+                    created_at=now,
+                )
+            )
+            session.add(
+                EntertainmentSessionLease(
+                    id=lease_id,
+                    entertainment_session_id=ent_id,
+                    sequence_number=1,
+                    entitlement_type="wallet",
+                    authorized_seconds=30,
+                    status="settled",
+                    issued_at=now,
+                    expires_at=now + timedelta(seconds=30),
+                )
+            )
+            session.flush()
+            session.add(
+                CreditLotReservation(
+                    lease_id=lease_id,
+                    credit_lot_id=lot_id,
+                    reserved_seconds=30,
+                    consumed_seconds=20,
+                    released_seconds=10,
+                    status="partially_consumed",
+                    created_at=now,
+                    resolved_at=now + timedelta(seconds=20),
+                )
+            )
+            session.add(
+                WalletTransaction(
+                    id=spend_tx_id,
+                    entertainment_session_id=ent_id,
+                    entertainment_lease_id=lease_id,
+                    transaction_type="spend",
+                    amount_seconds=-20,
+                    idempotency_key=str(uuid4()),
+                    created_at=now + timedelta(seconds=20),
+                )
+            )
+            session.flush()
+            session.add(
+                EntertainmentLeaseReport(
+                    lease_id=lease_id,
+                    reported_active_seconds=20,
+                    idempotency_key=str(uuid4()),
+                    settlement_outcome="settled_spend",
+                    wallet_transaction_id=spend_tx_id,
+                    reported_at=now + timedelta(seconds=20),
+                )
+            )
+        engine_a.dispose()
+
+        with pytest.raises(RuntimeError, match="Cannot downgrade 0005_wallet_fifo_and_lease_reservations"):
+            command.downgrade(cfg_a, "-1")
+
+        check_a = build_engine(url_a)
+        with check_a.connect() as conn:
+            assert (
+                MigrationContext.configure(conn).get_current_revision()
+                == "0005_wallet_fifo_and_lease_reservations"
+            )
+            assert conn.execute(text("SELECT COUNT(*) FROM credit_lot_reservations")).scalar_one() == 1
+            assert conn.execute(text("SELECT COUNT(*) FROM entertainment_lease_reports")).scalar_one() == 1
+        check_a.dispose()
+
+        # Case B: Multiple spend rows on one entertainment_session_id (without lease rows) also blocks downgrade.
+        db_b = tmp_path / "block_downgrade_multispend.db"
+        cfg_b, url_b = _make_alembic_config(db_b)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", url_b)
+        command.upgrade(cfg_b, "head")
+        engine_b = build_engine(url_b)
+        ent_b_id = uuid4()
+        with immediate_transaction(engine_b) as session:
+            session.add(
+                EntertainmentSession(
+                    id=ent_b_id,
+                    activity_label="Multi-spend without lease rows",
+                    status="completed",
+                )
+            )
+            session.flush()
+            session.add(
+                WalletTransaction(
+                    entertainment_session_id=ent_b_id,
+                    transaction_type="spend",
+                    amount_seconds=-15,
+                    idempotency_key=str(uuid4()),
+                )
+            )
+            session.add(
+                WalletTransaction(
+                    entertainment_session_id=ent_b_id,
+                    transaction_type="spend",
+                    amount_seconds=-20,
+                    idempotency_key=str(uuid4()),
+                )
+            )
+        engine_b.dispose()
+
+        with pytest.raises(RuntimeError, match="multi_spend_sessions=1"):
+            command.downgrade(cfg_b, "-1")
+
+    def test_migration_0005_fails_clearly_on_invalid_historical_data_without_mutation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_path = tmp_path / "invalid_0005.db"
+        alembic_cfg, db_url = _make_alembic_config(db_path)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", db_url)
+
+        command.upgrade(alembic_cfg, "0004_focus_persisted_duration_bounds")
+        engine = build_engine(db_url)
+        now = utc_now()
+        bad_lot_id = uuid4()
+        earn_tx_id = uuid4()
+        with immediate_transaction(engine) as session:
+            session.execute(text("PRAGMA ignore_check_constraints = ON"))
+            session.execute(
+                text(
+                    "INSERT INTO wallet_transactions "
+                    "(id, focus_session_id, entertainment_session_id, policy_id, transaction_type, "
+                    "amount_seconds, description, idempotency_key, created_at) "
+                    "VALUES (:id, NULL, NULL, NULL, 'earn', 100, NULL, NULL, :ts)"
+                ),
+                {"id": earn_tx_id.hex, "ts": now.strftime("%Y-%m-%d %H:%M:%S")},
+            )
+            session.execute(
+                text(
+                    "INSERT INTO credit_lots "
+                    "(id, earn_transaction_id, initial_seconds, remaining_seconds, expires_at, "
+                    "status, created_at, updated_at) "
+                    "VALUES (:id, :txid, 100, 150, :exp, 'active', :ts, :ts)"
+                ),
+                {
+                    "id": bad_lot_id.hex,
+                    "txid": earn_tx_id.hex,
+                    "exp": (now + timedelta(hours=48)).strftime("%Y-%m-%d %H:%M:%S"),
+                    "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+                },
+            )
+            session.execute(text("PRAGMA ignore_check_constraints = OFF"))
+        engine.dispose()
+
+        with pytest.raises(RuntimeError, match="Cannot apply migration 0005_wallet_fifo_and_lease_reservations"):
+            command.upgrade(alembic_cfg, "head")
+
+        check_engine = build_engine(db_url)
+        with check_engine.connect() as conn:
+            assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
+            assert (
+                MigrationContext.configure(conn).get_current_revision()
+                == "0004_focus_persisted_duration_bounds"
+            )
+            rem = conn.execute(
+                text("SELECT remaining_seconds FROM credit_lots WHERE id = :id"),
+                {"id": bad_lot_id.hex},
+            ).scalar_one()
+            assert rem == 150
+        check_engine.dispose()
+
+    def test_migration_0005_rejects_offline_sql_generation_clearly(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import io
+
+        db_path = tmp_path / "offline_0005.db"
+        alembic_cfg, db_url = _make_alembic_config(db_path)
+        monkeypatch.setenv("TYMORA_DATABASE_URL", db_url)
+
+        command.upgrade(alembic_cfg, "0004_focus_persisted_duration_bounds")
+
+        output_buf = io.StringIO()
+        alembic_cfg.output_buffer = output_buf
+
+        with pytest.raises(
+            RuntimeError,
+            match="0005_wallet_fifo_and_lease_reservations requires online execution",
+        ):
+            command.upgrade(
+                alembic_cfg,
+                "0004_focus_persisted_duration_bounds:0005_wallet_fifo_and_lease_reservations",
+                sql=True,
+            )
+
+        generated_sql = output_buf.getvalue()
+        assert "entertainment_session_leases" not in generated_sql
+        assert "version_num='0005_wallet_fifo_and_lease_reservations'" not in generated_sql

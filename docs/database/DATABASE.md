@@ -487,20 +487,21 @@ In Milestone 3, an overdue lot with an unsettled lease reservation must not be e
 
 ---
 
-## 5. Milestone 3 Accepted Architecture Additions (Planned, Not Implemented)
+## 5. Milestone 3 Schema & Accounting Additions (Stage 3.1 Implemented; Stages 3.2–3.4 Planned)
 
-> These are accepted target-schema and accounting contracts for Milestone 3. They are not present in the current implementation and do not imply a migration has been written or run. Existing `0001`–`0004` migrations remain unchanged.
+> Stage 3.1 (`Migration 0005_wallet_fifo_and_lease_reservations`) implemented §5.1 reservation-aware wallet accounting and the core §5.5 persistence foundations (`entertainment_session_leases`, `credit_lot_reservations`, `entertainment_lease_reports`, and nullable `wallet_transactions.entertainment_lease_id` + `uq_wallet_tx_entertainment_lease`), while deferring `enforcement_devices` (`device_id` FK), `extension_authorizations` (`extension_authorization_id` FK), and §5.2–§5.4 / §5.6 tables to Stages 3.2–3.3. Existing `0001`–`0004` migrations remain unchanged.
 
-### 5.1 Reservation-aware wallet accounting
+### 5.1 Reservation-aware wallet accounting *(Implemented in Stage 3.1)*
 
 The v0.1 read-only wallet calculation is extended for active entertainment leases:
 
-- `available_balance_seconds` means spendable unreserved credit, not credit already promised to an unsettled lease.
-- `reserved_balance_seconds` is the sum of unconsumed `credit_lot_reservations` tied to the one outstanding normal-entitlement lease.
+- `available_balance_seconds` means spendable unreserved unexpired credit, not credit already promised to an unsettled lease.
+- `reserved_balance_seconds` is the sum of all `'active'` `credit_lot_reservations` (`reserved_seconds`), including active reservations against overdue lots awaiting report settlement or audited recovery.
 - For each eligible lot, `spendable_seconds = remaining_seconds - active_reserved_seconds`; it must never be negative.
+- Wallet cap headroom (`earn_credits_in_tx`) uses `cap_occupied_seconds = S + A + O_unreserved` (`sum_all_lot_remaining_seconds` inside `BEGIN IMMEDIATE` after `materialize_expired_lots` at the same `resolved_now`), preserving `S + A + O_unreserved = ledger_balance_seconds = total_lot_remaining_seconds` so unresolved overdue reservations or unmaterialized overdue lots cannot artificially create earning headroom.
 - The wallet GET remains strictly read-only. It exposes spendable and reserved amounts without issuing leases, reconciling reports, or materializing expiry.
-- The ledger reconciliation identity becomes: ledger balance = spendable unreserved credit + active lease reservations + overdue-unmaterialized credit gap, before materialization. After reports are reconciled and expiries materialized, the ledger equals the sum of all lot remaining seconds.
-- A reserved portion does not gain extra lifetime. Its lease ends no later than that lot's original `expires_at`. Expiry materialization must skip any lot with an unsettled reservation; it must not write an `expire` transaction for that reserved portion until its lease report or audited recovery is finalized. After report settlement, unused reservation is released and any expired remainder is materialized. A missing report leaves the reservation unresolved and blocks new entertainment authorization.
+- The mutually exclusive reconciliation identity is `S` (spendable unexpired unreserved credit) + `A` (all active reserved credit, including overdue) + `O_unreserved` (unreserved overdue credit awaiting materialization) = `ledger_balance_seconds` = `total_lot_remaining_seconds`.
+- A reserved portion does not gain extra lifetime. Its lease ends no later than that lot's original `expires_at`; requests crossing lot expiry are rejected (never clamped). Expiry materialization skips any lot with an unsettled reservation until its lease report or audited recovery is finalized; after report settlement, unused reservation is released and any expired remainder is materialized atomically. A missing report transitions the lease to `unsettled_missing`, preserves reservations, and blocks new authorization.
 
 ### 5.2 Versioned `entertainment_policies`
 
@@ -552,27 +553,26 @@ Policy changes are versioned; each extension request and authorization retains t
 - Unconsumed authorized seconds reserve debt capacity but are not debt. Accepted extension lease reports atomically convert reported seconds from reserved exposure into debt lots; any remaining exposure is released when the authorization is fully consumed or the session ends, without creating debt.
 - Authorization terms are immutable. Consumption is derived from accepted lease reports; session terminal state ends any remaining authorization exposure.
 
-### 5.5 Sequential lease and report records
+### 5.5 Sequential lease and report records *(Core Tables Implemented in Stage 3.1; Device & Extension FKs Deferred to Stages 3.2–3.3)*
 
-**`entertainment_session_leases`**:
+**`entertainment_session_leases`:**
 
-- `id`; `device_id` FK; `entertainment_session_id` FK; per-session `sequence_number`; `entitlement_type` (`wallet` / `extension`); `authorized_seconds`; `issued_at`; `expires_at`; nullable `extension_authorization_id` FK; target-policy version/hash.
-- Unique `(device_id, entertainment_session_id, sequence_number)`.
-- At most one unsettled lease per device/session.
-- Lease duration is at most `30` seconds initially and must not cross the next credit-lot expiry boundary for wallet-entitled time.
+- **Stage 3.1 (`Migration 0005`):** `id`; `entertainment_session_id` FK; per-session `sequence_number` (`>= 1`); `entitlement_type` (`wallet` / `extension`); `authorized_seconds` (`1 .. POSTGRES_INT32_MAX`); `status` (`active`, `unsettled_missing`, `settled`, `cancelled` — with no Stage 3.1 cancellation shortcut); nullable unique partial `reservation_idempotency_key`; `issued_at`; `expires_at`; `created_at`; `updated_at`.
+- Unique `(entertainment_session_id, sequence_number)` (`uq_entertainment_lease_session_seq`) and partial unique `uq_entertainment_lease_single_unsettled` (`WHERE status IN ('active', 'unsettled_missing')`) until Stage 3.3 adds `device_id` (`enforcement_devices` FK), `extension_authorization_id` (`extension_authorizations` FK), target-policy hash, and evolves uniqueness to `(device_id, entertainment_session_id, sequence_number)` / per-device-session unsettled constraint.
+- Lease duration is at most `30` seconds initially and must not cross the earliest reserved credit-lot expiry boundary (requests crossing expiry are rejected, never silently clamped).
+- `wallet_transactions.entertainment_lease_id` (nullable FK to `entertainment_session_leases.id`) replaces `uq_wallet_tx_entertainment_session` with `uq_wallet_tx_entertainment_lease` (`WHERE entertainment_lease_id IS NOT NULL`), preserving legacy pre-`0005` rows and permitting multiple per-lease spend transactions per session.
 
-**`credit_lot_reservations`**:
+**`credit_lot_reservations`:**
 
-- `id`; `lease_id` FK; `credit_lot_id` FK; `reserved_seconds` (> 0); `created_at`.
-- Unique `(lease_id, credit_lot_id)`. Aggregate active reservations for a lot cannot exceed its remaining seconds.
-- Reservation rows do not mutate the original lot `expires_at`.
+- `id`; `lease_id` FK; `credit_lot_id` FK; `reserved_seconds` (`1 .. POSTGRES_INT32_MAX`); `consumed_seconds` (`0`); `released_seconds` (`0`); `status` (`active`, `consumed`, `partially_consumed`, `released`); `created_at`; nullable `resolved_at`.
+- `CHECK` constraints enforce `consumed_seconds = 0 AND released_seconds = 0 AND resolved_at IS NULL` when `status = 'active'`, and `consumed_seconds + released_seconds = reserved_seconds AND resolved_at IS NOT NULL` when resolved, plus status consistency.
+- Unique `(lease_id, credit_lot_id)` (`uq_credit_lot_res_lease_lot`). Aggregate active reservations for a lot cannot exceed its `remaining_seconds`. Reservation rows do not mutate original lot `expires_at` and are retained permanently (never deleted).
 
-**`entertainment_lease_reports`**:
+**`entertainment_lease_reports`:**
 
-- `id`; `lease_id` FK UNIQUE; `reported_active_seconds` (0 through lease authorization); `reported_at`; device sequence/replay identity; accepted/recovery metadata.
-- One accepted final usage report per lease. Retries are idempotent and cannot create a second report or second debit/debt grant.
-- Wallet lease report: consume reported seconds across the lease's reserved lots in FIFO order and release all unused reservation. Extension lease report: create a debt lot only for the reported active seconds.
-- A missing report is an unresolved accounting condition, not an estimated debt amount. No subsequent lease/session is issued until an audited recovery action resolves it.
+- `id`; `lease_id` FK UNIQUE; `reported_active_seconds` (`0 .. POSTGRES_INT32_MAX`, `<= authorized_seconds`); unique `idempotency_key`; `settlement_outcome` (`settled_spend`, `settled_zero`); nullable unique `wallet_transaction_id` FK; `reported_at`; `created_at`.
+- `CHECK` (`ck_lease_reports_outcome_consistency`) binds `reported_active_seconds = 0 <-> settled_zero <-> wallet_transaction_id IS NULL` and `reported_active_seconds > 0 <-> settled_spend <-> wallet_transaction_id IS NOT NULL`, ensuring durable idempotency even for `0s` reports with no `wallet_transactions` row.
+- Wallet lease report: consumes reported seconds FIFO across the lease's active reservations, writes one `spend` `WalletTransaction` + `WalletAllocation` rows if `> 0`, resolves reservations, marks lease `settled`, and materializes overdue unreserved lots. Missing reports (`unsettled_missing`) block subsequent leases until late valid settlement or Stage 3.3 audited recovery.
 
 ### 5.6 Debt and focus reward settlement records
 

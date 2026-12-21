@@ -17,6 +17,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.constants import POSTGRES_INT32_MAX
 from app.core.ids import new_uuid
 from app.core.time import utc_now
 from app.models.base import Base
@@ -45,11 +46,11 @@ class WalletTransaction(Base):
             postgresql_where=text("focus_session_id IS NOT NULL"),
         ),
         Index(
-            "uq_wallet_tx_entertainment_session",
-            "entertainment_session_id",
+            "uq_wallet_tx_entertainment_lease",
+            "entertainment_lease_id",
             unique=True,
-            sqlite_where=text("entertainment_session_id IS NOT NULL"),
-            postgresql_where=text("entertainment_session_id IS NOT NULL"),
+            sqlite_where=text("entertainment_lease_id IS NOT NULL"),
+            postgresql_where=text("entertainment_lease_id IS NOT NULL"),
         ),
         Index(
             "uq_wallet_tx_idempotency",
@@ -60,6 +61,7 @@ class WalletTransaction(Base):
             postgresql_where=text("idempotency_key IS NOT NULL"),
         ),
         Index("ix_wallet_transactions_created_at", "created_at"),
+        Index("ix_wallet_transactions_entertainment_session", "entertainment_session_id"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
@@ -68,6 +70,9 @@ class WalletTransaction(Base):
     )
     entertainment_session_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("entertainment_sessions.id"), nullable=True
+    )
+    entertainment_lease_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("entertainment_session_leases.id"), nullable=True
     )
     policy_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("reward_policies.id"), nullable=True
@@ -125,6 +130,78 @@ class CreditLot(Base):
 
     earn_transaction: Mapped["WalletTransaction"] = relationship(back_populates="credit_lot")
     allocations: Mapped[list["WalletAllocation"]] = relationship(back_populates="credit_lot")
+    reservations: Mapped[list["CreditLotReservation"]] = relationship(
+        back_populates="credit_lot", cascade="save-update, merge"
+    )
+
+
+class CreditLotReservation(Base):
+    """Per-lease reservation against a specific credit lot with partial audit accounting."""
+
+    __tablename__ = "credit_lot_reservations"
+    __table_args__ = (
+        CheckConstraint(
+            f"reserved_seconds > 0 AND reserved_seconds <= {POSTGRES_INT32_MAX}",
+            name="ck_credit_lot_res_reserved_secs",
+        ),
+        CheckConstraint(
+            "consumed_seconds >= 0 AND consumed_seconds <= reserved_seconds",
+            name="ck_credit_lot_res_consumed_bounds",
+        ),
+        CheckConstraint(
+            "released_seconds >= 0 AND released_seconds <= reserved_seconds",
+            name="ck_credit_lot_res_released_bounds",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'consumed', 'partially_consumed', 'released')",
+            name="ck_credit_lot_res_status",
+        ),
+        CheckConstraint(
+            "(status != 'active') OR "
+            "(consumed_seconds = 0 AND released_seconds = 0 AND resolved_at IS NULL)",
+            name="ck_credit_lot_res_active_zero",
+        ),
+        CheckConstraint(
+            "(status = 'active') OR "
+            "(consumed_seconds + released_seconds = reserved_seconds AND resolved_at IS NOT NULL)",
+            name="ck_credit_lot_res_resolved_sum",
+        ),
+        CheckConstraint(
+            "(status != 'consumed') OR "
+            "(consumed_seconds = reserved_seconds AND released_seconds = 0)",
+            name="ck_credit_lot_res_consumed_exact",
+        ),
+        CheckConstraint(
+            "(status != 'partially_consumed') OR "
+            "(consumed_seconds > 0 AND released_seconds > 0)",
+            name="ck_credit_lot_res_partial_both",
+        ),
+        CheckConstraint(
+            "(status != 'released') OR "
+            "(consumed_seconds = 0 AND released_seconds = reserved_seconds)",
+            name="ck_credit_lot_res_released_exact",
+        ),
+        UniqueConstraint("lease_id", "credit_lot_id", name="uq_credit_lot_res_lease_lot"),
+        Index("ix_credit_lot_res_lot_status", "credit_lot_id", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    lease_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("entertainment_session_leases.id"), nullable=False
+    )
+    credit_lot_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("credit_lots.id"), nullable=False
+    )
+    reserved_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    consumed_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    released_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    credit_lot: Mapped["CreditLot"] = relationship(back_populates="reservations")
 
 
 class WalletAllocation(Base):

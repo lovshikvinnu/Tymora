@@ -67,10 +67,10 @@ All features follow Tymora's permanent documentation rules.
 - **Technical Design:** [DATABASE.md](../database/DATABASE.md), [ADR-003](../adr/ADR-003-ledger-credit-lots-and-fifo-expiry.md).
 - **Dependencies:** `FEAT-001`, `FEAT-004`.
 - **Implementation Tasks:** Ledger/lot/allocation models & repos, atomic write-path expiry materialization, read-only wallet queries; enforce sign invariant via both a database `CHECK` constraint (`(transaction_type = 'earn' AND amount_seconds > 0) OR (transaction_type IN ('spend', 'expire') AND amount_seconds < 0)`) and service-level validation (with an Alembic migration during `FEAT-005`).
-- **API & Database Changes:** `wallet_transactions` (`ck_wallet_transactions_sign` added in Milestone 2 Stage 1 Migration `0002_wallet_tx_sign_invariant`), `credit_lots`, `wallet_allocations`, `idempotency_records`; Stage 3 implemented `wallet_repository`, `wallet_service` (`earn_credits`, `earn_credits_in_tx`, `materialize_expired_lots`, read-only queries), `GET /api/v1/wallet`, and `GET /api/v1/wallet/transactions`.
-- **Testing Requirements:** Multi-lot FIFO deduction (Milestone 3), 48h boundary expiry, zero DB writes/pruning on `GET`, permanent ledger vs 7-day cache idempotency & `409` conflicts, selective `IntegrityError` translation, policy provenance, cap clamping, zero-credit omission, sign-invariant rejection tests (`earn <= 0`, `spend >= 0`, `expire >= 0`) at both DB (`Stage 1` tested) and service layers (`Stage 3` tested).
-- **Acceptance Criteria:** Ledger sum equals active unexpired lot sum after materialization (and equals sum of all lot remaining seconds at all times); wallet balance never negative; `earn` always positive and `spend`/`expire` always negative.
-- **Implementation Status:** `In Progress` *(Milestone 2 Stage 1 added DB `ck_wallet_transactions_sign` constraint & Migration `0002`; Stage 2 added `idempotency_service`; Stage 3 implemented & tested wallet repositories, atomic earning with permanent ledger protection & policy provenance, write-path expiry materialization with `WalletAllocation`, and strictly read-only `/api/v1/wallet` & `/api/v1/wallet/transactions`; Stage 6 verified end-to-end focus → wallet → expiry reconciliation; Stage 3.1 FIFO spending & reservations authorized 2026-12-21 to begin after PR `#11` merges, not started yet)*
+- **API & Database Changes:** `wallet_transactions` (`ck_wallet_transactions_sign` added in Migration `0002`; nullable `entertainment_lease_id` + partial `uq_wallet_tx_entertainment_lease` added in Migration `0005`), `credit_lots`, `wallet_allocations`, `idempotency_records`, `entertainment_session_leases`, `credit_lot_reservations`, `entertainment_lease_reports`; Stage 3 implemented `earn_credits` / `materialize_expired_lots` and read-only `/api/v1/wallet` + `/api/v1/wallet/transactions`; Stage 3.1 added internal lease reservations, accepted usage settlement with private FIFO `_allocate_and_consume_reserved_lots`, durable `0s` settlement reports, fail-closed `unsettled_missing`, `S + A + O_unreserved` cap headroom, and `reserved_balance_seconds` + per-lot `reserved_seconds`/`spendable_seconds` on `GET /api/v1/wallet`.
+- **Testing Requirements:** Multi-lot FIFO deduction & deterministic tie-breaking, exact `expires_at == now_utc` & reject-no-clamp expiry boundaries, zero DB writes/pruning on `GET`, permanent ledger vs 7-day cache idempotency & `409` conflicts, durable `0s` settlement replay, `S + A + O_unreserved` cap headroom & overdue partial-reservation reconciliation, `threading.Barrier(4)` concurrency, Migration `0005` upgrade/downgrade safety guards & FK checks (`23` DB + `32` wallet + `11` FIFO/reservation tests).
+- **Acceptance Criteria:** `S + A + O_unreserved == ledger_balance_seconds == total_lot_remaining_seconds` in every state; wallet balance never negative; `earn` always positive and `spend`/`expire` always negative.
+- **Implementation Status:** `Completed` *(Stage 3 merged; Stage 3.1 implemented & locally verified on `m3/stage-3-1-wallet-fifo-reservations`, awaiting independent PR review)*
 - **Known Limitations:** None.
 
 ### `FEAT-006`: Controlled Entertainment Sessions, Live Entitlements & Explicit Extensions
@@ -101,11 +101,11 @@ All features follow Tymora's permanent documentation rules.
 
 ---
 
-## Milestone 3 Planned Features (Stage 0 Accepted 2026-12-20; Stage 3.1 Authorized 2026-12-21 Post-PR #11 Merge; Not Started)
+## Milestone 3 Planned & Staged Features (`PR #11` Merged; Stage 3.1 In PR Review; Stages 3.2+ Gated)
 
 | ID | Feature | Priority | Stage | Status |
 | --- | --- | --- | --- | --- |
-| `FEAT-005` | Wallet FIFO Spending & Reservation-Aware Credit Expiry | `P0` | `3.1` | `Authorized (Post-PR #11 Merge)` |
+| `FEAT-005` | Wallet FIFO Spending & Reservation-Aware Credit Expiry | `P0` | `3.1` | `Implemented (PR In Review)` |
 | `FEAT-006` | Controlled Entertainment, Entitlements & Explicit Extensions | `P1` | `3.2–3.3` | `Approved (Per-Stage Gate)` |
 | `FEAT-103` | Windows Desktop App Enforcement Agent | `P1` | `3.4` | `Approved (Per-Stage Gate)` |
 | `FEAT-007` | Dashboard with Wallet, Debt, App Configuration & Timers | `P1` | `3.5` | `Approved (Per-Stage Gate)` |

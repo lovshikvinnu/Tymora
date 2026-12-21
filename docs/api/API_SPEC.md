@@ -215,12 +215,13 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 
 ### 6.3 Wallet (Read-Only) & Policy
 
-- **`GET /api/v1/wallet`** *(Implemented in Stage 3)*: Strictly read-only; never materializes expirations, mutates lots, or prunes `idempotency_records`. Reads active `RewardPolicy` (returns `500 INTERNAL_ERROR` and logs if missing/corrupted), sums active lots satisfying `status = 'active' AND expires_at > now_utc AND remaining_seconds > 0`, and returns `available_balance_seconds`, `max_balance_seconds`, `active_lots` (sorted `expires_at ASC, created_at ASC, id ASC`), and UTC `as_of`. `active_lots` items intentionally omit `status` because all returned lots are active, unexpired, and positive-balance.
+- **`GET /api/v1/wallet`** *(Implemented in Stage 3; extended for reservations in Stage 3.1)*: Strictly read-only; never materializes expirations, mutates lots, reconciles leases, or prunes `idempotency_records`. Reads active `RewardPolicy` (returns `500 INTERNAL_ERROR` and logs if missing/corrupted), sums active unexpired lots satisfying `status = 'active' AND expires_at > now_utc AND remaining_seconds > 0` net of active reservations (`spendable_seconds = remaining_seconds - reserved_seconds`), and returns `available_balance_seconds` (spendable unreserved unexpired credit), `reserved_balance_seconds` (sum of all `'active'` `credit_lot_reservations`, including reservations on overdue lots), `max_balance_seconds`, `active_lots` (sorted `expires_at ASC, created_at ASC, id ASC`, with per-lot `reserved_seconds` and `spendable_seconds`), and UTC `as_of`. `active_lots` items intentionally omit `status` because all returned lots are active, unexpired, and positive-balance, and omit `overdue_unmaterialized_seconds` from the HTTP payload (kept in internal reconciliation diagnostics).
 
 **Response `200 OK` (`GET /api/v1/wallet`):**
 ```json
 {
-  "available_balance_seconds": 650,
+  "available_balance_seconds": 620,
+  "reserved_balance_seconds": 30,
   "max_balance_seconds": 10800,
   "active_lots": [
     {
@@ -228,6 +229,8 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
       "earn_transaction_id": "a1111111-2222-4333-8444-555555555555",
       "initial_seconds": 250,
       "remaining_seconds": 250,
+      "reserved_seconds": 30,
+      "spendable_seconds": 220,
       "expires_at": "2026-12-21T09:00:00Z",
       "created_at": "2026-12-19T09:00:00Z"
     }
@@ -235,8 +238,6 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
   "as_of": "2026-12-19T10:00:00Z"
 }
 ```
-
-- **Milestone 3 wallet response evolution (not yet implemented):** `available_balance_seconds` will represent spendable, unreserved credit; add `reserved_balance_seconds` for seconds reserved by the single active normal-entitlement lease. Each returned lot will expose its remaining, reserved, and spendable seconds. The route remains strictly read-only and does not reconcile leases or materialize expiry.
 
 - **`GET /api/v1/wallet/transactions`** *(Implemented in Stage 3)*: Strictly read-only paginated ledger query. Supports optional `transaction_type` (`earn` | `spend` | `expire`), `limit` (default `20`, `1..100`), `offset` (default `0`, `>= 0`). Ordered by `created_at DESC, id DESC`; returns `{ items, total, limit, offset }`. Never exposes `idempotency_key`.
 
