@@ -168,6 +168,8 @@ erDiagram
     }
 ```
 
+> **Milestone 3 Schema Evolution Note:** The diagram above reflects the currently migrated `0001`–`0004` schema (`ENTERTAINMENT_SESSIONS ||--o| WALLET_TRANSACTIONS`). Under accepted [ADR-011](../adr/ADR-011-server-authoritative-entertainment-entitlements.md) and §5 below (not yet migrated), `wallet_transactions` evolves to support multiple `spend` rows per `entertainment_session_id` linked 1:1 to `entertainment_session_leases`, alongside `credit_lot_reservations`, `entertainment_lease_reports`, and separate debt-ledger tables (`ADR-012`).
+
 ---
 
 ## 3. Table Specifications

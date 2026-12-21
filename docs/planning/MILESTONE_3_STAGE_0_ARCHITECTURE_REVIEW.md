@@ -204,7 +204,7 @@ Existing focus/wallet routes remain. The following Milestone 3 route families ar
 - `GET /api/v1/debt` and `GET /api/v1/debt/transactions` — read-only debt balance and audit history.
 - `POST /api/v1/agent/enrollments` — redeem one-time device enrollment.
 - `POST /api/v1/agent/leases/renew` and `POST /api/v1/agent/leases/{lease_id}/report` — report usage and renew/finalize bounded leases.
-- `POST /api/v1/agent/devices/{device_id}/revoke` — revoke a device.
+- `POST /api/v1/devices/{device_id}/revoke` — revoke a device (owner-authorized dashboard route).
 
 Accepted route families: `POST /api/v1/extension-requests` (quote), `POST /api/v1/extension-requests/{request_id}/confirm`, `GET /api/v1/debt`, `GET /api/v1/debt/transactions`, `POST /api/v1/agent/enrollments`, `POST /api/v1/agent/leases/renew`, `POST /api/v1/agent/leases/{lease_id}/report`, and owner-authorized `POST /api/v1/devices/{device_id}/revoke`. Mutations require idempotency and atomic persistence; GET routes remain strictly read-only. Request/response schemas and detailed error payloads are implementation specifications, not permission to change these route semantics.
 
@@ -255,8 +255,8 @@ The owner-approved architecture has been synchronized across the following norma
 2. `docs/adr/ADR-005` and `ADR-007` — marked superseded with historical notes; new accepted `ADR-011`, `ADR-012`, and `ADR-013` added and indexed.
 3. `docs/api/API_SPEC.md` — accepted Milestone 3 route families, leases, extension confirmation, debt reads, and agent authentication.
 4. `docs/database/DATABASE.md` — planned target records for reservations, leases, reports, extension authorizations, debt lots, and reward settlements.
-5. `docs/architecture/SECURITY.md` — device identity, per-device credentials, privacy boundary, and fail-closed agent behavior.
-6. `docs/planning/FEATURE_BACKLOG.md`, `docs/implementation/IMPLEMENTATION_STATUS.md`, `docs/implementation/FEATURE_LOG.md`, `docs/implementation/CHANGELOG.md`, `docs/testing/TEST_PLAN.md`, `docs/testing/KNOWN_ISSUES.md`, and `docs/handoffs/CURRENT_HANDOFF.md` — synchronized roadmap and authorization status.
+5. `docs/architecture/SECURITY.md`, `SYSTEM_OVERVIEW.md`, `ARCHITECTURE.md`, `COMPONENTS.md`, and `DATA_FLOW.md` — device identity, per-device credentials, privacy boundary, fail-closed agent behavior, and controlled lease/extension flows.
+6. `README.md`, `docs/README.md`, `docs/planning/PRODUCT_VISION.md`, `ROADMAP.md`, `RELEASE_PLAN.md`, `FEATURE_BACKLOG.md`, `docs/engineering/DEVELOPMENT_SETUP.md`, `DEPLOYMENT.md`, `TESTING_STRATEGY.md`, `docs/implementation/IMPLEMENTATION_STATUS.md`, `FEATURE_LOG.md`, `CHANGELOG.md`, `docs/testing/TEST_PLAN.md`, `KNOWN_ISSUES.md`, and `docs/handoffs/CURRENT_HANDOFF.md` — synchronized roadmap, engineering guides, and authorization status.
 
 **Implementation gate:** Stage 0 architecture is accepted. No application code, Alembic migration, dashboard, Windows agent, or Milestone 3 test suite is authorized or included by this PR. A separate explicit owner authorization is required before implementation.
 

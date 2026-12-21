@@ -1,6 +1,6 @@
 # Tymora Deployment Guide
 
-> **Current Stage:** Initialization & Documentation Only — No production v0.1 artifacts deployed yet.
+> **Current Stage:** Milestone 2 Backend Implemented & Verified Locally; Milestone 3 Architecture Accepted (No production v0.1 tag released yet)
 
 ---
 

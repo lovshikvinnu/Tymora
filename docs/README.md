@@ -23,7 +23,7 @@ New contributors and AI coding agents should read in this order:
 | **Architecture** | [architecture/SYSTEM_OVERVIEW.md](architecture/SYSTEM_OVERVIEW.md) | Topology, Lovshik Hub independence, future clients |
 | | [architecture/ARCHITECTURE.md](architecture/ARCHITECTURE.md) | Modular monolith design, layer boundaries, core principles |
 | | [architecture/COMPONENTS.md](architecture/COMPONENTS.md) | Responsibility matrix per backend/frontend module |
-| | [architecture/DATA_FLOW.md](architecture/DATA_FLOW.md) | Focus recovery, reward, entertainment overdraft, and read-only flows |
+| | [architecture/DATA_FLOW.md](architecture/DATA_FLOW.md) | Focus recovery, reward, controlled entertainment leases, explicit extension/debt, and read-only flows |
 | | [architecture/SECURITY.md](architecture/SECURITY.md) | Host/Origin/Sec-Fetch-Site/`X-Tymora-Request`/CORS controls & browser vs local service rules |
 | **Planning** | [planning/PRODUCT_VISION.md](planning/PRODUCT_VISION.md) | Philosophy (**Work → Earn → Enjoy**), target users, vision |
 | | [planning/ROADMAP.md](planning/ROADMAP.md) | Releases `v0.1` through `v1.0` (Approved vs Planned) |
@@ -37,7 +37,7 @@ New contributors and AI coding agents should read in this order:
 | | [engineering/TROUBLESHOOTING.md](engineering/TROUBLESHOOTING.md) | Python 3.12, SQLite WAL, and CSRF diagnostics |
 | **Contracts** | [api/API_SPEC.md](api/API_SPEC.md) | REST `/api/v1` specification |
 | | [database/DATABASE.md](database/DATABASE.md) | SQLite WAL + SQLAlchemy 2.x schema & ledger rules |
-| **Decisions** | [adr/README.md](adr/README.md) | Accepted Architecture Decision Records (`ADR-001`–`ADR-010`) |
+| **Decisions** | [adr/README.md](adr/README.md) | Accepted Architecture Decision Records (`ADR-001`–`ADR-013`; `ADR-005` & `ADR-007` superseded) |
 | **Handoffs** | [handoffs/CURRENT_HANDOFF.md](handoffs/CURRENT_HANDOFF.md) | Active context for seamless engineer/agent takeover |
 | **Implementation** | [implementation/IMPLEMENTATION_STATUS.md](implementation/IMPLEMENTATION_STATUS.md) | Planned vs Implemented vs Tested vs Released matrix |
 | | [implementation/CHANGELOG.md](implementation/CHANGELOG.md) | Concise user-facing change history |

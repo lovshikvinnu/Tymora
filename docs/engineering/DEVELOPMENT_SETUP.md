@@ -1,7 +1,6 @@
 # Tymora Development Setup Guide
 
-> **Current Stage:** Architecture Decisions Finalized — Awaiting Implementation Approval  
-> Do not implement product features or install extra dependencies until approved.
+> **Current Stage:** Milestone 2 Backend Implemented & Verified Locally; Milestone 3 Stage 0 Architecture Accepted (Implementation Pending Authorization)
 
 ---
 
@@ -69,7 +68,7 @@ cd backend
 uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-- Liveness probe (stub): `http://127.0.0.1:8000/api/v1/health`
+- Liveness probe: `http://127.0.0.1:8000/api/v1/health`
 - Local OpenAPI docs: `http://127.0.0.1:8000/api/v1/docs`
 
 **Security rule:** Always bind to `127.0.0.1`, never `0.0.0.0`.
@@ -80,7 +79,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 ## 6. Running Tests
 
-Once test suites are implemented in `backend/tests/`:
+Run the backend test suite under `backend/tests/`:
 
 ```powershell
 cd backend

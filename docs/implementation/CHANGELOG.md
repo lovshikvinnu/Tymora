@@ -11,7 +11,7 @@ All notable user-facing changes to **Tymora** will be documented in this file.
 - Normal entertainment now targets bounded backend leases, FIFO credit-lot reservations, automatic cutoff, and original 48-hour lot-expiry preservation.
 - Extensions require a separate explicit confirmation; unused time creates no debt; actual authorized use creates separate non-expiring debt repaid FIFO by future focus rewards before any wallet credit.
 - Approved initial limits: 900 seconds per extension, 3,600 seconds maximum outstanding debt, and 30-second maximum initial agent lease. Windows desktop apps only; user-space enforcement is best-effort.
-- Updated requirements, API/database/security architecture, backlog, test plan, implementation status, feature log, and engineering handoff.
+- Updated `README.md`, `docs/README.md`, product vision, roadmap, release plan, requirements, API/database/architecture/data-flow/security docs, engineering guides, backlog, test plan, implementation status, feature log, known issues, and engineering handoff.
 - **No runtime behavior changed:** no application code, migration, UI, Windows agent, or Milestone 3 tests were implemented or executed. Draft PR #11 contains the documentation changes; implementation remains unauthorized.
 
 ### Added & Verified (Milestone 2 Stage 6 — Integration, Regression Hardening & Release Readiness)

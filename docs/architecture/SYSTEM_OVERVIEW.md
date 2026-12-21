@@ -1,7 +1,7 @@
 # Tymora System Overview
 
-> **Status:** Approved Architecture (v0.1 Design — Ready for Implementation Approval)  
-> **Related:** [ARCHITECTURE.md](ARCHITECTURE.md) · [COMPONENTS.md](COMPONENTS.md) · [ADR-001](../adr/ADR-001-modular-monolith-and-server-independence.md)
+> **Status:** Approved Architecture (Milestone 2 Implemented; Milestone 3 Stage 0 Accepted — Windows Enforcement Agent `ADR-013` Planned for Stage 3.4)  
+> **Related:** [ARCHITECTURE.md](ARCHITECTURE.md) · [COMPONENTS.md](COMPONENTS.md) · [ADR-001](../adr/ADR-001-modular-monolith-and-server-independence.md) · [ADR-013](../adr/ADR-013-windows-enforcement-agent.md)
 
 ---
 
@@ -11,7 +11,7 @@ Tymora is a personal time-intelligence and productivity reward system built on t
 
 **Work → Earn → Enjoy**
 
-Users complete productive focus sessions to earn entertainment credits into a server-authoritative wallet and spend those credits through manually controlled timed entertainment sessions.
+Users complete productive focus sessions to earn entertainment credits into a server-authoritative wallet and spend those credits through backend-authorized entertainment leases (and explicit extensions under `ADR-012`) enforced by a separate local Windows agent (`ADR-013`).
 
 ---
 
@@ -36,14 +36,19 @@ flowchart LR
         DB[("SQLite DB (WAL)<br/>tymora.db")]
     end
 
-    subgraph Future["Future Clients (Post-v0.1, Deferred)"]
-        WIN["Windows Monitoring Agent (Python)"]
-        EXT["Chrome/Edge Extension (TypeScript MV3)"]
-        AND["Android Companion (Kotlin)"]
+    subgraph M3Client["Milestone 3 Stage 3.4 Client (Accepted ADR-013, Planned)"]
+        ENF["Windows Enforcement Agent (Python, Least-Privilege, Per-Device Credential)"]
+    end
+
+    subgraph Future["Future Clients (Post-Milestone 3, Deferred)"]
+        WIN["Windows Activity Telemetry (FEAT-101)"]
+        EXT["Chrome/Edge Extension (FEAT-102 / FEAT-106)"]
+        AND["Android Companion (FEAT-104)"]
     end
 
     UI --> PROXY -->|REST JSON /api/v1| SEC --> API --> SVC --> REPO --> ORM --> DB
-    WIN -.->|Planned trusted local/device client| SEC
+    ENF -.->|Per-device credential + bounded leases| SEC
+    WIN -.->|Planned telemetry client| SEC
     EXT -.->|Planned browser extension| SEC
     AND -.->|Planned via secure tunnel| SEC
 ```

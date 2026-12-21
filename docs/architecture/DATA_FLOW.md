@@ -1,6 +1,6 @@
 # Tymora Core Data Flows
 
-> **Related:** [API_SPEC.md](../api/API_SPEC.md) · [DATABASE.md](../database/DATABASE.md) · [ADR-003](../adr/ADR-003-ledger-credit-lots-and-fifo-expiry.md) · [ADR-004](../adr/ADR-004-focus-session-segments-and-recovery-review.md) · [ADR-007](../adr/ADR-007-entertainment-overdraft-and-session-lifecycle.md) · [ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md)
+> **Related:** [API_SPEC.md](../api/API_SPEC.md) · [DATABASE.md](../database/DATABASE.md) · [ADR-003](../adr/ADR-003-ledger-credit-lots-and-fifo-expiry.md) · [ADR-004](../adr/ADR-004-focus-session-segments-and-recovery-review.md) · [ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md) · [ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md) · [ADR-011](../adr/ADR-011-server-authoritative-entertainment-entitlements.md) · [ADR-012](../adr/ADR-012-explicit-extension-debt-accounting.md) · [ADR-013](../adr/ADR-013-windows-enforcement-agent.md) *(Note: ADR-005 and ADR-007 are superseded)*
 
 ---
 
@@ -30,9 +30,11 @@ sequenceDiagram
 
     U->>API: POST /sessions/{id}/complete (Idempotency-Key)
     API->>SVC: complete_focus_session()
-    SVC->>DB: BEGIN IMMEDIATE; check idempotency; verify segment <= 4h; materialize expired lots; close segment; compute exact seconds (>=60s) * 2; clamp to 10800s; insert earn tx + 48h credit_lot
+    SVC->>DB: BEGIN IMMEDIATE; check idempotency; verify segment <= 4h; materialize expired lots; close segment; compute exact gross reward (>=60s) * 2; [M3: repay oldest debt FIFO first]; clamp remainder to 10800s; insert earn tx + 48h credit_lot
     DB-->>API: 200 OK (reward summary + wallet balance)
 ```
+
+*(Note: Milestone 2 Stages 1–6 implement focus completion and wallet earning directly; Milestone 3 Stage 3.2 inserts FIFO debt repayment ahead of wallet-cap clamping inside the same atomic transaction per [ADR-012](../adr/ADR-012-explicit-extension-debt-accounting.md).)*
 
 ### Interrupted Session Recovery Flow (`ADR-008`)
 1. A session transitions to `needs_review` if:
@@ -46,39 +48,45 @@ sequenceDiagram
 
 ---
 
-## 2. Timed Entertainment Session & Overdraft Settlement (`ADR-007`)
+## 2. Controlled Entertainment Lease & Explicit Extension Flow (`ADR-011`, `ADR-012`, `ADR-013` — Planned for Milestone 3)
+
+> **Supersedes `ADR-007` stop-time overdraft:** The earlier `v0.1` stop-only overdraft flow is superseded. Milestone 3 uses sequential backend-authorized leases, FIFO credit-lot reservations, automatic cutoff, and explicit extension debt.
 
 ```mermaid
 sequenceDiagram
     participant U as Dashboard
+    participant AG as Windows Agent (ADR-013)
     participant API as FastAPI (/api/v1)
-    participant SVC as Entertainment & Wallet Service
+    participant SVC as Entertainment, Lease & Wallet Service
     participant DB as SQLite (WAL)
 
     U->>API: POST /entertainment-sessions (start)
     API->>SVC: start_entertainment_session()
-    SVC->>DB: Verify no non-terminal entertainment session & unexpired balance > 0; insert session + segment #1
+    SVC->>DB: BEGIN IMMEDIATE; ADR-010 check; verify spendable credit > 0 & enrolled device; insert session + segment #1
     DB-->>API: 201 Created
+
+    AG->>API: POST /agent/leases/renew (device credential + Idempotency-Key)
+    API->>SVC: renew_lease()
+    SVC->>DB: BEGIN IMMEDIATE; settle prior lease if present; reserve <= 30s FIFO across unexpired lots (never crossing lot expiry)
+    DB-->>AG: Bounded lease (or block signal when spendable == 0)
 
     U->>API: POST /entertainment-sessions/{id}/pause
     API->>SVC: pause_entertainment_session()
-    SVC->>DB: BEGIN IMMEDIATE; close open segment; update total_active_seconds; status=paused
+    SVC->>DB: BEGIN IMMEDIATE; close segment; reconcile active lease; release unused reservations; status=paused
     DB-->>API: 200 OK
 
-    U->>API: POST /entertainment-sessions/{id}/resume
-    API->>SVC: resume_entertainment_session()
-    SVC->>DB: BEGIN IMMEDIATE; insert segment #2; status=active
-    DB-->>API: 200 OK
+    Note over U,AG: When spendable == 0, agent blocks configured apps unless user quotes & confirms extension (max 900s, debt cap 3600s)
 
     U->>API: POST /entertainment-sessions/{id}/stop (Idempotency-Key)
     API->>SVC: stop_entertainment_session()
-    SVC->>DB: BEGIN IMMEDIATE; check idempotency; materialize expired lots; close open segment; sum total_active_seconds; deduct min(total_active_seconds, available_balance) FIFO; record overdraft_seconds = max(0, total_active_seconds - deducted); status=completed
-    DB-->>API: 200 OK (deducted + overdraft_seconds + balance >= 0)
+    SVC->>DB: BEGIN IMMEDIATE; reconcile final lease; release unused reservations/exposure; status=completed (no implicit debt)
+    DB-->>API: 200 OK
 ```
 
-- Paused entertainment intervals do not create segments and do not consume credits.
-- No `cancel` operation exists in v0.1; previous consumption is never erased.
-- Wallet balance is never negative (`>= 0`), and `stop` never leaves the session trapped open due to insufficient credits.
+- Paused entertainment intervals do not create segments and do not consume credits; wall-clock lot expiry continues during pauses.
+- Each accepted positive normal-credit lease report writes one negative `spend` row in `wallet_transactions` linked to that lease (`entertainment_lease_id`) and allocates FIFO across its `credit_lot_reservations`.
+- No `cancel` endpoint exists; previous consumption is never erased, and wallet balance never becomes negative (`>= 0`).
+- Late stops, missing lease reports, agent delays, or backend outages never create debt automatically. Missing reports block new authorization until audited recovery resolves them.
 
 ---
 
@@ -95,15 +103,15 @@ Both `start` and `resume` operations must check for conflicts and apply session/
 ## 4. Read-Only `GET /wallet` Flow
 
 1. `GET /api/v1/wallet` executes strictly inside a **read-only** query.
-2. It sums `credit_lots.remaining_seconds` where `status = 'active'` AND `expires_at > now_utc`.
-3. No `expire` rows are written and no `credit_lots` statuses are updated during any `GET` request.
+2. Currently (Milestone 2): sums `credit_lots.remaining_seconds` where `status = 'active'` AND `expires_at > now_utc`; Milestone 3 (`DATABASE.md §5.1`, `API_SPEC.md §6.3`) refines `available_balance_seconds` to spendable unreserved credit (`remaining_seconds - active_reserved_seconds`) alongside `reserved_balance_seconds`.
+3. No `expire` rows are written, no leases are reconciled, and no `credit_lots` statuses are updated during any `GET` request.
 
 ---
 
-## 5. Application Startup Lifespan & Idempotency Flows *(Implemented in Milestone 2 Stage 2)*
+## 5. Application Startup Lifespan & Idempotency Flows *(Implemented in Milestone 2 Stages 2 & 5)*
 
 1. **FastAPI Lifespan (`app/main.py`):**
-   - `create_app()` attaches no engine at module import time; `_lifespan()` builds one SQLAlchemy `Engine` via `build_engine()` during startup, calls `initialize_default_policy(engine)` inside `BEGIN IMMEDIATE`, creates `sessionmaker`, and stores `db_engine`, `db_session_factory`, and `default_policy_id` on `application.state`.
+   - `create_app()` attaches no engine at module import time; `_lifespan()` builds one SQLAlchemy `Engine` via `build_engine()` during startup, calls `initialize_default_policy(engine)` inside `BEGIN IMMEDIATE`, runs `recover_interrupted_focus_sessions(engine)` (`Stage 5`), creates `sessionmaker`, and stores `db_engine`, `db_session_factory`, and `default_policy_id` on `application.state`.
    - Application startup does **not** run Alembic migrations or `Base.metadata.create_all()`; an unmigrated DB or invalid policy state (`total > 0` with zero active rows, or `> 1` active rows) fails startup cleanly and disposes the engine. On shutdown, `engine.dispose()` releases resources and clears `application.state`.
 2. **Idempotency Cache Flow (`idempotency_service.py`):**
    - Keys must be UUIDv4 strings (`<= 64` chars, no whitespace padding). Fingerprints hash canonical JSON (`operation`, optional `target_resource_id`, normalized `payload`) via SHA-256.
