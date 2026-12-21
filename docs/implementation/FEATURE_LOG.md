@@ -4,6 +4,14 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 3 Stage 3.1 Closeout & Stage 3.2 Architecture Planning (2026-12-21)
+
+- **Branch / Scope:** `docs/010-milestone3-stage2-architecture-and-closeout` (branched from `main` at `ebeda64d523b1c5700c0d8f4cf1680477d2cb8a5aebb6cacb9320f926e5c24b8`, documentation-only).
+- **Closeout Synchronization:** Recorded `PR #12` merge (`ebeda64d523b1c5700c0d8f4cf1680477d2cb8a5aebb6cacb9320f926e5c24b8`), `262` passing local backend tests (explicitly noting no GitHub Actions CI is configured), and gated Stages 3.2–3.5 across `CURRENT_HANDOFF.md`, `ROADMAP.md`, `RELEASE_PLAN.md`, `FEATURE_BACKLOG.md`, `IMPLEMENTATION_STATUS.md`, `DATABASE.md`, `API_SPEC.md`, `FEATURE_LOG.md`, `CHANGELOG.md`, `TEST_PLAN.md`, and `KNOWN_ISSUES.md`.
+- **Stage 3.2 Architecture & Plan:** Prepared [MILESTONE_3_STAGE_2_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_2_ARCHITECTURE.md) specifying versioned `EntertainmentPolicy`, extension quotes/confirmations, immutable `ExtensionAuthorization` exposure accounting, service-only extension-lease debt lot creation, FIFO `DebtRepaymentAllocation`, unique `FocusRewardSettlement` + atomic `focus_service` / `wallet_service` integration, read-only `/api/v1/debt*` routes, Migration `0006` design & downgrade guards, concurrency/idempotency rules, test plan, and owner decision points. No Stage 3.2+ code, migration, or tests implemented yet.
+
+---
+
 ## Milestone 3 Stage 3.1 — Wallet FIFO Spending, Credit-Lot Reservations & Reservation-Aware Expiry (`FEAT-005`) (2026-12-21)
 
 - **Branch:** `m3/stage-3-1-wallet-fifo-reservations` (branched from `main` at `0da86a59a0280d90790ca26d7e1322fedde0fd2c16523032416a3e474ea748c5`)
@@ -19,7 +27,7 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
   - Full `pytest -v` → **262 passed, 0 failed** (`305` expected non-blocking warnings) in `68.00s`.
   - `pip check` → `No broken requirements found.` (`exit 0`).
   - Temporary SQLite DB Alembic lifecycle (`upgrade head` → `check` → `downgrade -1` → `upgrade head` → `check` → `downgrade base` → `upgrade head` → `check`) → `No new upgrade operations detected.` (`exit 0`), `journal_mode=wal`, `foreign_keys=1`, `fk_check=[]`.
-- **Disposition / Remaining Work:** Stage 3.1 PR opened against `main` (unmerged; awaiting independent architecture/code review and owner merge authorization). Stages 3.2 onwards remain unstarted and gated.
+- **Disposition / Remaining Work:** Merged into `main` via `PR #12` (`ebeda64d523b1c5700c0d8f4cf1680477d2cb8a5aebb6cacb9320f926e5c24b8`; no GitHub Actions CI configured — all `262` passing tests ran locally). Next gate is independent review and owner authorization of Stage 3.2 (Debt Accounting & Reward Settlement); Stages 3.2 onwards remain unimplemented and gated.
 
 ---
 

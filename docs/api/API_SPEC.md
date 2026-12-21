@@ -3,7 +3,7 @@
 > **Status:** Approved v0.1 Contract + Milestone 3 Architecture Contract (Milestone 3 endpoints are specified but not implemented)  
 > **Base URL:** `http://127.0.0.1:8000/api/v1`  
 > **Content Type:** `application/json; charset=utf-8`  
-> **Note:** Implemented endpoints remain the health, focus-session, wallet-read, and policy endpoints listed in the implementation status. Milestone 3 entertainment, extension, debt, device, and agent endpoints below are accepted future contracts and are not implemented yet.
+> **Note:** Implemented endpoints remain `/api/v1/health`, `/api/v1/sessions*`, `/api/v1/wallet` (extended with Stage 3.1 `reserved_balance_seconds`, `reserved_seconds`, and `spendable_seconds` via merged PR `#12`), `/api/v1/wallet/transactions`, and `/api/v1/policy`. Milestone 3 extension, debt, entertainment lifecycle, device, and agent endpoints below remain accepted future contracts and are not implemented yet.
 
 ---
 
