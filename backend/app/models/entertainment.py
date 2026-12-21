@@ -140,6 +140,11 @@ class EntertainmentSessionLease(Base):
             name="ck_entertainment_leases_entitlement_type",
         ),
         CheckConstraint(
+            "(entitlement_type = 'wallet' AND extension_authorization_id IS NULL) "
+            "OR (entitlement_type = 'extension' AND extension_authorization_id IS NOT NULL)",
+            name="ck_entertainment_leases_entitlement_auth",
+        ),
+        CheckConstraint(
             f"authorized_seconds > 0 AND authorized_seconds <= {POSTGRES_INT32_MAX}",
             name="ck_entertainment_leases_authorized_secs",
         ),
@@ -167,11 +172,15 @@ class EntertainmentSessionLease(Base):
             postgresql_where=text("reservation_idempotency_key IS NOT NULL"),
         ),
         Index("ix_entertainment_leases_status", "status"),
+        Index("ix_entertainment_leases_ext_auth", "extension_authorization_id"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
     entertainment_session_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("entertainment_sessions.id"), nullable=False
+    )
+    extension_authorization_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("extension_authorizations.id"), nullable=True
     )
     sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
     entitlement_type: Mapped[str] = mapped_column(
@@ -209,14 +218,16 @@ class EntertainmentLeaseReport(Base):
             name="ck_lease_reports_active_secs",
         ),
         CheckConstraint(
-            "settlement_outcome IN ('settled_spend', 'settled_zero')",
+            "settlement_outcome IN ('settled_spend', 'settled_zero', 'settled_debt')",
             name="ck_lease_reports_outcome",
         ),
         CheckConstraint(
             "(reported_active_seconds = 0 AND settlement_outcome = 'settled_zero' "
             "AND wallet_transaction_id IS NULL) "
             "OR (reported_active_seconds > 0 AND settlement_outcome = 'settled_spend' "
-            "AND wallet_transaction_id IS NOT NULL)",
+            "AND wallet_transaction_id IS NOT NULL) "
+            "OR (reported_active_seconds > 0 AND settlement_outcome = 'settled_debt' "
+            "AND wallet_transaction_id IS NULL)",
             name="ck_lease_reports_outcome_consistency",
         ),
         UniqueConstraint("lease_id", name="uq_entertainment_lease_reports_lease"),

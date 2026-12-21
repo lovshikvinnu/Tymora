@@ -1,6 +1,13 @@
 """SQLAlchemy ORM models package."""
 
 from app.models.base import Base
+from app.models.debt import (
+    DebtLot,
+    DebtRepaymentAllocation,
+    EntertainmentExtensionRequest,
+    ExtensionAuthorization,
+    FocusRewardSettlement,
+)
 from app.models.entertainment import (
     EntertainmentLeaseReport,
     EntertainmentSession,
@@ -13,7 +20,7 @@ from app.models.focus import (
     FocusSessionReviewAudit,
     FocusSessionSegment,
 )
-from app.models.policy import RewardPolicy
+from app.models.policy import EntertainmentPolicy, RewardPolicy
 from app.models.wallet import (
     CreditLot,
     CreditLotReservation,
@@ -26,10 +33,16 @@ __all__ = [
     "Base",
     "CreditLot",
     "CreditLotReservation",
+    "DebtLot",
+    "DebtRepaymentAllocation",
+    "EntertainmentExtensionRequest",
     "EntertainmentLeaseReport",
+    "EntertainmentPolicy",
     "EntertainmentSession",
     "EntertainmentSessionLease",
     "EntertainmentSessionSegment",
+    "ExtensionAuthorization",
+    "FocusRewardSettlement",
     "FocusSession",
     "FocusSessionPolicyAudit",
     "FocusSessionReviewAudit",
