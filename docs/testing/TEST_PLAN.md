@@ -1,6 +1,6 @@
 # Tymora Test Plan (v0.1)
 
-> **Status:** Active (`v0.1` Milestone 2 Verified) — Backend Milestone 2 unit, migration, security, and cross-stage integration suites are implemented and recorded in [TEST_RESULTS.md](TEST_RESULTS.md); Milestone 3 (`FEAT-005` FIFO spending, `FEAT-006`) and `FEAT-007` dashboard tests remain pending.
+> **Status:** Active (`v0.1` Milestone 2 Verified; Milestone 3 Architecture Accepted) — Milestone 2 test evidence is recorded in [TEST_RESULTS.md](TEST_RESULTS.md). Milestone 3 (`FEAT-005`, `FEAT-006`, `FEAT-103`) and `FEAT-007` test suites are specified below but have not been implemented or run.
 
 ---
 
@@ -11,9 +11,12 @@
   - `>= min_earning_interval_seconds` (`60s` → `120s`, `90s` → `180s`, `1800s` → `3600s`, `14400s` → `28800s`, `86400s` → `172800s`) and integer floor truncation for non-divisible ratios (`1:3`, `1:2`, `3:2`, `5:4`) plus arbitrary large Python integers (`> 2,147,483,647`) for `total_active_seconds`.
   - Strict non-boolean integer validation rejecting `bool`, `float`, `str`, `None`, negative `total_active_seconds`, and rule fields outside `1..2,147,483,647`.
   - Frozen dataclass immutability and AST/import proof of zero SQLAlchemy/database dependency or mutation (wallet cap clamping `10,800s` remains tested cleanly in `test_wallet.py`).
-- **Segment & Overdraft Math (`FEAT-003`, `FEAT-006`):**
+- **Segment & Live Entitlement Math (`FEAT-003`, `FEAT-005`, `FEAT-006`):**
   - Focus/entertainment segment integer-second duration calculation (`paused` intervals excluded).
-  - Overdraft settlement math (`deducted = min(active, available)`, `overdraft_seconds = max(0, active - deducted)`).
+  - FIFO allocation across multiple credit lots with exact expiry boundaries.
+  - Reservation arithmetic (`spendable = remaining - active_reserved`), no reservation overdraw, and reserved/unused release reconciliation.
+  - Lease authorization never exceeds 30 seconds or crosses the next applicable credit-lot expiry boundary.
+  - Agent usage reports are bounded by lease allowance/window and are idempotent; duplicate, stale, out-of-order, and missing reports cannot double-spend or create debt.
 
 ---
 
@@ -54,11 +57,12 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
     - Expiry materialization (`materialize_expired_lots`): exact/`-1s`/`+1s` boundary checks, partially consumed lots, zero-remaining active lots marked expired without zero-value entries, distinct `expire` tx (`lot.expires_at`) vs `WalletAllocation` (`now_utc`) timestamps, repeated materialization idempotence, `threading.Barrier(4)` concurrent materialization, atomic rollback, expiry freeing cap headroom, and full pre/post-materialization ledger reconciliation.
     - Strictly read-only `GET /api/v1/wallet` and `GET /api/v1/wallet/transactions`: excluding overdue unmaterialized lots, omitting `status` from `CreditLotResponse`, deterministic sorting (`expires_at ASC, created_at ASC, id ASC` / `created_at DESC, id DESC`), filtering, pagination, exact total count, zero `idempotency_key` exposure, zero DB writes or idempotency pruning, `500 INTERNAL_ERROR` on missing active policy, and security middleware protection.
   - **Milestone 3 Pending:** Multi-lot FIFO deduction (`spend`) and entertainment settlement reconciliation.
-- **Timed Entertainment Sessions (`FEAT-006`):**
-  - Single non-terminal entertainment session (`active` or `paused`) enforced (`HTTP 409`).
-  - `start` with `0` available unexpired credits returns `HTTP 409`.
-  - `pause` / `resume` exclude paused intervals; no `cancel` endpoint exists.
-  - `stop` settles consumed credits; when duration exceeds available balance, deducts available unexpired balance, closes `completed`, records `overdraft_seconds`, and keeps wallet balance `>= 0`.
+- **Controlled Entertainment Sessions (`FEAT-006`, Milestone 3 — Not Yet Implemented):**
+  - Single non-terminal entertainment session (`active` or `paused`) enforced (`HTTP 409`); ADR-010 active-session exclusion remains atomic.
+  - `start` requires positive unexpired spendable credit and an enrolled/available Windows agent; configured app-process use is counted once across all targets.
+  - `pause` closes/reconciles the lease and consumes no paused time; `resume` obtains a fresh lease and rechecks credit-lot expiry.
+  - `stop` finalizes the last lease and releases unused reservations. Late stop never creates debt; legacy `overdraft_seconds` remains zero for new sessions.
+  - At normal exhaustion, the agent blocks configured apps. Extensions require a separate explicit confirmation under ADR-012.
 - **Focus & Entertainment Mutual Exclusion (`ADR-010`):**
   - Running focus session blocks entertainment `start` and `resume` (`HTTP 409`); running entertainment session blocks focus `start` and `resume` (`HTTP 409`).
   - Paused session of one type coexists with running session of the other type, and cannot resume until the conflicting active session is paused/stopped/completed.
@@ -84,6 +88,52 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
 
 ## 4. End-to-End Testing Expectations
 
-- Full local workflow (`backend` on `127.0.0.1:8000` + `dashboard` via Vite `/api` proxy):
-  - Start/pause/resume/complete focus session → verify wallet balance & lot expiry → start/pause/resume/stop entertainment session → verify FIFO deduction & ledger history → update policy → test `needs_review` recovery flow.
+- Full local workflow (after Milestone 3 implementation):
+  - Start/pause/resume/complete focus session → verify gross reward, FIFO debt repayment, wallet remainder, and lot expiry → start controlled entertainment session → verify normal lease FIFO consumption/reservations/cutoff → explicitly quote and confirm an extension → verify actual extension use creates debt → repay debt with later focus rewards → stop/lease reconciliation → update policy → test `needs_review` recovery flow.
 - Frontend checks: `tsc --noEmit` and `npm run build` succeed cleanly.
+
+---
+
+## 5. Milestone 3 Architecture Acceptance Test Expectations (Not Yet Implemented)
+
+### 5.1 Wallet FIFO, Reservations, and Expiry (`FEAT-005`, Stage 3.1)
+
+- Spend multiple lots strictly earliest-expiring-first, with deterministic tie-breakers; exact `expires_at == now_utc` is expired.
+- Reserve only unreserved remaining seconds; concurrent leases and other wallet mutations cannot reserve/spend the same seconds.
+- Wallet GET reports spendable and reserved amounts correctly and causes zero writes, expiry materialization, or lease reconciliation.
+- A normal lease is at most 30 seconds and ends no later than the relevant lot expiry.
+- Valid lease reports consume only the reserved seconds actually used, release unused reservations, and reconcile before expiry materialization.
+- Each positive normal-credit lease report creates exactly one negative spend transaction linked to that lease and its entertainment session, with FIFO wallet allocations; zero-use reports create no wallet transaction. Multiple leases in one session create multiple spend transactions without duplicate lease settlement.
+- Milestone 3 migration drops the v0.1 unique-per-entertainment-session spend index, adds unique-per-lease spend identity, preserves historical rows, sign/nonzero constraints, the focus earn unique index, and all foreign-key checks.
+- A lot expiring during a paused session is unavailable on resume; pause consumes zero.
+- Validate ledger = spendable + active reservations + overdue-unmaterialized gap before materialization and full reconciliation after settlement/materialization.
+
+### 5.2 Explicit Extension, Debt, and Focus Settlement (`FEAT-006`, Stage 3.2–3.3)
+
+- Extension quote creates no authorization/debt; a separate explicit confirmation is required.
+- Extensions are rejected unless ordinary spendable wallet balance is zero.
+- Per-extension cap (`900s`) and outstanding debt cap (`3600s`) are enforced atomically and are not silently truncated.
+- At most one extension authorization with unused approved seconds exists; outstanding debt plus unused extension exposure cannot exceed `3600s`. A fully consumed authorization may be followed by another confirmation. Lease usage converts exposure to debt atomically; session end releases unused exposure without creating debt.
+- Unused authorized extension time creates zero debt; only accepted active seconds from a valid extension lease create a debt lot.
+- Late stop, enforcement overrun, missing lease report, agent delay, or backend outage never creates debt.
+- Debt has no expiry and is separate from `wallet_transactions`; no negative wallet balance is possible.
+- Focus settlement applies gross reward to oldest debt first, then wallet cap to the remainder; `reward_seconds_granted` remains actual wallet credit.
+- Debt lots, repayment allocations, focus settlement, and wallet earn are atomic and idempotent, including zero-gross and partial-debt-repayment boundaries.
+
+### 5.3 Agent, Authentication, and Enforcement (`FEAT-103`, Stage 3.4)
+
+- One-time enrollment, unique per-device credential, credential hash/verifier at server, DPAPI-protected local storage, rotation and revocation.
+- `X-Tymora-Request` alone cannot authenticate agent writes; revoked/unknown devices receive no leases.
+- Agent observes only configured process identities/running state; no content, titles, screenshots, keystrokes, or messages are collected.
+- Multiple configured apps share one clock; overlapping processes do not multiply usage.
+- Backend outage: only remaining valid lease is honored; apps block at expiry; no offline extension.
+- Agent restart requires server reconciliation; missing reports block further leases/sessions until audited recovery and never create debt.
+- Graceful close then blocked state; force termination is off by default and opt-in per app; document best-effort user-space limitation.
+
+### 5.4 API, Concurrency, and Read Semantics
+
+- Extension quote/confirm, agent enrollment, lease report/renewal, stop, and revocation writes require idempotency and execute atomically inside `BEGIN IMMEDIATE`.
+- Lease sequence and report replay protection are checked inside the same transaction as reservation/debt settlement.
+- Debt and wallet GET APIs are strictly read-only and do not reconcile leases, materialize expiry, or prune idempotency records.
+- ADR-010 active focus/entertainment mutual exclusion remains race-safe under concurrent start/resume and lease operations.
+

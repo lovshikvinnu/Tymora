@@ -1,8 +1,8 @@
 # Tymora Implementation Status
 
-**Last Updated:** 2026-12-20  
+**Last Updated:** 2026-12-21  
 **Current Release Target:** Tymora v0.1 (`Unreleased`)  
-**Current Phase:** Milestone 2 Stages 1–6 Complete and merged to `main` (Stage 5 PR `#8`, Stage 6 PR `#9`); accepted Stage 5 architecture decision record integrated at `docs/planning/MILESTONE_2_STAGE_5_ARCHITECTURE.md`; PR `#7` closed after documentation integration
+**Current Phase:** Milestone 2 Stages 1–6 complete and merged; Milestone 3 Stage 0 architecture accepted (2026-12-20, draft PR `#11`, `ADR-011`–`013`); Milestone 3 implementation authorized (2026-12-21) — Stage 3.1 ready to start once PR `#11` merges (no Milestone 3 code implemented yet)
 
 ---
 
@@ -23,7 +23,19 @@
 | Localhost Security & CSRF Middleware (`Host`, `Origin`, `Sec-Fetch-Site`, `X-Tymora-Request`, CORS, deny-by-default methods) | `FEAT-002` | Approved (`ADR-006`) | **Implemented** | **Tested** (22 API/security tests) | Unreleased | Browser vs non-browser local service separation; `405` on unsupported methods |
 | Focus Sessions, Segments & Audited Recovery Review | `FEAT-003` | Approved (`ADR-004`, `ADR-008`, `ADR-010`, [Stage 5 Architecture Decision Record](../planning/MILESTONE_2_STAGE_5_ARCHITECTURE.md), `Q1`–`Q6`) | **Implemented** *(PR `#8` merged)* | **Tested** (29 focus lifecycle + 6 Milestone 2 cross-stage integration + DB/audit tests) | Unreleased | 9 `/api/v1/sessions*` endpoints, lifespan recovery (`FocusRecoveryIntegrityError`), Commit-Before-409 `>14,400s` guard (`pause`/`complete`/`cancel`), `ADR-010` exclusion, `reward_service` + `wallet_service` + 7d idempotency closing zero-credit replay gap, `0..POSTGRES_INT32_MAX` duration bounds |
 | Reward Calculation Engine & Policy Config | `FEAT-004` | Approved (`ADR-003`, Stage 4 Architecture) | **Implemented** *(PR `#6` merged)* | **Tested** (40 reward engine + 34 policy + 6 cross-stage integration tests) | Unreleased | Pure `calculate_reward()`, `GET`/`PUT /api/v1/policy`, identical no-op (`Q3`), immediate non-terminal reassignment (`Q1`), cap lowering allowed (`Q2`), monotonic `focus_session_policy_audits` (`Q4`), `POSTGRES_INT32_MAX` bounds |
-| Ledger Wallet, Credit Lots, Idempotency & FIFO Expiry | `FEAT-005` | Approved (`ADR-003`) | **Partially Implemented** *(Stages 1–3 merged; Stage 6 cross-stage verified)* | **Tested** (DB constraint + 16 idempotency + 32 wallet + 6 cross-stage integration tests) | Unreleased | `wallet_repository`, `wallet_service` (`earn_credits`, `materialize_expired_lots`), `GET /api/v1/wallet`, and `GET /api/v1/wallet/transactions` implemented & tested locally; zero-credit replay relies on 7d cache + Stage 5 terminal state; FIFO spending deferred to Milestone 3 |
-| Timed Entertainment Sessions & Overdraft Settlement | `FEAT-006` | Approved (`ADR-005`, `ADR-007`, `ADR-010`) | **Planned** | Not Run | Unreleased | Deferred to Milestone 3 alongside FIFO spending |
+| Ledger Wallet, Credit Lots, Idempotency & FIFO Expiry | `FEAT-005` | Approved (`ADR-003`, `ADR-011`) | **Partially Implemented** *(Stages 1–3 merged; Stage 6 cross-stage verified)* | **Tested** (DB constraint + 16 idempotency + 32 wallet + 6 cross-stage integration tests) | Unreleased | Existing earning, expiry materialization, and read-only APIs implemented; FIFO spending and reservation-aware leases remain M3 stage 3.1 work |
+| Controlled Entertainment, Live Entitlements & Explicit Extensions | `FEAT-006` | Approved (`ADR-010`–`ADR-012`) | **Planned** | Not Run | Unreleased | M3 stages 3.2–3.3; sequential 30s max leases, lot reservations, one spend transaction per positive lease report, explicit extension only, separate FIFO debt repayment; not implemented |
 | Basic Web Dashboard UI (`dashboard/`) | `FEAT-007` | Approved (`ADR-009`) | **Planned** | Not Run | Unreleased | `dashboard/` holds `.gitkeep` only |
-| Windows Agent / Extension / Android / Enforcement / Sync | `FEAT-101`–`105` | Deferred | **Deferred** | N/A | Post-v0.1 (`v0.2`–`v1.0`) | Explicitly excluded from v0.1 |
+| Windows Desktop App Enforcement Agent | `FEAT-103` | Approved (`ADR-013`) | **Planned** | Not Run | Unreleased | M3 stage 3.4; user-space, least privilege, owner-generated one-time enrollment tokens, per-device auth and bounded leases; website blocking deferred |
+| Activity tracking / browser extension / Android / server analytics | `FEAT-101`, `FEAT-102`, `FEAT-104`, `FEAT-105`, `FEAT-106` | Deferred | **Deferred** | N/A | Post-Milestone 3 | Not part of current M3 scope |
+
+
+## Milestone 3 Architecture Status
+
+- **Stage 0:** Architecture accepted 2026-12-20; documented in [Stage 0 Architecture Record](../planning/MILESTONE_3_STAGE_0_ARCHITECTURE_REVIEW.md) and accepted ADR-011 through ADR-013. Documentation-only draft PR `#11` must still be merged into `main`.
+- **Implementation Authorization (2026-12-21):** Owner authorized Milestone 3 implementation on 2026-12-21. **Stage 3.1** is authorized to begin once PR `#11` merges; **Stages 3.2 onwards** remain subject to stage-by-stage review and authorization.
+- **Stage 3.1:** Wallet FIFO and credit-lot reservation/expiry reconciliation — authorized (post-PR `#11` merge), not started.
+- **Stage 3.2–3.3:** Explicit extension/debt accounting and controlled entertainment backend — planned, subject to stage-by-stage review and authorization, not started.
+- **Stage 3.4:** Windows desktop enforcement agent — planned, subject to stage-by-stage review and authorization, not started.
+- **Stage 3.5:** Dashboard — planned, subject to stage-by-stage review and authorization, not started.
+- No Milestone 3 application code, migration, or test suite has been created or run yet.

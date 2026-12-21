@@ -4,6 +4,18 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 3 Stage 0 — Accepted Architecture Decisions & Documentation Alignment (2026-12-20)
+
+- **Branch / PR:** `docs/009-milestone3-stage0-architecture-review` · Draft PR [#11](https://github.com/lovshikvinnu/Tymora/pull/11).
+- **Baseline:** `main` at `26d3c332c91103ffa7adf79b2726203ff6e7ac654f5b2198b68e00b1f279eaf1`.
+- **Owner decisions:** The repository owner approved M3-Q1 through M3-Q8 and their recommended defaults: explicit extension only; debt created for actual confirmed extension use; FIFO productive repayment; no debt expiry; automatic cutoff; last-valid-lease outage behavior; Windows desktop apps first; 900s per-extension / 3,600s outstanding debt caps; 48-hour credit-lot expiry; least-privilege user-space agent.
+- **Architecture records:** Added accepted ADR-011 (server-authoritative entitlements and automatic cutoff), ADR-012 (explicit extensions and separate debt accounting), and ADR-013 (Windows enforcement agent, device authentication, and failure boundaries). Marked ADR-005 and ADR-007 superseded with historical notes; existing v0.1 implementation and ADR-010 remain intact.
+- **Normative docs aligned:** Updated `README.md`, `docs/README.md`, product vision, roadmap, release plan, requirements, API contract, database target schema, architecture/components/data-flow/system-overview/security docs, engineering setup/deployment/testing-strategy guides, feature backlog, implementation status, test plan, changelog, known issues, and current engineering handoff. The Stage 0 review now records owner approval.
+- **Key technical rules:** Sequential leases are capped at 30s initially; normal leases reserve FIFO credit lots and may not cross the applicable 48-hour lot-expiry boundary; each positive lease report creates one per-lease FIFO spend transaction (multiple spend rows per entertainment session are permitted via the planned M3 schema migration); missing reports block new authorization until audited recovery and never become debt; debt is separate from wallet and repaid oldest-first from gross focus rewards before wallet cap handling.
+- **Implementation / tests:** Documentation and architecture only. No application code, Alembic migration, dashboard, Windows agent, or Milestone 3 tests have been implemented or run yet.
+- **Disposition:** Stage 0 architecture acceptance was recorded on `2026-12-20`, and owner Milestone 3 implementation authorization was subsequently given on `2026-12-21`. Draft PR #11 is documentation-only and must still be merged into `main`. Stage 3.1 is authorized to begin after PR #11 merges; Stages 3.2 onwards remain subject to stage-by-stage review and authorization.
+
+
 ## Milestone 2 Stage 6 — Integration, Regression Hardening & Release-Readiness Synchronization (2026-12-19)
 
 - **Branch:** `test/007-milestone2-stage6-integration` (branched from `main` at `2868078526ff793600fdff1316bd882114721c69b5a7687644c0436e25b9b394`)

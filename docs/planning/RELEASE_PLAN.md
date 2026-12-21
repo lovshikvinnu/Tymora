@@ -14,22 +14,26 @@ Per Tymora's permanent engineering governance, no milestone or release is comple
 
 ---
 
-## 2. Release v0.1 — Manual Core & Dashboard
+## 2. Release v0.1 — Core Backend, Controlled Entertainment, Windows Cutoff & Dashboard
 
 ### Scope Included (`Approved`)
-- `FEAT-001` through `FEAT-007` (see [FEATURE_BACKLOG.md](FEATURE_BACKLOG.md))
+- `FEAT-001` through `FEAT-007` plus the Windows desktop-app enforcement subset `FEAT-103` (see [FEATURE_BACKLOG.md](FEATURE_BACKLOG.md) and [MILESTONE_3_STAGE_0_ARCHITECTURE_REVIEW.md](MILESTONE_3_STAGE_0_ARCHITECTURE_REVIEW.md))
 
-### Scope Explicitly Excluded
-- Automatic Windows/browser tracking, app/site blocking, Android app, full offline sync, automatic classification, advanced analytics.
+### Scope Explicitly Excluded (Post-Milestone 3)
+- Automatic Windows/browser activity telemetry (`FEAT-101`, `FEAT-102`), website/browser blocking (`FEAT-106`), Android app (`FEAT-104`), full offline sync (`FEAT-105`), automatic classification, and advanced analytics.
 
-### Recommended Implementation Milestones
-1. **Milestone 1 (`FEAT-001` + `FEAT-002`):** Python `3.12` venv + pinned `requirements.txt`/`requirements-dev.txt`, SQLite WAL + Alembic initial schema, Host/Origin/Sec-Fetch-Site/`X-Tymora-Request` security middleware.
-2. **Milestone 2 (`FEAT-003` + `FEAT-004`):** Focus sessions, segments, restart/>4h recovery review + audit records, reward calculation & policy API.
-3. **Milestone 3 (`FEAT-005` + `FEAT-006`):** Wallet ledger, credit lots, FIFO expiry, timed entertainment sessions (`start`/`pause`/`resume`/`stop` + overdraft settlement).
-4. **Milestone 4 (`FEAT-007`):** Vite + React + TypeScript + Tailwind dashboard with proxy, committed `package-lock.json`, and E2E verification.
+### Implementation Milestones
+1. **Milestone 1 (`FEAT-001` + `FEAT-002`, Complete):** Python `3.12` venv + pinned `requirements.txt`/`requirements-dev.txt`, SQLite WAL + Alembic initial schema, Host/Origin/Sec-Fetch-Site/`X-Tymora-Request` security middleware.
+2. **Milestone 2 (`FEAT-003` + `FEAT-004` + partial `FEAT-005`, Complete):** Focus sessions, segments, restart/>4h recovery review + audit records, reward calculation & policy API, wallet earning, expiry materialization, and read-only wallet APIs.
+3. **Milestone 3 (`FEAT-005` completion + `FEAT-006` + `FEAT-103` + `FEAT-007`, Stage 0 Accepted 2026-12-20; Implementation Authorized 2026-12-21 — Stage 3.1 Post-PR `#11` Merge, Stages 3.2+ Per-Stage Gate; Not Started Yet):**
+   - **Stage 3.1:** Wallet FIFO spending, lease reservations, and reservation-aware expiry.
+   - **Stage 3.2:** Explicit extension authorizations, separate non-expiring debt ledger, and atomic FIFO debt repayment from focus rewards.
+   - **Stage 3.3:** Controlled entertainment session lifecycle, sequential bounded leases (`<= 30s`), and usage-report settlement (`ADR-011`, `ADR-012`).
+   - **Stage 3.4:** Least-privilege Windows desktop-app enforcement agent (`FEAT-103`, `ADR-013`).
+   - **Stage 3.5:** Vite + React + TypeScript + Tailwind dashboard (`FEAT-007`) with proxy, committed `package-lock.json`, wallet/debt/extension/app-config UX, and E2E verification.
 
 ### Exit Criteria for v0.1 Tag
-- All v0.1 unit, integration, security, and E2E tests pass and are recorded in [TEST_RESULTS.md](../testing/TEST_RESULTS.md).
+- All v0.1 unit, integration, security, agent-boundary, and E2E tests pass and are recorded in [TEST_RESULTS.md](../testing/TEST_RESULTS.md).
 - Clean Alembic upgrade from empty SQLite DB (`alembic upgrade head`).
 - `dashboard/` builds cleanly (`npm run build`) with `package-lock.json` committed and zero embedded secrets.
 - `IMPLEMENTATION_STATUS.md`, `FEATURE_LOG.md`, `CHANGELOG.md`, and `CURRENT_HANDOFF.md` updated for `v0.1.0`.

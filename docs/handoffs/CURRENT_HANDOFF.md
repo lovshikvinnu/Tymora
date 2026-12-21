@@ -1,22 +1,22 @@
 # Tymora Current Engineering Handoff
 
-**Handoff Date:** 2026-12-20  
-**Current Development Phase:** Tymora `v0.1` — **Milestone 2 Complete (Stages 1–6 merged); Stage 5 Architecture Decision Record integrated into `main`; superseded documentation PR `#7` closed**  
+**Handoff Date:** 2026-12-21  
+**Current Development Phase:** Tymora — **Milestone 2 Complete; Milestone 3 Stage 0 architecture accepted (2026-12-20, PR `#11` draft); Milestone 3 implementation authorized (2026-12-21) — Stage 3.1 begins after PR `#11` merges; no Milestone 3 code implemented yet**  
 **Latest Implementation Commit:** `dd6355fc88ddc7703eaee49581aa86d22c387a008c3d81ba75760483fd9eeb57` (Stage 6 PR `#9` merged; subsequent closeout is documentation-only)  
-**Active Development Branch:** None — Milestone 2 implementation is merged to `main`.  
-**Authorization Boundary:** Milestone 2 Stages 1–6 are merged. The accepted Stage 5 architecture record and historical handoff are now incorporated into `main`, and PR `#7` is closed. Milestone 3 planning may proceed; Milestone 3 implementation is not yet authorized.
+**Active Development Branch:** `docs/009-milestone3-stage0-architecture-review` — documentation-only draft PR #11; no implementation branch is active.  
+**Authorization Boundary:** Milestone 2 Stages 1–6 are merged. Milestone 3 Stage 0 architecture decisions (`ADR-011`–`ADR-013`) were accepted on **2026-12-20**, and owner implementation authorization was given on **2026-12-21**. PR #11 is documentation-only and must still be merged into `main` before coding begins. **Stage 3.1** is authorized to begin after PR #11 merges; **Stages 3.2 onwards** remain subject to stage-by-stage review and authorization.
 
 ---
 
 ## 1. Project Overview
 
-Tymora is a personal time-intelligence and productivity reward system built around **Work → Earn → Enjoy**. Users complete manual productive focus sessions to earn entertainment credits into a server-authoritative SQLite ledger wallet and spend them via manually controlled timed entertainment sessions, operated as an independent service inside **Lovshik Hub** (`127.0.0.1:8000`).
+Tymora is a personal time-intelligence and productivity reward system built around **Work → Earn → Enjoy**. Users complete manual productive focus sessions to earn entertainment credits into a server-authoritative SQLite ledger wallet. Milestone 3's accepted architecture adds controlled timed entertainment, explicit extensions, debt repayment, and a separate Windows enforcement agent; those features are not implemented yet. The backend remains an independent service inside **Lovshik Hub** (`127.0.0.1:8000`).
 
 ---
 
 ## 2. Approved Architecture & Milestone 2 Progress (`Option B: Focus-to-Earn`)
 
-- **Approved Core ADRs:** `ADR-001` through `ADR-010` ([docs/adr/](../adr/README.md)).
+- **Approved Core ADRs:** `ADR-001` through `ADR-013`, with ADR-005 and ADR-007 superseded by ADR-011/012 ([docs/adr/](../adr/README.md)).
 - **Milestone 2 Staged Implementation Sequence:**
   1. **Stage 1 (Merged at `3843e94`):** Synchronous SQLite driver hardening, `FocusSession.review_audits` `delete-orphan` removal, `env.py` SQLite FK migration lifecycle, and online-only Migration `0002_wallet_tx_sign_invariant`.
   2. **Stage 2 (Merged at `e14a5dc`):** FastAPI `lifespan`, `app.state` DB dependencies (`dependencies.py`), atomic default `RewardPolicy` startup bootstrap (`BEGIN IMMEDIATE`), and reusable transaction-scoped 7-day `IdempotencyRecord` infrastructure.
@@ -50,6 +50,16 @@ Tymora is a personal time-intelligence and productivity reward system built arou
 
 ---
 
-## 5. Next Authorized Step
+## 5. Next Step — Merge PR #11, Then Begin Authorized Stage 3.1
 
-**Next Step:** Scope Milestone 3 (`FEAT-005` FIFO spending, `FEAT-006` entertainment endpoints, and dashboard `FEAT-007`) against the completed Milestone 2 baseline. No Milestone 3 implementation work is authorized until its scope and architecture are separately approved.
+**Next Step:** Complete independent review and merge of documentation-only PR #11 into `main`. Stage 0 architecture acceptance was recorded on **2026-12-20** and owner implementation authorization was given on **2026-12-21**; **Stage 3.1** (wallet FIFO spending and reservation-aware expiry) is authorized to begin once PR #11 merges, while **Stages 3.2 onwards** (debt accounting, entertainment leases, Windows agent, and dashboard) remain subject to stage-by-stage review and authorization. No Milestone 3 code or migration has been implemented yet.
+
+
+## 6. Milestone 3 Architecture Handoff
+
+- **Accepted Stage 0 record:** [MILESTONE_3_STAGE_0_ARCHITECTURE_REVIEW.md](../planning/MILESTONE_3_STAGE_0_ARCHITECTURE_REVIEW.md)
+- **Accepted decisions:** [ADR-011](../adr/ADR-011-server-authoritative-entertainment-entitlements.md) · [ADR-012](../adr/ADR-012-explicit-extension-debt-accounting.md) · [ADR-013](../adr/ADR-013-windows-enforcement-agent.md)
+- **Core rules:** ordinary wallet credit is consumed FIFO through reserved bounded leases (maximum 30 seconds, not crossing lot expiry); each positive normal lease report creates one FIFO wallet spend transaction linked to the lease, so a session may have multiple spend rows; extension requires explicit quote + confirmation; maximum 900 seconds per extension and 3,600 seconds outstanding debt; unused extension time creates no debt; focus rewards repay oldest debt first; wallet remains non-negative.
+- **Agent boundary:** Windows desktop apps selected by the user only; least privilege; per-device credentials; outage blocks at lease expiry; no private-content monitoring; best-effort user-space enforcement.
+- **Current PR:** [PR #11 — Stage 0 architecture documentation](https://github.com/lovshikvinnu/Tymora/pull/11). It is documentation-only, still in draft, and must be merged before Stage 3.1 implementation starts.
+- **Implementation status:** No Milestone 3 application code, migrations, or tests have been implemented yet. Stage 3.1 is authorized to begin after PR #11 merges; Stages 3.2 onwards remain subject to stage-by-stage review and authorization.

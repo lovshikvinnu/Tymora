@@ -33,5 +33,5 @@ Digital entertainment is always one click away, making willpower alone an unreli
 
 ## 5. Long-Term Vision
 
-- **v0.1 Foundation:** Reliable manual focus tracking (with recovery review), ledger wallet, timed entertainment sessions, and dashboard UI.
-- **Automated Cross-Device Ecosystem (v0.2–v1.0):** Automated Windows activity tracking, Chrome/Edge MV3 browser monitoring, active app/website blocking when credits hit zero, Kotlin Android companion app, offline resilience, and Lovshik Hub hosting on a dedicated always-on mini PC or server.
+- **v0.1 Foundation & Controlled Enjoyment:** Reliable manual focus tracking (with recovery review), ledger wallet with FIFO reservations, server-authoritative entertainment leases, explicit extension debt with FIFO productive repayment, least-privilege Windows desktop-app enforcement (`ADR-011`–`ADR-013`), and dashboard UI.
+- **Automated Cross-Device Ecosystem (v0.2–v1.0):** Automated Windows activity telemetry, Chrome/Edge MV3 browser monitoring, website/browser blocking enforcement (`FEAT-106`), Kotlin Android companion app, offline resilience, and Lovshik Hub hosting on a dedicated always-on mini PC or server.
