@@ -190,14 +190,16 @@ class FocusSessionListResponse(BaseModel):
 
 
 class FocusSessionRewardOutcomeResponse(BaseModel):
-    """Reward calculation and wallet credit-issuance summary on session completion."""
+    """Reward calculation, FIFO debt repayment, and wallet credit summary on completion."""
 
     total_active_seconds: int
     raw_reward_seconds: int
     threshold_met: bool
+    debt_repaid_seconds: int
     requested_reward_seconds: int
     credited_seconds: int
     forfeited_seconds: int
+    remaining_outstanding_debt_seconds: int
     transaction_id: UUID | None
     credit_lot_id: UUID | None
     available_balance_seconds: int
