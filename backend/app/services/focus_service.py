@@ -24,8 +24,9 @@ from app.core.exceptions import (
 from app.core.ids import parse_uuidv4
 from app.core.time import coerce_utc, ensure_utc, utc_now
 from app.database.session import immediate_transaction
+from app.models.debt import DebtRepaymentAllocation, FocusRewardSettlement
 from app.models.focus import FocusSession, FocusSessionReviewAudit, FocusSessionSegment
-from app.repositories import focus_repository, policy_repository
+from app.repositories import debt_repository, focus_repository, policy_repository
 from app.schemas.focus import (
     CurrentFocusSessionResponse,
     FocusMode,
@@ -40,7 +41,13 @@ from app.schemas.focus import (
     FocusSessionRewardOutcomeResponse,
     FocusSessionStartRequest,
 )
-from app.services import idempotency_service, policy_service, reward_service, wallet_service
+from app.services import (
+    debt_service,
+    idempotency_service,
+    policy_service,
+    reward_service,
+    wallet_service,
+)
 from app.services.reward_service import RewardPolicyRules
 
 logger = logging.getLogger(__name__)
@@ -287,7 +294,22 @@ def _settle_completion_reward_in_tx(
     description: str,
     resolved_now: datetime,
 ) -> FocusSessionRewardOutcomeResponse:
-    """Compute pure reward, grant wallet credits, and finalize completed focus state."""
+    """Atomically settle gross focus reward: overflow guard -> FIFO debt -> wallet -> completion."""
+    # Step 1: Durable settlement guard (fail closed if already settled).
+    existing_settlement = debt_repository.get_settlement_by_focus_session(
+        session, focus_session.id
+    )
+    if existing_settlement is not None:
+        raise ConflictError(
+            code="INVALID_STATE_TRANSITION",
+            message="Focus session reward has already been settled.",
+            details={
+                "focus_session_id": str(focus_session.id),
+                "settlement_id": str(existing_settlement.id),
+            },
+        )
+
+    # Step 2: Calculate gross reward and reject signed 32-bit overflow before any writes.
     assigned_policy = policy_repository.get_policy_by_id(session, focus_session.policy_id)
     if assigned_policy is None:
         logger.error(
@@ -303,16 +325,81 @@ def _settle_completion_reward_in_tx(
         min_earning_interval_seconds=assigned_policy.min_earning_interval_seconds,
     )
     reward_calc = reward_service.calculate_reward(active_seconds, rules)
+    if reward_calc.raw_reward_seconds > POSTGRES_INT32_MAX:
+        raise ValidationError(
+            f"Calculated gross reward ({reward_calc.raw_reward_seconds}s) exceeds maximum "
+            f"persisted limit of {POSTGRES_INT32_MAX} seconds.",
+            details={
+                "focus_session_id": str(focus_session.id),
+                "raw_reward_seconds": reward_calc.raw_reward_seconds,
+                "max_reward_seconds": POSTGRES_INT32_MAX,
+            },
+        )
+
+    # Step 3: Plan FIFO debt repayment (read-only, fail closed on ledger corruption).
+    repayment_plan = debt_service.plan_fifo_repayment_in_tx(
+        session, reward_calc.raw_reward_seconds
+    )
+
+    # Step 4: Earn only the post-debt remainder into the wallet (preserving cap & expiry).
     earn_result = wallet_service.earn_credits_in_tx(
         session,
         focus_session_id=focus_session.id,
         policy_id=assigned_policy.id,
-        requested_reward_seconds=reward_calc.raw_reward_seconds,
+        requested_reward_seconds=repayment_plan.wallet_requested_seconds,
         idempotency_key=idempotency_key,
         description=description,
         now_utc=resolved_now,
     )
+    if earn_result.replayed:
+        raise InternalError(
+            "Wallet earning reported replay for an unsettled focus session.",
+            details={"focus_session_id": str(focus_session.id)},
+        )
 
+    cap_forfeited = (
+        earn_result.forfeited_seconds
+        if earn_result.forfeited_seconds is not None
+        else repayment_plan.wallet_requested_seconds - earn_result.credited_seconds
+    )
+
+    # Step 5: Persist durable FocusRewardSettlement and non-zero DebtRepaymentAllocations.
+    settlement = FocusRewardSettlement(
+        focus_session_id=focus_session.id,
+        gross_reward_seconds=repayment_plan.gross_reward_seconds,
+        debt_repaid_seconds=repayment_plan.debt_repaid_seconds,
+        wallet_requested_seconds=repayment_plan.wallet_requested_seconds,
+        wallet_granted_seconds=earn_result.credited_seconds,
+        cap_forfeited_seconds=cap_forfeited,
+        created_at=resolved_now,
+    )
+    debt_repository.create_focus_reward_settlement(session, settlement)
+
+    for slice_item in repayment_plan.allocations:
+        if slice_item.seconds_repaid <= 0:
+            continue
+        debt_repository.create_debt_repayment_allocation(
+            session,
+            DebtRepaymentAllocation(
+                settlement_id=settlement.id,
+                debt_lot_id=slice_item.debt_lot_id,
+                seconds_repaid=slice_item.seconds_repaid,
+                created_at=resolved_now,
+            ),
+        )
+
+    post_repayment_debt = debt_repository.sum_outstanding_debt(session)
+    if post_repayment_debt != repayment_plan.remaining_outstanding_debt_seconds:
+        raise InternalError(
+            "Post-settlement outstanding debt does not match FIFO repayment plan.",
+            details={
+                "focus_session_id": str(focus_session.id),
+                "expected_remaining_debt": repayment_plan.remaining_outstanding_debt_seconds,
+                "actual_remaining_debt": post_repayment_debt,
+            },
+        )
+
+    # Step 6: Finalize completed focus session (reward_seconds_granted == actual wallet credit).
     focus_session.status = "completed"
     focus_session.paused_at = None
     focus_session.ended_at = resolved_now
@@ -324,15 +411,11 @@ def _settle_completion_reward_in_tx(
         total_active_seconds=reward_calc.total_active_seconds,
         raw_reward_seconds=reward_calc.raw_reward_seconds,
         threshold_met=reward_calc.threshold_met,
-        requested_reward_seconds=(
-            earn_result.requested_reward_seconds
-            if earn_result.requested_reward_seconds is not None
-            else reward_calc.raw_reward_seconds
-        ),
+        debt_repaid_seconds=repayment_plan.debt_repaid_seconds,
+        requested_reward_seconds=repayment_plan.wallet_requested_seconds,
         credited_seconds=earn_result.credited_seconds,
-        forfeited_seconds=(
-            earn_result.forfeited_seconds if earn_result.forfeited_seconds is not None else 0
-        ),
+        forfeited_seconds=cap_forfeited,
+        remaining_outstanding_debt_seconds=post_repayment_debt,
         transaction_id=earn_result.transaction_id,
         credit_lot_id=earn_result.credit_lot_id,
         available_balance_seconds=earn_result.available_balance_seconds,

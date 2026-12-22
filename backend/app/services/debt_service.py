@@ -157,6 +157,28 @@ class DebtLedgerSnapshot:
     as_of: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class PlannedDebtRepaymentSlice:
+    """Single deterministic FIFO debt-lot repayment slice (no database writes)."""
+
+    debt_lot_id: UUID
+    seconds_repaid: int
+    lot_remaining_before: int
+    lot_remaining_after: int
+
+
+@dataclass(frozen=True, slots=True)
+class FifoRepaymentPlan:
+    """Read-only FIFO debt repayment plan for an atomic focus reward settlement."""
+
+    gross_reward_seconds: int
+    debt_repaid_seconds: int
+    wallet_requested_seconds: int
+    starting_outstanding_debt_seconds: int
+    remaining_outstanding_debt_seconds: int
+    allocations: tuple[PlannedDebtRepaymentSlice, ...]
+
+
 def _validate_strict_int(
     value: int, *, field_name: str, minimum: int, maximum: int = POSTGRES_INT32_MAX
 ) -> int:
@@ -1529,4 +1551,83 @@ def get_debt_ledger_snapshot(
         remaining_debt_capacity_seconds=remaining_capacity,
         open_debt_lots=open_lots,
         as_of=resolved_now,
+    )
+
+
+def plan_fifo_repayment_in_tx(
+    session: Session,
+    gross_reward_seconds: int,
+) -> FifoRepaymentPlan:
+    """Plan deterministic FIFO debt repayment without performing any database writes.
+
+    Reads debt using fail-closed repository helpers (``sum_outstanding_debt`` and
+    ``list_open_debt_lots_fifo`` ordered by ``created_at ASC, id ASC``), allocating
+    up to ``min(gross_reward_seconds, total_outstanding_debt)``.
+    """
+    validated_gross = _validate_strict_int(
+        gross_reward_seconds, field_name="gross_reward_seconds", minimum=0
+    )
+
+    total_outstanding = debt_repository.sum_outstanding_debt(session)
+    open_lots = debt_repository.list_open_debt_lots_fifo(session)
+    sum_open_remaining = sum(remaining for _, remaining in open_lots)
+    if sum_open_remaining != total_outstanding:
+        logger.error(
+            "Debt ledger mismatch during FIFO planning: open_lots_sum=%d != total_outstanding=%d.",
+            sum_open_remaining,
+            total_outstanding,
+        )
+        raise InternalError(
+            "Debt accounting invariant violated: open debt lots do not reconcile with outstanding debt.",
+            details={
+                "open_lots_remaining_sum": sum_open_remaining,
+                "total_outstanding_debt": total_outstanding,
+            },
+        )
+
+    if validated_gross == 0 or total_outstanding == 0:
+        return FifoRepaymentPlan(
+            gross_reward_seconds=validated_gross,
+            debt_repaid_seconds=0,
+            wallet_requested_seconds=validated_gross,
+            starting_outstanding_debt_seconds=total_outstanding,
+            remaining_outstanding_debt_seconds=total_outstanding,
+            allocations=(),
+        )
+
+    target_repay = min(validated_gross, total_outstanding)
+    remaining_budget = target_repay
+    planned_slices: list[PlannedDebtRepaymentSlice] = []
+    total_allocated = 0
+
+    for lot, lot_remaining in open_lots:
+        if remaining_budget <= 0:
+            break
+        take = min(remaining_budget, lot_remaining)
+        if take <= 0:
+            continue
+        planned_slices.append(
+            PlannedDebtRepaymentSlice(
+                debt_lot_id=lot.id,
+                seconds_repaid=take,
+                lot_remaining_before=lot_remaining,
+                lot_remaining_after=lot_remaining - take,
+            )
+        )
+        total_allocated += take
+        remaining_budget -= take
+
+    if total_allocated != target_repay:
+        raise InternalError(
+            "FIFO debt repayment allocation sum does not match target repayment.",
+            details={"target_repay": target_repay, "total_allocated": total_allocated},
+        )
+
+    return FifoRepaymentPlan(
+        gross_reward_seconds=validated_gross,
+        debt_repaid_seconds=total_allocated,
+        wallet_requested_seconds=validated_gross - total_allocated,
+        starting_outstanding_debt_seconds=total_outstanding,
+        remaining_outstanding_debt_seconds=total_outstanding - total_allocated,
+        allocations=tuple(planned_slices),
     )
