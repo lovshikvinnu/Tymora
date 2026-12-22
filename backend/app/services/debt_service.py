@@ -44,6 +44,7 @@ EXTENSION_QUOTE_TTL_SECONDS = 300
 OP_EXTENSION_REQUEST = "extension_request"
 
 _VALID_AUTHORIZATION_STATUSES = frozenset({"active", "consumed", "released", "revoked"})
+_VALID_DEBT_TRANSACTION_TYPES = frozenset({"grant", "repay"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +178,32 @@ class FifoRepaymentPlan:
     starting_outstanding_debt_seconds: int
     remaining_outstanding_debt_seconds: int
     allocations: tuple[PlannedDebtRepaymentSlice, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DebtTransactionItem:
+    """Read-only debt grant or repayment entry returned by history queries."""
+
+    id: UUID
+    transaction_type: Literal["grant", "repay"]
+    amount_seconds: int
+    debt_lot_id: UUID
+    extension_authorization_id: UUID | None
+    lease_report_id: UUID | None
+    repayment_allocation_id: UUID | None
+    settlement_id: UUID | None
+    focus_session_id: UUID | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class DebtTransactionsPage:
+    """Read-only paginated debt grant and repayment history."""
+
+    items: tuple[DebtTransactionItem, ...]
+    total: int
+    limit: int
+    offset: int
 
 
 def _validate_strict_int(
@@ -1630,4 +1657,58 @@ def plan_fifo_repayment_in_tx(
         starting_outstanding_debt_seconds=total_outstanding,
         remaining_outstanding_debt_seconds=total_outstanding - total_allocated,
         allocations=tuple(planned_slices),
+    )
+
+
+def list_debt_transactions(
+    session: Session,
+    *,
+    transaction_type: Literal["grant", "repay"] | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> DebtTransactionsPage:
+    """Return strictly read-only paginated debt grant and repayment history (newest first)."""
+    if (
+        transaction_type is not None
+        and transaction_type not in _VALID_DEBT_TRANSACTION_TYPES
+    ):
+        raise ValidationError(
+            f"Invalid transaction_type {transaction_type!r}; expected one of "
+            f"{sorted(_VALID_DEBT_TRANSACTION_TYPES)}."
+        )
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 100:
+        raise ValidationError("limit must be an integer between 1 and 100.")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValidationError("offset must be a non-negative integer.")
+
+    rows = debt_repository.list_debt_transactions(
+        session,
+        transaction_type=transaction_type,
+        limit=limit,
+        offset=offset,
+    )
+    total = debt_repository.count_debt_transactions(
+        session,
+        transaction_type=transaction_type,
+    )
+    items = tuple(
+        DebtTransactionItem(
+            id=row.id,
+            transaction_type=row.transaction_type,  # type: ignore[arg-type]
+            amount_seconds=row.amount_seconds,
+            debt_lot_id=row.debt_lot_id,
+            extension_authorization_id=row.extension_authorization_id,
+            lease_report_id=row.lease_report_id,
+            repayment_allocation_id=row.repayment_allocation_id,
+            settlement_id=row.settlement_id,
+            focus_session_id=row.focus_session_id,
+            created_at=row.created_at,
+        )
+        for row in rows
+    )
+    return DebtTransactionsPage(
+        items=items,
+        total=total,
+        limit=limit,
+        offset=offset,
     )
