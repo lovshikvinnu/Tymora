@@ -1235,3 +1235,506 @@ class TestDebtLedgerFIFOAndConcurrency:
             stored_auth = s.get(ExtensionAuthorization, auth_id)
             assert stored_auth is not None and stored_auth.consumed_seconds == 35
         engine.dispose()
+
+
+class TestPR16ReviewRegressions:
+    def test_quote_separates_cap_projection_from_resulting_debt_repayment_estimate(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Review #1: cap projection (100+200+300=600) vs resulting debt (100+300=400)."""
+        db_url = _setup_migrated_db(tmp_path, "quote_sep_calc.db")
+        _bootstrap_policies(db_url)
+        engine = build_engine(db_url)
+
+        t0 = datetime(2026, 12, 22, 15, 0, 0, tzinfo=timezone.utc)
+        monkeypatch.setattr(debt_service, "utc_now", lambda: t0)
+
+        # Session 1 accumulates 100s outstanding debt + 200s active extension exposure, then closes.
+        es1_id = _seed_entertainment_session(engine, status="active", label="Session1")
+        q_debt = debt_service.create_extension_quote(
+            engine,
+            entertainment_session_id=es1_id,
+            requested_seconds=100,
+            idempotency_key=str(uuid4()),
+        )
+        auth_debt = debt_service.confirm_extension_request(
+            engine, request_id=q_debt.request_id, idempotency_key=str(uuid4()), payload={}
+        )
+        rem = 100
+        seq = 1
+        while rem > 0:
+            take = min(30, rem)
+            lease = debt_service.issue_extension_lease(
+                engine,
+                entertainment_session_id=es1_id,
+                extension_authorization_id=auth_debt.authorization_id,
+                sequence_number=seq,
+                requested_seconds=take,
+                idempotency_key=str(uuid4()),
+            )
+            seq += 1
+            debt_service.settle_extension_lease_report(
+                engine,
+                lease_id=lease.lease_id,
+                reported_active_seconds=take,
+                idempotency_key=str(uuid4()),
+            )
+            rem -= take
+
+        q_exp = debt_service.create_extension_quote(
+            engine,
+            entertainment_session_id=es1_id,
+            requested_seconds=200,
+            idempotency_key=str(uuid4()),
+        )
+        debt_service.confirm_extension_request(
+            engine, request_id=q_exp.request_id, idempotency_key=str(uuid4()), payload={}
+        )
+        with immediate_transaction(engine) as s:
+            ent1 = s.get(EntertainmentSession, es1_id)
+            assert ent1 is not None
+            ent1.status = "completed"
+            ent1.ended_at = t0
+
+        # Session 2 requests 300s while debt=100 and active_exposure=200.
+        es2_id = _seed_entertainment_session(engine, status="active", label="Session2")
+
+        # First verify debt-cap projection = 100 + 200 + 300 = 600 triggers DEBT_LIMIT_EXCEEDED if cap is 599
+        with immediate_transaction(engine) as s:
+            s.execute(
+                text(
+                    "UPDATE entertainment_policies "
+                    "SET max_extension_seconds = 400, max_outstanding_debt_seconds = 599 "
+                    "WHERE is_active = 1"
+                )
+            )
+        with pytest.raises(ConflictError) as exc_cap:
+            debt_service.create_extension_quote(
+                engine,
+                entertainment_session_id=es2_id,
+                requested_seconds=300,
+                idempotency_key=str(uuid4()),
+            )
+        assert exc_cap.value.code == "DEBT_LIMIT_EXCEEDED"
+        assert exc_cap.value.details["projected_debt_and_exposure_seconds"] == 600
+
+        # Restore cap to 600 -> exact boundary passes, and repayment estimate uses 400 (not 600)
+        with immediate_transaction(engine) as s:
+            s.execute(
+                text(
+                    "UPDATE entertainment_policies "
+                    "SET max_extension_seconds = 600, max_outstanding_debt_seconds = 600 "
+                    "WHERE is_active = 1"
+                )
+            )
+
+        quote = debt_service.create_extension_quote(
+            engine,
+            entertainment_session_id=es2_id,
+            requested_seconds=300,
+            idempotency_key=str(uuid4()),
+        )
+        assert quote.quoted_outstanding_debt_seconds == 400
+        # Default reward policy is 2:1 -> ceil(400 / 2) = 200 (whereas 600 would yield 300)
+        assert quote.quoted_productive_repayment_seconds == 200
+
+        # Creating the quote did not create debt or additional exposure
+        with create_session_factory(engine)() as s:
+            snap = debt_service.get_debt_ledger_snapshot(s, now_utc=t0)
+            assert snap.outstanding_debt_seconds == 100
+            assert snap.active_extension_exposure_seconds == 200
+        engine.dispose()
+
+    def test_debt_ledger_reads_fail_closed_on_over_repayment_corruption(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Review #2: over-repaid debt lot and aggregate over-repayment fail closed."""
+        db_url = _setup_migrated_db(tmp_path, "over_repay_corrupt.db")
+        rp_id, _ = _bootstrap_policies(db_url)
+        engine = build_engine(db_url)
+        es_id = _seed_entertainment_session(engine, status="active")
+        fs1_id = _seed_focus_session(engine, policy_id=rp_id, reward_seconds=120)
+        fs2_id = _seed_focus_session(engine, policy_id=rp_id, reward_seconds=120)
+
+        t0 = datetime(2026, 12, 22, 15, 30, 0, tzinfo=timezone.utc)
+        monkeypatch.setattr(debt_service, "utc_now", lambda: t0)
+
+        # Create DebtLot of 100s (across 4 leases: 30, 30, 30, 10 -> wait, use 2 lots: 100s via raw or 30s+200s!)
+        # Actually, we need ONE debt lot with amount_seconds = 100 -> create 100s policy lease or raw DebtLot?
+        # Let's temporarily allow 100s lease via policy or create 100s authorization + 100s DebtLot cleanly:
+        with immediate_transaction(engine) as s:
+            s.execute(
+                text(
+                    "UPDATE entertainment_policies SET max_lease_seconds = 100 WHERE is_active = 1"
+                )
+            )
+        q = debt_service.create_extension_quote(
+            engine,
+            entertainment_session_id=es_id,
+            requested_seconds=250,
+            idempotency_key=str(uuid4()),
+        )
+        auth = debt_service.confirm_extension_request(
+            engine, request_id=q.request_id, idempotency_key=str(uuid4()), payload={}
+        )
+        l1 = debt_service.issue_extension_lease(
+            engine,
+            entertainment_session_id=es_id,
+            extension_authorization_id=auth.authorization_id,
+            sequence_number=1,
+            requested_seconds=100,
+            idempotency_key=str(uuid4()),
+        )
+        s1 = debt_service.settle_extension_lease_report(
+            engine,
+            lease_id=l1.lease_id,
+            reported_active_seconds=100,
+            idempotency_key=str(uuid4()),
+        )
+        assert s1.debt_lot_id is not None
+
+        # Also create a second healthy lot (100s) so aggregate debt >= total repaid initially (200 >= 120),
+        # proving per-lot over-repayment is caught even when aggregate total is positive!
+        l2 = debt_service.issue_extension_lease(
+            engine,
+            entertainment_session_id=es_id,
+            extension_authorization_id=auth.authorization_id,
+            sequence_number=2,
+            requested_seconds=100,
+            idempotency_key=str(uuid4()),
+        )
+        s2 = debt_service.settle_extension_lease_report(
+            engine,
+            lease_id=l2.lease_id,
+            reported_active_seconds=100,
+            idempotency_key=str(uuid4()),
+        )
+        assert s2.debt_lot_id is not None
+
+        # Corrupt lot 1 with two repayment allocations totaling 120 > 100
+        with immediate_transaction(engine) as s:
+            set1 = FocusRewardSettlement(
+                focus_session_id=fs1_id,
+                gross_reward_seconds=70,
+                debt_repaid_seconds=70,
+                wallet_requested_seconds=0,
+                wallet_granted_seconds=0,
+                cap_forfeited_seconds=0,
+                created_at=t0,
+            )
+            set2 = FocusRewardSettlement(
+                focus_session_id=fs2_id,
+                gross_reward_seconds=50,
+                debt_repaid_seconds=50,
+                wallet_requested_seconds=0,
+                wallet_granted_seconds=0,
+                cap_forfeited_seconds=0,
+                created_at=t0,
+            )
+            debt_repository.create_focus_reward_settlement(s, set1)
+            debt_repository.create_focus_reward_settlement(s, set2)
+            debt_repository.create_debt_repayment_allocation(
+                s,
+                DebtRepaymentAllocation(
+                    settlement_id=set1.id,
+                    debt_lot_id=s1.debt_lot_id,
+                    seconds_repaid=70,
+                    created_at=t0,
+                ),
+            )
+            debt_repository.create_debt_repayment_allocation(
+                s,
+                DebtRepaymentAllocation(
+                    settlement_id=set2.id,
+                    debt_lot_id=s1.debt_lot_id,
+                    seconds_repaid=50,
+                    created_at=t0,
+                ),
+            )
+
+        # FIFO open-lot listing and debt ledger snapshot MUST fail closed (no clamping or omission)
+        with create_session_factory(engine)() as s:
+            with pytest.raises(InternalError, match="exceed granted amount"):
+                debt_repository.list_open_debt_lots_fifo(s)
+            with pytest.raises(InternalError, match="exceed granted amount"):
+                debt_service.list_open_debt_lots_fifo(s)
+            with pytest.raises(InternalError, match="exceed granted amount"):
+                debt_service.get_debt_ledger_snapshot(s, now_utc=t0)
+
+        # Now also create aggregate corruption: delete lot 2? No, repay lot 2 by 150s so total repaid (270) > total lots (200)
+        fs3_id = _seed_focus_session(engine, policy_id=rp_id, reward_seconds=150)
+        with immediate_transaction(engine) as s:
+            set3 = FocusRewardSettlement(
+                focus_session_id=fs3_id,
+                gross_reward_seconds=150,
+                debt_repaid_seconds=150,
+                wallet_requested_seconds=0,
+                wallet_granted_seconds=0,
+                cap_forfeited_seconds=0,
+                created_at=t0,
+            )
+            debt_repository.create_focus_reward_settlement(s, set3)
+            debt_repository.create_debt_repayment_allocation(
+                s,
+                DebtRepaymentAllocation(
+                    settlement_id=set3.id,
+                    debt_lot_id=s2.debt_lot_id,
+                    seconds_repaid=150,
+                    created_at=t0,
+                ),
+            )
+
+        with create_session_factory(engine)() as s:
+            with pytest.raises(InternalError, match="exceed total debt lots"):
+                debt_repository.sum_outstanding_debt(s)
+            with pytest.raises(InternalError, match="exceed total debt lots"):
+                debt_service.calculate_outstanding_debt_seconds(s)
+            # Corrupted allocations remain untouched (no automatic repair)
+            alloc_sum = s.execute(
+                text(
+                    "SELECT SUM(seconds_repaid) FROM debt_repayment_allocations "
+                    "WHERE debt_lot_id = :id"
+                ),
+                {"id": s1.debt_lot_id.hex},
+            ).scalar_one()
+            assert alloc_sum == 120
+        engine.dispose()
+
+    def test_permanent_report_replay_semantics_after_subsequent_usage_and_release(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Review #3: replay guarantees original report/debt_lot while aggregate fields show current state."""
+        db_url = _setup_migrated_db(tmp_path, "replay_semantics.db")
+        _bootstrap_policies(db_url)
+        engine = build_engine(db_url)
+        es_id = _seed_entertainment_session(engine, status="active")
+
+        t0 = datetime(2026, 12, 22, 16, 0, 0, tzinfo=timezone.utc)
+        monkeypatch.setattr(debt_service, "utc_now", lambda: t0)
+
+        q = debt_service.create_extension_quote(
+            engine,
+            entertainment_session_id=es_id,
+            requested_seconds=900,
+            idempotency_key=str(uuid4()),
+        )
+        auth = debt_service.confirm_extension_request(
+            engine, request_id=q.request_id, idempotency_key=str(uuid4()), payload={}
+        )
+
+        # Lease #1: 0s report; Lease #2: 18s report
+        l0 = debt_service.issue_extension_lease(
+            engine,
+            entertainment_session_id=es_id,
+            extension_authorization_id=auth.authorization_id,
+            sequence_number=1,
+            requested_seconds=30,
+            idempotency_key=str(uuid4()),
+        )
+        k0 = str(uuid4())
+        orig0 = debt_service.settle_extension_lease_report(
+            engine, lease_id=l0.lease_id, reported_active_seconds=0, idempotency_key=k0
+        )
+
+        l1 = debt_service.issue_extension_lease(
+            engine,
+            entertainment_session_id=es_id,
+            extension_authorization_id=auth.authorization_id,
+            sequence_number=2,
+            requested_seconds=30,
+            idempotency_key=str(uuid4()),
+        )
+        k1 = str(uuid4())
+        orig1 = debt_service.settle_extension_lease_report(
+            engine, lease_id=l1.lease_id, reported_active_seconds=18, idempotency_key=k1
+        )
+        assert orig1.authorization_status == "active"
+        assert orig1.authorization_consumed_seconds == 18
+        assert orig1.remaining_exposure_seconds == 882
+        assert orig1.outstanding_debt_seconds == 18
+
+        # Consume 25s more on Lease #3, then release remaining exposure
+        l2 = debt_service.issue_extension_lease(
+            engine,
+            entertainment_session_id=es_id,
+            extension_authorization_id=auth.authorization_id,
+            sequence_number=3,
+            requested_seconds=30,
+            idempotency_key=str(uuid4()),
+        )
+        debt_service.settle_extension_lease_report(
+            engine,
+            lease_id=l2.lease_id,
+            reported_active_seconds=25,
+            idempotency_key=str(uuid4()),
+        )
+        debt_service.release_extension_authorization(
+            engine, authorization_id=auth.authorization_id
+        )
+
+        # Replay both orig0 (0s) and orig1 (18s) after cache pruning
+        with immediate_transaction(engine) as s:
+            s.execute(text("DELETE FROM idempotency_records"))
+
+        rep0 = debt_service.settle_extension_lease_report(
+            engine, lease_id=l0.lease_id, reported_active_seconds=0, idempotency_key=k0
+        )
+        assert rep0.replayed is True
+        assert rep0.report_id == orig0.report_id
+        assert rep0.debt_lot_id is None
+        assert rep0.reported_active_seconds == 0
+        assert rep0.settlement_outcome == "settled_zero"
+        assert rep0.authorization_status == "released"
+        assert rep0.authorization_consumed_seconds == 43
+        assert rep0.remaining_exposure_seconds == 0
+        assert rep0.outstanding_debt_seconds == 43
+
+        rep1 = debt_service.settle_extension_lease_report(
+            engine, lease_id=l1.lease_id, reported_active_seconds=18, idempotency_key=k1
+        )
+        assert rep1.replayed is True
+        assert rep1.report_id == orig1.report_id
+        assert rep1.debt_lot_id == orig1.debt_lot_id
+        assert rep1.reported_active_seconds == 18
+        assert rep1.settlement_outcome == "settled_debt"
+        assert rep1.authorization_status == "released"
+        assert rep1.authorization_consumed_seconds == 43
+        assert rep1.remaining_exposure_seconds == 0
+        assert rep1.outstanding_debt_seconds == 43
+
+        with create_session_factory(engine)() as s:
+            assert len(s.execute(select(EntertainmentLeaseReport)).scalars().all()) == 3
+            assert len(s.execute(select(DebtLot)).scalars().all()) == 2
+        engine.dispose()
+
+    def test_entertainment_policy_drift_partial_release_and_revocation_lease_guards(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Review #4B, #4D, #4E: EntertainmentPolicy drift, 900->100/800 release, and lease guards."""
+        db_url = _setup_migrated_db(tmp_path, "drift_release_revoke.db")
+        _bootstrap_policies(db_url)
+        engine = build_engine(db_url)
+        es_id = _seed_entertainment_session(engine, status="active")
+
+        t0 = datetime(2026, 12, 22, 16, 30, 0, tzinfo=timezone.utc)
+        monkeypatch.setattr(debt_service, "utc_now", lambda: t0)
+
+        # 1. EntertainmentPolicy drift between quote and confirm -> POLICY_CHANGED, zero auth created
+        q_ent_drift = debt_service.create_extension_quote(
+            engine,
+            entertainment_session_id=es_id,
+            requested_seconds=900,
+            idempotency_key=str(uuid4()),
+        )
+        with immediate_transaction(engine) as s:
+            s.execute(text("UPDATE entertainment_policies SET is_active = 0"))
+            s.add(
+                EntertainmentPolicy(
+                    max_extension_seconds=900,
+                    max_outstanding_debt_seconds=3600,
+                    max_lease_seconds=30,
+                    is_active=True,
+                    created_at=t0 + timedelta(seconds=5),
+                )
+            )
+        with pytest.raises(ConflictError) as exc_drift:
+            debt_service.confirm_extension_request(
+                engine,
+                request_id=q_ent_drift.request_id,
+                idempotency_key=str(uuid4()),
+                payload={},
+            )
+        assert exc_drift.value.code == "POLICY_CHANGED"
+        with create_session_factory(engine)() as s:
+            assert s.execute(select(ExtensionAuthorization)).scalars().all() == []
+            assert debt_service.calculate_active_extension_exposure_seconds(s) == 0
+
+        # 2. Partial release 900s -> 100s consumed -> release 800s -> zero extra debt
+        q = debt_service.create_extension_quote(
+            engine,
+            entertainment_session_id=es_id,
+            requested_seconds=900,
+            idempotency_key=str(uuid4()),
+        )
+        auth = debt_service.confirm_extension_request(
+            engine, request_id=q.request_id, idempotency_key=str(uuid4()), payload={}
+        )
+        seq = 1
+        for chunk in (30, 30, 30, 10):
+            l = debt_service.issue_extension_lease(
+                engine,
+                entertainment_session_id=es_id,
+                extension_authorization_id=auth.authorization_id,
+                sequence_number=seq,
+                requested_seconds=chunk,
+                idempotency_key=str(uuid4()),
+            )
+            seq += 1
+            debt_service.settle_extension_lease_report(
+                engine,
+                lease_id=l.lease_id,
+                reported_active_seconds=chunk,
+                idempotency_key=str(uuid4()),
+            )
+
+        released = debt_service.release_extension_authorization(
+            engine, authorization_id=auth.authorization_id
+        )
+        assert released.approved_seconds == 900
+        assert released.consumed_seconds == 100
+        assert released.released_seconds == 800
+        assert released.status == "released"
+        with create_session_factory(engine)() as s:
+            assert debt_service.calculate_outstanding_debt_seconds(s) == 100
+            assert debt_service.calculate_active_extension_exposure_seconds(s) == 0
+
+        # 3. Revocation validation + active/unsettled_missing blocking on both release & revoke
+        q2 = debt_service.create_extension_quote(
+            engine,
+            entertainment_session_id=es_id,
+            requested_seconds=300,
+            idempotency_key=str(uuid4()),
+        )
+        auth2 = debt_service.confirm_extension_request(
+            engine, request_id=q2.request_id, idempotency_key=str(uuid4()), payload={}
+        )
+        with pytest.raises(ValidationError, match="non-empty"):
+            debt_service.revoke_extension_authorization(
+                engine, authorization_id=auth2.authorization_id, revocation_reason=""
+            )
+
+        open_lease = debt_service.issue_extension_lease(
+            engine,
+            entertainment_session_id=es_id,
+            extension_authorization_id=auth2.authorization_id,
+            sequence_number=seq,
+            requested_seconds=20,
+            idempotency_key=str(uuid4()),
+        )
+        # Active lease blocks both release and revoke
+        with pytest.raises(ConflictError) as exc_rel_active:
+            debt_service.release_extension_authorization(
+                engine, authorization_id=auth2.authorization_id
+            )
+        assert exc_rel_active.value.code == "LEASE_UNRECONCILED"
+        with pytest.raises(ConflictError) as exc_rev_active:
+            debt_service.revoke_extension_authorization(
+                engine, authorization_id=auth2.authorization_id, revocation_reason="stop"
+            )
+        assert exc_rev_active.value.code == "LEASE_UNRECONCILED"
+
+        # unsettled_missing lease also blocks revoke (release already tested above; verify both)
+        wallet_service.mark_lease_unsettled_missing(
+            engine, lease_id=open_lease.lease_id, now_utc=t0 + timedelta(minutes=1)
+        )
+        with pytest.raises(ConflictError) as exc_rev_missing:
+            debt_service.revoke_extension_authorization(
+                engine, authorization_id=auth2.authorization_id, revocation_reason="stop"
+            )
+        assert exc_rev_missing.value.code == "LEASE_UNRECONCILED"
+        with pytest.raises(ConflictError) as exc_rel_missing:
+            debt_service.release_extension_authorization(
+                engine, authorization_id=auth2.authorization_id
+            )
+        assert exc_rel_missing.value.code == "LEASE_UNRECONCILED"
+        engine.dispose()

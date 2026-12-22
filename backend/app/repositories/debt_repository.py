@@ -1,10 +1,12 @@
 """Flush-only repository queries for extension requests, authorizations, and debt."""
 
+import logging
 from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.exceptions import InternalError
 from app.models.debt import (
     DebtLot,
     DebtRepaymentAllocation,
@@ -14,6 +16,8 @@ from app.models.debt import (
 )
 from app.models.entertainment import EntertainmentLeaseReport, EntertainmentSessionLease
 from app.models.policy import EntertainmentPolicy
+
+logger = logging.getLogger(__name__)
 
 
 def get_entertainment_policy_by_id(
@@ -177,14 +181,34 @@ def sum_repaid_by_debt_lot(
 
 
 def list_open_debt_lots_fifo(session: Session) -> list[tuple[DebtLot, int]]:
-    """Return (DebtLot, remaining_debt_seconds) pairs with unpaid > 0 in FIFO order."""
+    """Return (DebtLot, remaining_debt_seconds) pairs with unpaid > 0 in FIFO order.
+
+    Fails closed with ``InternalError`` if any debt lot has repayment allocations
+    exceeding its granted ``amount_seconds`` or negative repayments.
+    """
     lots = list_debt_lots_fifo(session)
     if not lots:
         return []
     repaid_map = sum_repaid_by_debt_lot(session, lot_ids=[lot.id for lot in lots])
     open_lots: list[tuple[DebtLot, int]] = []
     for lot in lots:
-        remaining = lot.amount_seconds - repaid_map.get(lot.id, 0)
+        repaid_seconds = repaid_map.get(lot.id, 0)
+        if repaid_seconds < 0 or repaid_seconds > lot.amount_seconds:
+            logger.error(
+                "Debt accounting corruption for debt_lot=%s: repaid_seconds=%d, amount_seconds=%d.",
+                lot.id,
+                repaid_seconds,
+                lot.amount_seconds,
+            )
+            raise InternalError(
+                "Debt accounting invariant violated: debt lot repaid seconds exceed granted amount.",
+                details={
+                    "debt_lot_id": str(lot.id),
+                    "amount_seconds": lot.amount_seconds,
+                    "repaid_seconds": repaid_seconds,
+                },
+            )
+        remaining = lot.amount_seconds - repaid_seconds
         if remaining > 0:
             open_lots.append((lot, remaining))
     return open_lots
@@ -249,8 +273,24 @@ def sum_total_debt_repaid(session: Session) -> int:
 
 
 def sum_outstanding_debt(session: Session) -> int:
-    """Return outstanding debt = sum(debt_lots.amount_seconds) - sum(repayments)."""
-    return sum_debt_lots_total(session) - sum_total_debt_repaid(session)
+    """Return outstanding debt = sum(debt_lots.amount_seconds) - sum(repayments).
+
+    Fails closed with ``InternalError`` if total repayments exceed total debt lots.
+    """
+    debt_total = sum_debt_lots_total(session)
+    repaid_total = sum_total_debt_repaid(session)
+    outstanding = debt_total - repaid_total
+    if outstanding < 0:
+        logger.error(
+            "Debt accounting invariant violated: debt_lots=%d < repaid=%d.",
+            debt_total,
+            repaid_total,
+        )
+        raise InternalError(
+            "Debt accounting invariant violated: total repaid seconds exceed total debt lots.",
+            details={"debt_lots_total": debt_total, "repaid_total": repaid_total},
+        )
+    return outstanding
 
 
 def list_leases_for_authorization(

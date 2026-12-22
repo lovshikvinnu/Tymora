@@ -104,7 +104,17 @@ class ExtensionLeaseResult:
 
 @dataclass(frozen=True, slots=True)
 class ExtensionLeaseSettlementResult:
-    """Outcome of settling an extension-entitlement lease report (0s or >0s)."""
+    """Outcome of settling an extension-entitlement lease report (0s or >0s).
+
+    Replay semantics: on permanent idempotent replay (``replayed=True``),
+    ``lease_id``, ``report_id``, ``entertainment_session_id``,
+    ``extension_authorization_id``, ``reported_active_seconds``,
+    ``settlement_outcome``, ``debt_lot_id``, and ``idempotency_key`` are
+    guaranteed to match the immutable original durable report and debt lot,
+    while aggregate authorization/ledger fields (``authorization_status``,
+    ``authorization_consumed_seconds``, ``remaining_exposure_seconds``,
+    ``outstanding_debt_seconds``) reflect current reconciled state at replay time.
+    """
 
     lease_id: UUID
     report_id: UUID
@@ -230,20 +240,7 @@ def _build_authorization_result(
 
 
 def _compute_outstanding_debt_checked(session: Session) -> int:
-    debt_total = debt_repository.sum_debt_lots_total(session)
-    repaid_total = debt_repository.sum_total_debt_repaid(session)
-    outstanding = debt_total - repaid_total
-    if outstanding < 0:
-        logger.error(
-            "Debt accounting invariant violated: debt_lots=%d < repaid=%d.",
-            debt_total,
-            repaid_total,
-        )
-        raise InternalError(
-            "Debt accounting invariant violated: repaid seconds exceed debt lots.",
-            details={"debt_lots_total": debt_total, "repaid_total": repaid_total},
-        )
-    return outstanding
+    return debt_repository.sum_outstanding_debt(session)
 
 
 def reconcile_extension_authorization_in_tx(
@@ -502,18 +499,23 @@ def _validate_extension_eligibility_in_tx(
 
     outstanding_debt = _compute_outstanding_debt_checked(session)
     active_exposure = debt_repository.sum_active_extension_exposure(session)
-    projected_total = outstanding_debt + active_exposure + requested_seconds
-    if projected_total > ent_policy_max_debt:
+    projected_debt_and_exposure = (
+        outstanding_debt
+        + active_exposure
+        + requested_seconds
+    )
+    if projected_debt_and_exposure > ent_policy_max_debt:
         raise ConflictError(
             code="DEBT_LIMIT_EXCEEDED",
             message=(
-                f"Projected debt and active exposure ({projected_total}s) exceed "
+                f"Projected debt and active exposure ({projected_debt_and_exposure}s) exceed "
                 f"policy maximum ({ent_policy_max_debt}s)."
             ),
             details={
                 "outstanding_debt_seconds": outstanding_debt,
                 "active_extension_exposure_seconds": active_exposure,
                 "requested_seconds": requested_seconds,
+                "projected_debt_and_exposure_seconds": projected_debt_and_exposure,
                 "max_outstanding_debt_seconds": ent_policy_max_debt,
             },
         )
@@ -591,9 +593,26 @@ def create_extension_quote_in_tx(
         resolved_now=resolved_now,
     )
 
-    quoted_outstanding_debt = outstanding_debt + active_exposure + validated_requested
+    projected_debt_and_exposure = (
+        outstanding_debt
+        + active_exposure
+        + validated_requested
+    )
+    resulting_outstanding_debt = (
+        outstanding_debt
+        + validated_requested
+    )
+    if projected_debt_and_exposure > active_ent_policy.max_outstanding_debt_seconds:
+        raise ConflictError(
+            code="DEBT_LIMIT_EXCEEDED",
+            message=(
+                f"Projected debt and active exposure ({projected_debt_and_exposure}s) exceed "
+                f"policy maximum ({active_ent_policy.max_outstanding_debt_seconds}s)."
+            ),
+        )
+
     raw_repayment = (
-        quoted_outstanding_debt * active_reward_policy.earn_ratio_denominator
+        resulting_outstanding_debt * active_reward_policy.earn_ratio_denominator
         + active_reward_policy.earn_ratio_numerator
         - 1
     ) // active_reward_policy.earn_ratio_numerator
@@ -610,7 +629,7 @@ def create_extension_quote_in_tx(
         policy_id=active_ent_policy.id,
         reward_policy_id=active_reward_policy.id,
         requested_seconds=validated_requested,
-        quoted_outstanding_debt_seconds=quoted_outstanding_debt,
+        quoted_outstanding_debt_seconds=resulting_outstanding_debt,
         quoted_productive_repayment_seconds=quoted_repayment,
         created_at=resolved_now,
         expires_at=expires_at,
@@ -1065,7 +1084,10 @@ def settle_extension_lease_report_in_tx(
 
     Supports permanent replay via ``entertainment_lease_reports`` + ``debt_lots``
     independent of the 7-day idempotency cache, and strictly segregates wallet vs.
-    extension leases.
+    extension leases. On permanent replay, immutable report/debt-lot fields
+    (``report_id``, ``debt_lot_id``, ``reported_active_seconds``,
+    ``settlement_outcome``) match the original settlement while aggregate
+    authorization/ledger fields reflect current state at replay time.
     """
     validated_lease_id = _validate_uuidv4(lease_id, field_name="lease_id")
     validated_reported = _validate_strict_int(
