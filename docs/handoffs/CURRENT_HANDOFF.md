@@ -30,8 +30,8 @@
 ## 2. Latest Verification Snapshot (`2026-12-22`, Local)
 
 - **Python / SQLite Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
-- **Focused Stage 3.2 Suite (`62` tests):** **62 passed, 0 failed** in `26.01s` (`test_migration_0006`: 19, `test_entertainment_policy`: 10, `test_debt_extensions`: 16, `test_focus_debt_settlement`: 12, `test_debt_api`: 5).
-- **Complete Backend Regression Suite (`324` tests):** **324 passed, 0 failed** in `75.36s`.
+- **Focused Stage 3.2 Suite (`62` tests):** **62 passed, 0 failed** in `23.40s` (`test_migration_0006`: 19, `test_entertainment_policy`: 10, `test_debt_extensions`: 16, `test_focus_debt_settlement`: 12, `test_debt_api`: 5).
+- **Complete Backend Regression Suite (`324` tests):** **324 passed, 0 failed** in `71.74s`.
 - **Dependency Integrity (`pip check`):** `No broken requirements found.` (`exit 0`).
 - **Temporary-DB Alembic Lifecycle:** `upgrade head -> check -> downgrade -1 -> upgrade head -> check -> downgrade base -> upgrade head -> check` exited `0` (`0006_debt_accounting_and_extensions (head)`, `No new upgrade operations detected.`, `PRAGMA foreign_key_check == []`).
 

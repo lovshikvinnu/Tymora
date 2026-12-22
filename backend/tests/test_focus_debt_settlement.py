@@ -938,9 +938,16 @@ class TestT6FocusDebtConcurrencyAndIntegration:
         lot_ids = _create_debt_lots_via_extensions(
             engine,
             monkeypatch,
-            lot_specs=[(80, t0), (100, t0 + timedelta(seconds=10))],
+            lot_specs=[
+                (30, t0),
+                (30, t0 + timedelta(seconds=1)),
+                (20, t0 + timedelta(seconds=2)),
+                (30, t0 + timedelta(seconds=3)),
+                (30, t0 + timedelta(seconds=4)),
+                (30, t0 + timedelta(seconds=5)),
+                (10, t0 + timedelta(seconds=6)),
+            ],
         )
-        # 80s -> 30+30+20 lots; 100s -> 30+30+30+10 lots (max_lease_seconds=30)
         assert len(lot_ids) == 7
 
         # Phase A: 4 threads race completing the same session (2 with key_a, 2 with key_b).
@@ -954,8 +961,8 @@ class TestT6FocusDebtConcurrencyAndIntegration:
         lock = threading.Lock()
 
         def _worker(key: str) -> None:
-            barrier.wait(timeout=10)
             try:
+                barrier.wait(timeout=10)
                 res = focus_service.complete_focus_session(
                     engine,
                     s1.id,
@@ -967,6 +974,9 @@ class TestT6FocusDebtConcurrencyAndIntegration:
             except ConflictError as exc:
                 with lock:
                     outcomes.append(("conflict", (key, exc.code)))
+            except BaseException as exc:
+                with lock:
+                    outcomes.append(("error", exc))
 
         threads = [
             threading.Thread(target=_worker, args=(key_a,)),
@@ -979,6 +989,11 @@ class TestT6FocusDebtConcurrencyAndIntegration:
         for t in threads:
             t.join(timeout=15)
             assert not t.is_alive()
+
+        assert len(outcomes) == 4
+        for kind, payload in outcomes:
+            if kind == "error":
+                raise payload
 
         ok_items = [payload for kind, payload in outcomes if kind == "ok"]
         conflict_items = [payload for kind, payload in outcomes if kind == "conflict"]
@@ -1064,22 +1079,35 @@ class TestT6FocusDebtConcurrencyAndIntegration:
             engine, title="Concurrent With Release", category="coding", now_utc=t1 + timedelta(minutes=1)
         )
         barrier2 = threading.Barrier(2)
-        phase_b_results: dict[str, object] = {}
+        lock2 = threading.Lock()
+        phase_b_outcomes: dict[str, tuple[str, object]] = {}
 
         def _complete_s2() -> None:
-            barrier2.wait(timeout=10)
-            phase_b_results["complete"] = focus_service.complete_focus_session(
-                engine,
-                s2.id,
-                idempotency_key=str(uuid4()),
-                now_utc=t1 + timedelta(minutes=2),
-            )
+            try:
+                barrier2.wait(timeout=10)
+                res = focus_service.complete_focus_session(
+                    engine,
+                    s2.id,
+                    idempotency_key=str(uuid4()),
+                    now_utc=t1 + timedelta(minutes=2),
+                )
+                with lock2:
+                    phase_b_outcomes["complete"] = ("ok", res)
+            except BaseException as exc:
+                with lock2:
+                    phase_b_outcomes["complete"] = ("error", exc)
 
         def _release_auth() -> None:
-            barrier2.wait(timeout=10)
-            phase_b_results["release"] = debt_service.release_extension_authorization(
-                engine, authorization_id=auth.authorization_id
-            )
+            try:
+                barrier2.wait(timeout=10)
+                rel_res = debt_service.release_extension_authorization(
+                    engine, authorization_id=auth.authorization_id
+                )
+                with lock2:
+                    phase_b_outcomes["release"] = ("ok", rel_res)
+            except BaseException as exc:
+                with lock2:
+                    phase_b_outcomes["release"] = ("error", exc)
 
         tb1 = threading.Thread(target=_complete_s2)
         tb2 = threading.Thread(target=_release_auth)
@@ -1089,8 +1117,13 @@ class TestT6FocusDebtConcurrencyAndIntegration:
         tb2.join(timeout=15)
         assert not tb1.is_alive() and not tb2.is_alive()
 
-        c2 = phase_b_results["complete"]
-        rel = phase_b_results["release"]
+        assert set(phase_b_outcomes.keys()) == {"complete", "release"}
+        for kind, payload in phase_b_outcomes.values():
+            if kind == "error":
+                raise payload
+
+        c2 = phase_b_outcomes["complete"][1]
+        rel = phase_b_outcomes["release"][1]
         assert c2.reward.raw_reward_seconds == 120
         assert c2.reward.debt_repaid_seconds == 90  # 60 remaining from lot_2 + 30 from new lot
         assert c2.reward.requested_reward_seconds == 30
