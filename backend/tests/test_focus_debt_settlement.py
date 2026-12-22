@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import threading
 from uuid import UUID, uuid4
 
 from alembic import command
@@ -15,6 +16,7 @@ from sqlalchemy import select, text
 from app.core.config import Settings
 from app.core.constants import POSTGRES_INT32_MAX
 from app.core.exceptions import ConflictError, InternalError, ValidationError
+from app.core.security import REQUIRED_CUSTOM_HEADER
 from app.database.session import build_engine, create_session_factory, immediate_transaction
 import app.main as main_module
 from app.models import (
@@ -921,3 +923,330 @@ class TestFocusDebtSettlement:
             assert len(earn_txs) == 1 and earn_txs[0].focus_session_id == s1.id
             assert debt_repository.sum_outstanding_debt(s) == 30
         engine.dispose()
+
+
+class TestT6FocusDebtConcurrencyAndIntegration:
+    def test_concurrent_focus_completion_and_authorization_release_serialize_safely(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """T6: Competing completion threads and concurrent auth release preserve FIFO invariants."""
+        db_url = _setup_migrated_db(tmp_path, "t6_concurrency.db")
+        _bootstrap_policies(db_url)
+        engine = build_engine(db_url)
+
+        t0 = datetime(2026, 12, 22, 8, 0, 0, tzinfo=timezone.utc)
+        lot_ids = _create_debt_lots_via_extensions(
+            engine,
+            monkeypatch,
+            lot_specs=[(80, t0), (100, t0 + timedelta(seconds=10))],
+        )
+        # 80s -> 30+30+20 lots; 100s -> 30+30+30+10 lots (max_lease_seconds=30)
+        assert len(lot_ids) == 7
+
+        # Phase A: 4 threads race completing the same session (2 with key_a, 2 with key_b).
+        s1 = focus_service.start_focus_session(
+            engine, title="Concurrent Complete", category="coding", now_utc=t0 + timedelta(minutes=10)
+        )
+        key_a = str(uuid4())
+        key_b = str(uuid4())
+        barrier = threading.Barrier(4)
+        outcomes: list[tuple[str, object]] = []
+        lock = threading.Lock()
+
+        def _worker(key: str) -> None:
+            barrier.wait(timeout=10)
+            try:
+                res = focus_service.complete_focus_session(
+                    engine,
+                    s1.id,
+                    idempotency_key=key,
+                    now_utc=t0 + timedelta(minutes=11),
+                )
+                with lock:
+                    outcomes.append(("ok", (key, res)))
+            except ConflictError as exc:
+                with lock:
+                    outcomes.append(("conflict", (key, exc.code)))
+
+        threads = [
+            threading.Thread(target=_worker, args=(key_a,)),
+            threading.Thread(target=_worker, args=(key_a,)),
+            threading.Thread(target=_worker, args=(key_b,)),
+            threading.Thread(target=_worker, args=(key_b,)),
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=15)
+            assert not t.is_alive()
+
+        ok_items = [payload for kind, payload in outcomes if kind == "ok"]
+        conflict_items = [payload for kind, payload in outcomes if kind == "conflict"]
+        assert len(ok_items) == 2
+        assert len(conflict_items) == 2
+        winning_keys = {k for k, _ in ok_items}
+        losing_keys = {k for k, _ in conflict_items}
+        assert len(winning_keys) == 1
+        assert len(losing_keys) == 1
+        assert winning_keys != losing_keys
+        assert all(code == "INVALID_STATE_TRANSITION" for _, code in conflict_items)
+        first_res, second_res = ok_items[0][1], ok_items[1][1]
+        assert first_res == second_res
+        assert first_res.reward.raw_reward_seconds == 120
+        assert first_res.reward.debt_repaid_seconds == 120
+        assert first_res.reward.requested_reward_seconds == 0
+        assert first_res.reward.remaining_outstanding_debt_seconds == 60
+
+        with create_session_factory(engine)() as s:
+            settlements = s.execute(select(FocusRewardSettlement)).scalars().all()
+            assert len(settlements) == 1
+            allocs = s.execute(select(DebtRepaymentAllocation)).scalars().all()
+            assert len(allocs) == 5
+            by_lot = {a.debt_lot_id: a.seconds_repaid for a in allocs}
+            assert by_lot == {
+                lot_ids[0]: 30,
+                lot_ids[1]: 30,
+                lot_ids[2]: 20,
+                lot_ids[3]: 30,
+                lot_ids[4]: 10,
+            }
+            assert debt_repository.sum_outstanding_debt(s) == 60
+
+        # Phase B: Concurrent focus completion + authorization release serialize under BEGIN IMMEDIATE.
+        t1 = t0 + timedelta(minutes=15)
+        monkeypatch.setattr(debt_service, "utc_now", lambda: t1)
+        with immediate_transaction(engine) as s:
+            ent = EntertainmentSession(
+                activity_label="YouTube",
+                status="active",
+                started_at=t1,
+                total_active_seconds=0,
+                credits_deducted_seconds=0,
+                overdraft_seconds=0,
+            )
+            s.add(ent)
+            s.flush()
+            es_id = ent.id
+
+        q = debt_service.create_extension_quote(
+            engine,
+            entertainment_session_id=es_id,
+            requested_seconds=120,
+            idempotency_key=str(uuid4()),
+        )
+        auth = debt_service.confirm_extension_request(
+            engine,
+            request_id=q.request_id,
+            idempotency_key=str(uuid4()),
+            payload={},
+        )
+        lease = debt_service.issue_extension_lease(
+            engine,
+            entertainment_session_id=es_id,
+            extension_authorization_id=auth.authorization_id,
+            sequence_number=1,
+            requested_seconds=30,
+            idempotency_key=str(uuid4()),
+        )
+        debt_service.settle_extension_lease_report(
+            engine,
+            lease_id=lease.lease_id,
+            reported_active_seconds=30,
+            idempotency_key=str(uuid4()),
+        )
+        with immediate_transaction(engine) as s:
+            ent_row = s.get(EntertainmentSession, es_id)
+            assert ent_row is not None
+            ent_row.status = "paused"
+            ent_row.paused_at = t1 + timedelta(seconds=30)
+
+        s2 = focus_service.start_focus_session(
+            engine, title="Concurrent With Release", category="coding", now_utc=t1 + timedelta(minutes=1)
+        )
+        barrier2 = threading.Barrier(2)
+        phase_b_results: dict[str, object] = {}
+
+        def _complete_s2() -> None:
+            barrier2.wait(timeout=10)
+            phase_b_results["complete"] = focus_service.complete_focus_session(
+                engine,
+                s2.id,
+                idempotency_key=str(uuid4()),
+                now_utc=t1 + timedelta(minutes=2),
+            )
+
+        def _release_auth() -> None:
+            barrier2.wait(timeout=10)
+            phase_b_results["release"] = debt_service.release_extension_authorization(
+                engine, authorization_id=auth.authorization_id
+            )
+
+        tb1 = threading.Thread(target=_complete_s2)
+        tb2 = threading.Thread(target=_release_auth)
+        tb1.start()
+        tb2.start()
+        tb1.join(timeout=15)
+        tb2.join(timeout=15)
+        assert not tb1.is_alive() and not tb2.is_alive()
+
+        c2 = phase_b_results["complete"]
+        rel = phase_b_results["release"]
+        assert c2.reward.raw_reward_seconds == 120
+        assert c2.reward.debt_repaid_seconds == 90  # 60 remaining from lot_2 + 30 from new lot
+        assert c2.reward.requested_reward_seconds == 30
+        assert c2.reward.credited_seconds == 30
+        assert c2.reward.remaining_outstanding_debt_seconds == 0
+        assert rel.status == "released"
+        assert rel.approved_seconds == 120
+        assert rel.consumed_seconds == 30
+        assert rel.released_seconds == 90
+
+        with create_session_factory(engine)() as s:
+            assert debt_repository.sum_outstanding_debt(s) == 0
+            assert debt_repository.sum_active_extension_exposure(s) == 0
+        engine.dispose()
+
+    def test_end_to_end_http_quote_confirm_debt_focus_repayment_and_debt_apis(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """T6: Full Stage 3.2 flow via HTTP APIs (quote -> confirm -> debt -> focus complete -> GET debt)."""
+        db_url = _setup_migrated_db(tmp_path, "t6_e2e_http.db")
+        t0 = datetime(2026, 12, 22, 9, 0, 0, tzinfo=timezone.utc)
+        current_time = [t0]
+        monkeypatch.setattr(debt_service, "utc_now", lambda: current_time[0])
+        monkeypatch.setattr(focus_service, "utc_now", lambda: current_time[0])
+        monkeypatch.setattr(wallet_service, "utc_now", lambda: current_time[0])
+
+        settings = Settings(
+            app_env="test",
+            database_url=db_url,
+            host="127.0.0.1",
+            port=8000,
+            cors_origins=["http://127.0.0.1:5173"],
+        )
+        app = main_module.create_app(settings)
+        safe_headers = {"Host": "127.0.0.1:8000"}
+        mutation_headers = {
+            "Host": "127.0.0.1:8000",
+            "Origin": "http://127.0.0.1:5173",
+            "Sec-Fetch-Site": "same-origin",
+            REQUIRED_CUSTOM_HEADER: "1",
+        }
+
+        with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+            engine = app.state.db_engine
+            with immediate_transaction(engine) as s:
+                ent = EntertainmentSession(
+                    activity_label="Stream",
+                    status="active",
+                    started_at=t0,
+                    total_active_seconds=0,
+                    credits_deducted_seconds=0,
+                    overdraft_seconds=0,
+                )
+                s.add(ent)
+                s.flush()
+                es_id = ent.id
+
+            # 1. HTTP Quote
+            quote_resp = client.post(
+                "/api/v1/extension-requests",
+                headers={**mutation_headers, "Idempotency-Key": str(uuid4())},
+                json={"entertainment_session_id": str(es_id), "requested_seconds": 120},
+            )
+            assert quote_resp.status_code == 201
+            quote_body = quote_resp.json()
+            assert quote_body["requested_seconds"] == 120
+            assert quote_body["quoted_outstanding_debt_seconds"] == 120
+            assert quote_body["quoted_productive_repayment_seconds"] == 60
+
+            # 2. HTTP Confirm (empty JSON body only)
+            confirm_resp = client.post(
+                f"/api/v1/extension-requests/{quote_body['request_id']}/confirm",
+                headers={**mutation_headers, "Idempotency-Key": str(uuid4())},
+                json={},
+            )
+            assert confirm_resp.status_code == 201
+            confirm_body = confirm_resp.json()
+            assert confirm_body["status"] == "active"
+            assert confirm_body["approved_seconds"] == 120
+            auth_id = UUID(confirm_body["authorization_id"])
+
+            # 3. Trusted internal extension leases (25s + 25s = 50s debt across 2 lots; 70s exposure left)
+            for seq, sec_delta in ((1, 5), (2, 10)):
+                current_time[0] = t0 + timedelta(seconds=sec_delta)
+                lease = debt_service.issue_extension_lease(
+                    engine,
+                    entertainment_session_id=es_id,
+                    extension_authorization_id=auth_id,
+                    sequence_number=seq,
+                    requested_seconds=25,
+                    idempotency_key=str(uuid4()),
+                )
+                debt_service.settle_extension_lease_report(
+                    engine,
+                    lease_id=lease.lease_id,
+                    reported_active_seconds=25,
+                    idempotency_key=str(uuid4()),
+                )
+
+            # 4. GET /api/v1/debt shows 50 debt + 70 active exposure = 120
+            debt_before = client.get("/api/v1/debt", headers=safe_headers)
+            assert debt_before.status_code == 200
+            db_body = debt_before.json()
+            assert db_body["outstanding_debt_seconds"] == 50
+            assert db_body["active_extension_exposure_seconds"] == 70
+            assert db_body["total_debt_and_exposure_seconds"] == 120
+            assert db_body["remaining_debt_capacity_seconds"] == 3480
+            assert [lot["amount_seconds"] for lot in db_body["open_debt_lots"]] == [25, 25]
+
+            # 5. Pause entertainment, run focus session for 60s -> gross 120s -> repays 50s debt + 70s wallet
+            with immediate_transaction(engine) as s:
+                ent_row = s.get(EntertainmentSession, es_id)
+                assert ent_row is not None
+                ent_row.status = "paused"
+                ent_row.paused_at = t0 + timedelta(seconds=20)
+
+            current_time[0] = t0 + timedelta(minutes=1)
+            start_resp = client.post(
+                "/api/v1/sessions",
+                headers={**mutation_headers, "Idempotency-Key": str(uuid4())},
+                json={"title": "HTTP E2E Focus", "category": "coding"},
+            )
+            assert start_resp.status_code == 201
+            session_id = start_resp.json()["id"]
+
+            current_time[0] = t0 + timedelta(minutes=2)
+            complete_resp = client.post(
+                f"/api/v1/sessions/{session_id}/complete",
+                headers={**mutation_headers, "Idempotency-Key": str(uuid4())},
+            )
+            assert complete_resp.status_code == 200
+            reward = complete_resp.json()["reward"]
+            assert reward["raw_reward_seconds"] == 120
+            assert reward["debt_repaid_seconds"] == 50
+            assert reward["requested_reward_seconds"] == 70
+            assert reward["credited_seconds"] == 70
+            assert reward["forfeited_seconds"] == 0
+            assert reward["remaining_outstanding_debt_seconds"] == 0
+            assert reward["available_balance_seconds"] == 70
+
+            # 6. GET /api/v1/debt and GET /api/v1/debt/transactions reflect cleared debt + signed history
+            debt_after = client.get("/api/v1/debt", headers=safe_headers)
+            assert debt_after.status_code == 200
+            da_body = debt_after.json()
+            assert da_body["outstanding_debt_seconds"] == 0
+            assert da_body["active_extension_exposure_seconds"] == 70
+            assert da_body["open_debt_lots"] == []
+
+            tx_resp = client.get("/api/v1/debt/transactions", headers=safe_headers)
+            assert tx_resp.status_code == 200
+            tx_body = tx_resp.json()
+            assert tx_body["total"] == 4  # 2 grants (+25, +25) + 2 FIFO repays (-25, -25)
+            assert [item["transaction_type"] for item in tx_body["items"]] == [
+                "repay",
+                "repay",
+                "grant",
+                "grant",
+            ]
+            assert [item["amount_seconds"] for item in tx_body["items"]] == [-25, -25, 25, 25]

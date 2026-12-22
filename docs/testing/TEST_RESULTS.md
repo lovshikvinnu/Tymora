@@ -4,6 +4,34 @@
 
 ---
 
+## Run #19 — Milestone 3 Stage 3.2 T6 Final Verification & Closeout (`2026-12-22`, Local)
+
+- **Branch / Interpreter:** `docs/m3-stage-3-2-t6-closeout` (from `main` at `7b3a471217df81b22e67087eb11a2961266ba28fd12d6393348e392dafcc1629`, Stage 3.2 `T1`–`T5` merged via PRs `#14`–`#18`) · Python `3.12.13` (`.venv`), `pytest 9.2.0`, SQLite `3.53.1` · **Execution Environment:** Local only (no GitHub Actions CI checks configured on repository; only Markdown documentation edited after running the code/migration checks below, with zero edits to `backend/app/` or `backend/migrations/`).
+- **Commands Executed (from `backend/`):**
+  ```powershell
+  ..\.venv\Scripts\pytest.exe -v tests\test_migration_0006.py tests\test_entertainment_policy.py tests\test_debt_extensions.py tests\test_focus_debt_settlement.py tests\test_debt_api.py
+  ..\.venv\Scripts\pytest.exe -v
+  ..\.venv\Scripts\pip.exe check
+  # Temporary SQLite DB ($env:TYMORA_DATABASE_URL in $env:TEMP, cleaned up afterward):
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe downgrade -1
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe downgrade base
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe current
+  ```
+- **Outcome:**
+  - Focused Stage 3.2 suites (`tests/test_migration_0006.py`: 19, `tests/test_entertainment_policy.py`: 10, `tests/test_debt_extensions.py`: 16, `tests/test_focus_debt_settlement.py`: 12 incl. T6 concurrency & HTTP E2E tests, `tests/test_debt_api.py`: 5): **62 passed, 0 failed** (`135` expected non-blocking warnings) in `26.01s`.
+  - Complete backend suite (`pytest -v`): **324 passed, 0 failed** (`433` expected non-blocking warnings) in `75.36s` (`test_core`: 36, `test_database`: 24, `test_debt_api`: 5, `test_debt_extensions`: 16, `test_entertainment_policy`: 10, `test_focus_debt_settlement`: 12, `test_focus_sessions`: 29, `test_idempotency`: 16, `test_lifespan_and_dependencies`: 11, `test_migration_0006`: 19, `test_milestone2_integration`: 6, `test_policy`: 34, `test_reward_engine`: 40, `test_security`: 22, `test_wallet`: 32, `test_wallet_fifo_reservations`: 12).
+  - `..\.venv\Scripts\pip.exe check` → `No broken requirements found.` (`exit 0`).
+  - Temporary SQLite DB Alembic lifecycle (`upgrade head` → `check` → `downgrade -1` → `upgrade head` → `check` → `downgrade base` → `upgrade head` → `check`) → `No new upgrade operations detected.`, `0006_debt_accounting_and_extensions (head)` (`exit 0`).
+  - SQLite runtime pragma & FK integrity check on migrated temporary DB → `journal_mode= wal`, `foreign_keys= 1`, `busy_timeout= 5000`, `fk_check= []` (`exit 0`).
+
+---
+
 ## Run #18 — PR #12 Review Corrections Verification (`2026-12-21`, Local)
 
 - **Branch / Interpreter:** `m3/stage-3-1-wallet-fifo-reservations` (from `main` at `0da86a59a0280d90790ca26d7e1322fedde0fd2c16523032416a3e474ea748c5`) · Python `3.12.13` (`.venv`) · **Execution Environment:** Local only (no GitHub Actions CI checks configured on repository; only Markdown documentation and `graphify-out/` were updated afterward).

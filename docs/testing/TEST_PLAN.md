@@ -1,6 +1,6 @@
 # Tymora Test Plan (v0.1)
 
-> **Status:** Active (`v0.1` Milestone 2 + Milestone 3 Stage 3.1 Verified; Stages 3.2–3.5 Pending) — Milestone 2 and Stage 3.1 test evidence is recorded in [TEST_RESULTS.md](TEST_RESULTS.md). Remaining Milestone 3 (`FEAT-006`, `FEAT-103`) and `FEAT-007` suites are specified below for later authorized stages.
+> **Status:** Active (`v0.1` Milestone 2, Milestone 3 Stage 3.1, and Milestone 3 Stage 3.2 Verified; Stages 3.3–3.5 Pending) — Milestone 2, Stage 3.1, and Stage 3.2 test evidence is recorded in [TEST_RESULTS.md](TEST_RESULTS.md). Remaining Milestone 3 (`Stage 3.3` controlled entertainment lifecycle/agent leases, `FEAT-103`) and `FEAT-007` suites remain specified below for later authorized stages.
 
 ---
 
@@ -60,7 +60,7 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
     - Multi-lot FIFO allocation (`expires_at ASC, created_at ASC, id ASC`), deterministic `created_at` and UUID tie-breaking, partial consumption (`partially_consumed`), exact depletion (`depleted`/`consumed`), exact `expires_at == now_utc` exclusion, trusted server issuance clock rejection of backdated timestamps (`TypeError`) with single-timestamp consistency, and strict rejection (never clamping) when requested lease duration crosses earliest reserved lot expiry.
     - `threading.Barrier(4)` concurrent reservation exclusivity and concurrent lease settlement serialization, reservation & durable `0s`-report idempotency/conflict tests surviving `idempotency_records` deletion, multiple spend transactions per `entertainment_session_id`, and atomic rollback.
     - Overdue `100s` lot / `30s` active reservation cases (`0s`, `20s`, `30s`, `unsettled_missing` blocking new leases until late valid report), `S + A + O_unreserved` wallet cap headroom blocking artificial headroom until settlement + expiry materialization, read-only `GET /api/v1/wallet` (`reserved_balance_seconds` + per-lot `reserved_seconds`/`spendable_seconds`), and Migration `0005` populated upgrade, `downgrade()` safety refusals, mismatched partial-index rejection (columns, uniqueness, order, `WHERE` predicate), historical preflight failure, and offline rejection.
-- **Controlled Entertainment Sessions (`FEAT-006`, Milestone 3 — Not Yet Implemented):**
+- **Controlled Entertainment Session HTTP Lifecycle (`FEAT-006`, Milestone 3 Stage 3.3 — Not Yet Implemented):**
   - Single non-terminal entertainment session (`active` or `paused`) enforced (`HTTP 409`); ADR-010 active-session exclusion remains atomic.
   - `start` requires positive unexpired spendable credit and an enrolled/available Windows agent; configured app-process use is counted once across all targets.
   - `pause` closes/reconciles the lease and consumes no paused time; `resume` obtains a fresh lease and rechecks credit-lot expiry.
@@ -111,17 +111,15 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
 - A lot expiring during a paused session is unavailable on resume; pause consumes zero.
 - Validate ledger = spendable + active reservations + overdue-unmaterialized gap before materialization and full reconciliation after settlement/materialization.
 
-### 5.2 Explicit Extension, Debt, and Focus Settlement (`FEAT-006`, Stage 3.2–3.3)
+### 5.2 Explicit Extension, Debt, and Focus Settlement (`FEAT-006` Stage 3.2 Subset — Implemented & Verified; Stage 3.3 HTTP Lifecycle Deferred)
 
-- Extension quote creates no authorization/debt; a separate explicit confirmation is required.
-- Extensions are rejected unless ordinary spendable wallet balance is zero.
-- Per-extension cap (`900s`) and outstanding debt cap (`3600s`) are enforced atomically and are not silently truncated.
-- At most one extension authorization with unused approved seconds exists; outstanding debt plus unused extension exposure cannot exceed `3600s`. A fully consumed authorization may be followed by another confirmation. Lease usage converts exposure to debt atomically; session end releases unused exposure without creating debt.
-- Unused authorized extension time creates zero debt; only accepted active seconds from a valid extension lease create a debt lot.
-- Late stop, enforcement overrun, missing lease report, agent delay, or backend outage never creates debt.
-- Debt has no expiry and is separate from `wallet_transactions`; no negative wallet balance is possible.
-- Focus settlement applies gross reward to oldest debt first, then wallet cap to the remainder; `reward_seconds_granted` remains actual wallet credit.
-- Debt lots, repayment allocations, focus settlement, and wallet earn are atomic and idempotent, including zero-gross and partial-debt-repayment boundaries.
+- Verified locally across `test_migration_0006.py` (`19`), `test_entertainment_policy.py` (`10`), `test_debt_extensions.py` (`16`), `test_focus_debt_settlement.py` (`12`), and `test_debt_api.py` (`5`):
+- **Migration `0006` & Constraints:** Online-only `0005 -> 0006` upgrade/downgrade, metadata parity, offline `--sql` rejection, partial-index verification, 32-bit bounds, and downgrade refusals across all 8 Stage 3.2 artifact categories (`policy`, `request`, `active`/`consumed`/`released`/`revoked` authorizations, `debt_lot`, `settlement_zero_gross`, `repayment_allocation`, `extension_lease`, zero/debt `extension_report`).
+- **Policy Bootstrap (`Q1`):** `_lifespan` seeds default `900s / 3600s / 30s` cleanly (including `threading.Barrier(4)` concurrent bootstrap), rejects historical-inactive/multi-active DB states with state cleanup + engine disposal, and exposes zero public entertainment-policy endpoints.
+- **Extension Quotes, Confirmations & Partial Accounting:** `300s` quote TTL without creating exposure/debt; zero spendable/reserved balance & no unsettled lease requirements; immutable empty `{}` confirm; `> 900s` / `> 3600s` (`debt + active_exposure + requested`) rejection; `resulting_outstanding_debt` repayment estimate; partial usage (`900s -> 18s -> 882s`), release/revocation without creating debt for unused seconds (`revocation_reason` required on revoke), fail-closed `consumed_seconds == SUM(debt_lots.amount_seconds)` reconciliation and over-repayment checks, zero debt on `0s` / `unsettled_missing`, durable report replay after 7d cache pruning, and `threading.Barrier(4)` concurrent confirm/lease/settlement serialization.
+- **Atomic Focus Settlement & Overflow (`Q5`):** Multi-lot FIFO `(created_at ASC, id ASC)` repayment before wallet cap clamping across both `/complete` and `/review` (`adjust_and_complete`), zero-gross `0/0/0/0/0` settlement, `reward_seconds_granted == wallet_granted_seconds`, `raw_reward_seconds > 2,147,483,647` atomic `422` rollback, post-7d durable guard, and `threading.Barrier` concurrency between competing focus completions and authorization release.
+- **HTTP APIs & Security (`Q4`):** `POST /api/v1/extension-requests`, `POST /api/v1/extension-requests/{request_id}/confirm` (`201`/`200` replay, `{}` only, `paused` session without auto-resume/lease), strictly read-only `GET /api/v1/debt` & signed `GET /api/v1/debt/transactions` (full 20-table snapshot zero-write proof, omitted `idempotency_key`), end-to-end Stage 3.2 HTTP flow, and `LocalhostSecurityMiddleware` enforcement.
+- **Remaining Stage 3.3 Deferred Coverage:** Controlled entertainment session HTTP lifecycle (`/api/v1/entertainment-sessions*`), public agent lease routes (`/api/v1/agent/leases/*`), and audited `unsettled_missing` recovery flows.
 
 ### 5.3 Agent, Authentication, and Enforcement (`FEAT-103`, Stage 3.4)
 

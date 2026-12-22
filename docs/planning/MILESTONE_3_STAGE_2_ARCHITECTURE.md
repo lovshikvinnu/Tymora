@@ -1,10 +1,17 @@
 # Tymora — Milestone 3 Stage 3.2 Architecture & Implementation Plan
 # Debt Accounting, Explicit Extensions & Focus Reward Settlement (`FEAT-006` Foundation)
 
-> **Status:** Final Revised Architecture & Implementation Plan (`PR #13` Corrections Applied) — **Pending Independent Follow-Up Review & Owner Authorization**  
+> **Status:** Implemented (`T1`–`T5` Merged via PRs `#14`–`#18`; `T6` Verification & Closeout Pending Review)  
 > **Repository:** `lovshikvinnu/Tymora`  
-> **Verified `main` Baseline:** `ebeda64d523b1c5700c0d8f4cf1680477d2cb8a5aebb6cacb9320f926e5c24b8` (`PR #12` Stage 3.1 merged)  
-> **Authorization Boundary:** **Planning and documentation only.** Zero Stage 3.2 application code, models, migrations, APIs, or tests have been implemented yet. Decisions `Q1`–`Q5` in §9 record owner-reviewed architecture recommendations and **do not** authorize implementation until PR `#13` review completes and the owner explicitly authorizes coding. Stage 3.3+ remains deferred and gated.
+> **Baseline / `main` Head at T6 Closeout:** `7b3a471217df81b22e67087eb11a2961266ba28fd12d6393348e392dafcc1629` (`PR #18` Stage 3.2 T5 merged)  
+> **Stage 3.2 Delivery History:**
+> - **T1 — Migration `0006` & ORM Models:** Merged via PR `#14` (`e0dfeba8f1ccf6d6014d4f56f08c5781c7d7513fb8388714c346918dd99a1737`)
+> - **T2 — Entertainment Policy Service & Lifespan Bootstrap:** Merged via PR `#15` (`c3f7cf3ddd3a4a8c5c06fdb3eca733fc777d356b0968ac63a20219684e408889`)
+> - **T3 — Debt Repository, Extension Accounting & Services:** Merged via PR `#16` (`8ac3ccede7ffb0e222a3a2e931fbfb931e82a49e90c324f0fb00d75aaf428404`)
+> - **T4 — FIFO Debt Repayment & Atomic Focus Settlement:** Merged via PR `#17` (`a0368786b993f805dbafcebdbdccd4a49784302c58e90884c59643a0077df1b5`)
+> - **T5 — Extension & Read-Only Debt HTTP APIs:** Merged via PR `#18` (`7b3a471217df81b22e67087eb11a2961266ba28fd12d6393348e392dafcc1629`)
+> - **T6 — Final Verification & Documentation Closeout:** Verified locally on `docs/m3-stage-3-2-t6-closeout` (`324` passing backend tests, `62` focused Stage 3.2 tests, full temp-DB Alembic `0006` lifecycle); closeout PR open for independent review.
+> **Authorization Boundary:** Stage 3.2 implementation (`T1`–`T6`) covers explicit extension quotes/confirmations, debt ledger accounting, atomic focus reward FIFO repayment, and read-only `/api/v1/debt*` APIs only. **Stage 3.3 (Controlled Entertainment Lifecycle & Agent Leases)**, **Stage 3.4 (Windows Enforcement Agent)**, and **Stage 3.5 (Dashboard)** remain **unimplemented** and gated on separate architecture/planning review and owner authorization.
 
 ---
 
@@ -261,21 +268,20 @@ Create online-only `backend/migrations/versions/0006_debt_accounting_and_extensi
 
 ## 9. Owner-Reviewed Design Decision Register (`Q1`–`Q5`)
 
-> **Governance Note:** `Q1`–`Q5` below record proposed/owner-reviewed architecture decisions incorporated into this Stage 3.2 plan. They settle the Stage 3.2 design specification **and do not constitute Stage 3.2 implementation authorization**. Coding begins only after PR `#13` review completes and the owner explicitly authorizes implementation.
+> **Implementation Note (`Q2` clarification applied in T3 PR `#16`):** `quoted_productive_repayment_seconds` uses **resulting outstanding debt** (`outstanding_debt + requested_seconds`) while global debt-cap validation checks `projected_debt_and_exposure = outstanding_debt + active_exposure + requested_seconds <= max_outstanding_debt_seconds`. Permanent extension lease report replays preserve the immutable report and `DebtLot` identity/outcome while returning current authorization/ledger totals (`authorization_status`, `authorization_consumed_seconds`, `remaining_exposure_seconds`, `outstanding_debt_seconds`).
 
 | ID | Topic | Owner-Reviewed Stage 3.2 Design Decision |
 |---|---|---|
-| **Q1** | **`EntertainmentPolicy` API Surface** | Keep `EntertainmentPolicy` database-backed (`entertainment_policies`, defaults `900s` / `3600s` / `30s`) and initialized idempotently through `_lifespan`. Do **not** expose `GET` or `PUT` policy endpoints in Stage 3.2. |
-| **Q2** | **Quote & Confirmation Semantics** | Use **resulting outstanding debt** after the proposed extension (`outstanding_debt + active_exposure + requested_seconds`) for `quoted_productive_repayment_seconds`; set quote TTL to **300 seconds**; snapshot both `EntertainmentPolicy` and `RewardPolicy` versions on the quote; confirmation accepts an **empty JSON body `{}`** confirming the exact immutable quote with zero client override of duration. |
-| **Q3** | **Allowed Session States for Extension** | Allow both `active` and `paused` non-terminal entertainment sessions for extension quotes and confirmations, subject to all zero-balance, zero-reservation, and zero-unsettled-lease checks. Confirmation creates authorization only and must **not** resume a paused session or issue a lease (Stage 3.3 owns session resume and lease issuance). |
-| **Q4** | **Debt Transaction History Representation** | Expose signed `amount_seconds` on `GET /api/v1/debt/transactions` (**positive `+` seconds** for `"grant"`, **negative `-` seconds** for `"repay"`) alongside explicit `transaction_type` (`"grant" | "repay"`) and immutable source foreign keys, mirroring wallet transaction history. |
-| **Q5** | **Focus Completion Outcome Schema** | Add `debt_repaid_seconds` and `remaining_outstanding_debt_seconds` to `FocusSessionRewardOutcomeResponse`. Preserve `raw_reward_seconds` as gross reward, `requested_reward_seconds` as post-debt wallet-requested remainder (`gross - debt_repaid`), `credited_seconds` as actual wallet credit, and `focus_sessions.reward_seconds_granted` strictly as actual wallet credit (`wallet_granted_seconds`). |
+| **Q1** | **`EntertainmentPolicy` API Surface** | Keep `EntertainmentPolicy` database-backed (`entertainment_policies`, defaults `900s` / `3600s` / `30s`) and initialized idempotently through `_lifespan`. Do **not** expose `GET` or `PUT` policy endpoints in Stage 3.2. *(Implemented in T2 PR `#15`.)* |
+| **Q2** | **Quote & Confirmation Semantics** | Validate `outstanding_debt + active_exposure + requested_seconds <= max_outstanding_debt_seconds` for the debt cap, and use **resulting outstanding debt** (`outstanding_debt + requested_seconds`) for `quoted_outstanding_debt_seconds` and `quoted_productive_repayment_seconds`; set quote TTL to **300 seconds**; snapshot both `EntertainmentPolicy` and `RewardPolicy` versions on the quote; confirmation accepts an **empty JSON body `{}`** confirming the exact immutable quote with zero client override of duration. *(Implemented in T3 PR `#16` & T5 PR `#18`.)* |
+| **Q3** | **Allowed Session States for Extension** | Allow both `active` and `paused` non-terminal entertainment sessions for extension quotes and confirmations, subject to all zero-balance, zero-reservation, and zero-unsettled-lease checks. Confirmation creates authorization only and must **not** resume a paused session or issue a lease (Stage 3.3 owns session resume and lease issuance). *(Implemented in T3 PR `#16` & T5 PR `#18`.)* |
+| **Q4** | **Debt Transaction History Representation** | Expose signed `amount_seconds` on `GET /api/v1/debt/transactions` (**positive `+` seconds** for `"grant"`, **negative `-` seconds** for `"repay"`) alongside explicit `transaction_type` (`"grant" | "repay"`) and immutable source foreign keys, mirroring wallet transaction history. *(Implemented in T5 PR `#18`.)* |
+| **Q5** | **Focus Completion Outcome Schema** | Add `debt_repaid_seconds` and `remaining_outstanding_debt_seconds` to `FocusSessionRewardOutcomeResponse`. Preserve `raw_reward_seconds` as gross reward, `requested_reward_seconds` as post-debt wallet-requested remainder (`gross - debt_repaid`), `credited_seconds` as actual wallet credit, and `focus_sessions.reward_seconds_granted` strictly as actual wallet credit (`wallet_granted_seconds`). *(Implemented in T4 PR `#17`.)* |
 
 ---
 
-## 10. Files Expected to Change During Future Stage 3.2 Implementation
+## 10. Delivered Stage 3.2 Files (`T1`–`T6`)
 
-*Zero code, migration, or test files have been modified yet. Expected changes upon future Stage 3.2 implementation authorization:*
-
-- **New files:** `backend/app/models/debt.py`, `backend/app/repositories/debt_repository.py`, `backend/app/services/debt_service.py`, `backend/app/services/entertainment_policy_service.py`, `backend/app/schemas/debt.py`, `backend/app/api/v1/debt.py`, `backend/app/api/v1/extensions.py`, `backend/migrations/versions/0006_debt_accounting_and_extensions.py`, `backend/tests/test_debt_extensions.py`, `backend/tests/test_focus_debt_settlement.py`
-- **Modified files:** `backend/app/models/__init__.py`, `backend/app/models/policy.py`, `backend/app/models/entertainment.py`, `backend/app/main.py`, `backend/app/api/v1/router.py`, `backend/app/schemas/focus.py`, `backend/app/services/focus_service.py`, `backend/tests/test_database.py`, `backend/tests/test_focus_sessions.py`, `backend/tests/test_milestone2_integration.py`, plus `docs/` synchronization upon completion.
+- **New application & migration files:** `backend/app/models/debt.py`, `backend/app/repositories/debt_repository.py`, `backend/app/services/debt_service.py`, `backend/app/services/entertainment_policy_service.py`, `backend/app/schemas/debt.py`, `backend/app/api/v1/debt.py`, `backend/app/api/v1/extensions.py`, `backend/migrations/versions/0006_debt_accounting_and_extensions.py`
+- **Modified application files:** `backend/app/models/__init__.py`, `backend/app/models/policy.py`, `backend/app/models/entertainment.py`, `backend/app/main.py`, `backend/app/api/v1/router.py`, `backend/app/schemas/focus.py`, `backend/app/services/focus_service.py`
+- **New & updated test files:** `backend/tests/test_migration_0006.py`, `backend/tests/test_entertainment_policy.py`, `backend/tests/test_debt_extensions.py`, `backend/tests/test_focus_debt_settlement.py`, `backend/tests/test_debt_api.py`, plus historical Migration `0005`/DB updates in `backend/tests/test_database.py` and `backend/tests/test_lifespan_and_dependencies.py`.

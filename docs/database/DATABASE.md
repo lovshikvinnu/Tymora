@@ -1,6 +1,6 @@
 # Tymora Database Design Specification (v0.1 Approved)
 
-> **Status:** Approved Schema Design (Milestone 1 `0001`, Milestone 2 Stages 1/4/5 `0002`–`0004`, and Milestone 3 Stage 3.1 `0005` Implemented & Merged; Stages 3.2–3.3 Schema Additions Planned)  
+> **Status:** Approved Schema Design (Milestone 1 `0001`, Milestone 2 `0002`–`0004`, Milestone 3 Stage 3.1 `0005`, and **Milestone 3 Stage 3.2 `0006` Implemented & Merged**; Stage 3.3+ Device/Entertainment Lifecycle Schema Additions Planned)  
 > **Engine:** SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`) via **synchronous SQLAlchemy 2.x** (`sqlite` / `sqlite+pysqlite` only in v0.1) and **Alembic** migrations. Designed for clean future portability to PostgreSQL (`2,147,483,647` signed 32-bit upper bounds on policy rule and persisted focus duration integers).
 
 ---
@@ -13,7 +13,7 @@
    - `PRAGMA foreign_keys = ON;`
    - `PRAGMA busy_timeout = 5000;`
 3. **Migration Foreign-Key Rebuild Strategy (`migrations/env.py`):** During online SQLite schema migrations (`render_as_batch=True`), `env.py` temporarily disables `PRAGMA foreign_keys` outside any active transaction using `connection.connection.driver_connection`, runs migrations inside a single Alembic transaction, verifies `PRAGMA foreign_key_check` returns zero rows before commit, and restores/verifies `PRAGMA foreign_keys = ON` after commit/rollback (invalidating the connection and disposing the engine if restoration fails). Normal runtime application connections always retain `PRAGMA foreign_keys = ON`.
-   - **Online-Only Migrations `0002`–`0005` Scope:** Online Alembic execution (`alembic upgrade head`) is supported and tested locally. Migrations `0002_wallet_tx_sign_invariant`, `0003_focus_policy_reassignment_audit`, `0004_focus_persisted_duration_bounds`, and `0005_wallet_fifo_and_lease_reservations` explicitly require online execution because their historical-data preflights (and `0005` index verification + downgrade safety checks) query existing rows and SQLite index metadata before applying batch schema changes; full offline SQL generation (`alembic upgrade head --sql`) is intentionally unsupported and raises a clear `RuntimeError`. Migrations `0003`–`0005` embed their own frozen `2147483647` numeric bound rather than importing runtime application constants. Migrations `0001` (`89e152c6d99e`) through `0005` remain merged and untouched.
+   - **Online-Only Migrations `0002`–`0006` Scope:** Online Alembic execution (`alembic upgrade head`) is supported and tested locally. Migrations `0002_wallet_tx_sign_invariant`, `0003_focus_policy_reassignment_audit`, `0004_focus_persisted_duration_bounds`, `0005_wallet_fifo_and_lease_reservations`, and `0006_debt_accounting_and_extensions` explicitly require online execution because their historical-data preflights (and `0005`/`0006` index verification & downgrade safety checks) query existing rows and SQLite index metadata before applying batch schema changes; full offline SQL generation (`alembic upgrade head --sql` and `downgrade --sql`) is intentionally unsupported and raises a clear `RuntimeError`. Migrations `0003`–`0006` embed their own frozen `2147483647` numeric bound rather than importing runtime application constants. Migrations `0001` (`89e152c6d99e`) through `0006` remain merged and untouched.
 4. **Atomic Transactions:** All wallet and session mutations execute inside explicit atomic transactions (`BEGIN IMMEDIATE` on SQLite write sessions).
 5. **UUID Primary Keys & UTC Timestamps:** All primary keys use UUIDv4 (`Uuid` / `CHAR(36)`), and all datetime columns store UTC timestamps (`DateTime(timezone=True)`).
 6. **Integer Seconds Everywhere:** All durations, balances, caps, overdrafts, and credit amounts are stored as `INTEGER` seconds.
@@ -487,9 +487,9 @@ In Milestone 3, an overdue lot with an unsettled lease reservation must not be e
 
 ---
 
-## 5. Milestone 3 Schema & Accounting Additions (Stage 3.1 Implemented; Stages 3.2–3.4 Planned)
+## 5. Milestone 3 Schema & Accounting Additions (Stages 3.1–3.2 Implemented; Stages 3.3–3.4 Planned)
 
-> Stage 3.1 (`Migration 0005_wallet_fifo_and_lease_reservations`) implemented §5.1 reservation-aware wallet accounting and the core §5.5 persistence foundations (`entertainment_session_leases`, `credit_lot_reservations`, `entertainment_lease_reports`, and nullable `wallet_transactions.entertainment_lease_id` + `uq_wallet_tx_entertainment_lease`), while deferring `enforcement_devices` (`device_id` FK), `extension_authorizations` (`extension_authorization_id` FK), and §5.2–§5.4 / §5.6 tables to Stages 3.2–3.3. Existing `0001`–`0004` migrations remain unchanged.
+> Stage 3.1 (`Migration 0005_wallet_fifo_and_lease_reservations`) implemented §5.1 reservation-aware wallet accounting and the core §5.5 persistence foundations. Stage 3.2 (`Migration 0006_debt_accounting_and_extensions`, merged via `PR #14`) implemented §5.2 (`entertainment_policies`), §5.4 (`entertainment_extension_requests`, `extension_authorizations`), `entertainment_session_leases.extension_authorization_id`, `entertainment_lease_reports.settled_debt` constraints, and §5.6 (`debt_lots`, `focus_reward_settlements`, `debt_repayment_allocations`), while enforcing downgrade refusals across all 8 Stage 3.2 artifact categories. §5.3 (`enforcement_enrollment_tokens`, `enforcement_devices`, `enforcement_targets`) and `device_id` lease evolution remain deferred to Stages 3.3–3.4. Existing `0001`–`0005` migrations remain unchanged.
 
 ### 5.1 Reservation-aware wallet accounting *(Implemented in Stage 3.1)*
 
@@ -503,22 +503,22 @@ The v0.1 read-only wallet calculation is extended for active entertainment lease
 - The mutually exclusive reconciliation identity is `S` (spendable unexpired unreserved credit) + `A` (all active reserved credit, including overdue) + `O_unreserved` (unreserved overdue credit awaiting materialization) = `ledger_balance_seconds` = `total_lot_remaining_seconds`.
 - A reserved portion does not gain extra lifetime. Its lease ends no later than that lot's original `expires_at`; requests crossing lot expiry are rejected (never clamped). Expiry materialization skips any lot with an unsettled reservation until its lease report or audited recovery is finalized; after report settlement, unused reservation is released and any expired remainder is materialized atomically. A missing report transitions the lease to `unsettled_missing`, preserves reservations, and blocks new authorization.
 
-### 5.2 Versioned `entertainment_policies`
+### 5.2 Versioned `entertainment_policies` *(Implemented in Stage 3.2 — `Migration 0006`)*
 
-Keep extension/lease limits separate from the existing focus reward policy.
+Keep extension/lease limits separate from the existing focus reward policy (internal only in Stage 3.2 per `Q1`; no public GET/PUT routes).
 
 | Column | Type | Constraints / Meaning |
 |---|---|---|
 | `id` | UUID | Primary key |
-| `max_extension_seconds` | INTEGER | Default `900`; positive |
-| `max_outstanding_debt_seconds` | INTEGER | Default `3600`; positive |
-| `max_lease_seconds` | INTEGER | Default `30`; positive; initial release ceiling |
-| `is_active` | BOOLEAN | One active row, enforced by partial unique index |
+| `max_extension_seconds` | INTEGER | Default `900`; `1 .. 2,147,483,647` |
+| `max_outstanding_debt_seconds` | INTEGER | Default `3600`; `1 .. 2,147,483,647` |
+| `max_lease_seconds` | INTEGER | Default `30`; `1 .. 2,147,483,647`; initial lease ceiling |
+| `is_active` | BOOLEAN | One active row, enforced by partial unique index `uq_entertainment_policies_single_active` (`WHERE is_active = 1`) |
 | `created_at` | UTC datetime | Version creation timestamp |
 
 Policy changes are versioned; each extension request and authorization retains the policy version used to validate it.
 
-### 5.3 Device and target configuration
+### 5.3 Device and target configuration *(Deferred to Stages 3.3–3.4 — Not Implemented)*
 
 **`enforcement_enrollment_tokens`** stores one-time enrollment-token verifiers:
 
@@ -538,27 +538,29 @@ Policy changes are versioned; each extension request and authorization retains t
 - No window titles, browser URLs, document content, screenshots, keystrokes, messages, or other content fields are stored.
 - Websites and browser content are outside Milestone 3.
 
-### 5.4 Extension request and authorization records
+### 5.4 Extension request and authorization records *(Implemented in Stage 3.2 — `Migration 0006`)*
 
 **`entertainment_extension_requests`** is a non-binding quote record:
 
-- `id`; `entertainment_session_id` FK; `policy_id` FK; `requested_seconds`; `quoted_outstanding_debt_seconds`; `quoted_productive_repayment_seconds`; `created_at`; `expires_at`.
+- `id`; `entertainment_session_id` FK; `policy_id` FK (`entertainment_policies`); `reward_policy_id` FK (`reward_policies`); `requested_seconds` (`1 .. 2,147,483,647`); `quoted_outstanding_debt_seconds` (`0 .. 2,147,483,647`); `quoted_productive_repayment_seconds` (`0 .. 2,147,483,647`); `idempotency_key` (`UNIQUE`); `created_at`; `expires_at` (`created_at < expires_at`).
 - Creating a quote does not create debt, reserve normal wallet credit, or authorize extra time.
 
 **`extension_authorizations`** is created only by the separate explicit confirmation:
 
-- `id`; `request_id` FK UNIQUE; `entertainment_session_id` FK; `policy_id` FK; `approved_seconds`; `confirmed_at`; unique idempotency identity. Authorization is active only while its parent entertainment session is non-terminal.
-- The authorization amount cannot exceed `900` seconds. At confirmation, the service verifies `outstanding_debt + active_unconsumed_extension_exposure + newly_approved_seconds <= 3600` under the current policy, all inside `BEGIN IMMEDIATE`.
-- At most one extension authorization with unconsumed approved seconds may exist for the single non-terminal entertainment session. Once fully consumed, another quote/confirmation may be used in the same session if limits permit.
-- Unconsumed authorized seconds reserve debt capacity but are not debt. Accepted extension lease reports atomically convert reported seconds from reserved exposure into debt lots; any remaining exposure is released when the authorization is fully consumed or the session ends, without creating debt.
-- Authorization terms are immutable. Consumption is derived from accepted lease reports; session terminal state ends any remaining authorization exposure.
+- `id`; `request_id` FK `UNIQUE`; `entertainment_session_id` FK; `policy_id` FK; `approved_seconds` (`1 .. 2,147,483,647`, immutable); `consumed_seconds` (`>= 0`, `<= approved_seconds`); `released_seconds` (`>= 0`, `<= approved_seconds`); `status` (`active` | `consumed` | `released` | `revoked`); `idempotency_key` (`UNIQUE`); `confirmed_at`; nullable `released_at`; nullable `resolved_at`; nullable `revocation_reason`. Partial unique index `uq_ext_auth_single_active_per_session` (`WHERE status = 'active'`).
+- Database `CHECK` (`ck_ext_auth_status_consistency`) enforces mutually exclusive state accounting:
+  - `active`: `consumed_seconds < approved_seconds`, `released_seconds = 0`, `released_at IS NULL`, `resolved_at IS NULL`, `revocation_reason IS NULL`.
+  - `consumed`: `consumed_seconds = approved_seconds`, `released_seconds = 0`, `released_at IS NULL`, `resolved_at IS NOT NULL`, `revocation_reason IS NULL`.
+  - `released`: `consumed_seconds < approved_seconds`, `released_seconds = approved_seconds - consumed_seconds`, `released_at IS NOT NULL`, `resolved_at IS NOT NULL`, `revocation_reason IS NULL`.
+  - `revoked`: `consumed_seconds < approved_seconds`, `released_seconds = approved_seconds - consumed_seconds`, `released_at IS NOT NULL`, `resolved_at IS NOT NULL`, `length(trim(revocation_reason)) >= 1`.
+- The service enforces `<= max_extension_seconds` (`900`) and `outstanding_debt + active_exposure + approved_seconds <= max_outstanding_debt_seconds` (`3600`) inside `BEGIN IMMEDIATE`, and verifies `consumed_seconds == SUM(debt_lots.amount_seconds)` on every authorization mutation.
 
-### 5.5 Sequential lease and report records *(Core Tables Implemented in Stage 3.1; Device & Extension FKs Deferred to Stages 3.2–3.3)*
+### 5.5 Sequential lease and report records *(Core Tables Implemented in Stage 3.1; Extension Auth FK & `settled_debt` Added in Stage 3.2 `Migration 0006`; Device Evolution Deferred to Stage 3.3)*
 
 **`entertainment_session_leases`:**
 
-- **Stage 3.1 (`Migration 0005`):** `id`; `entertainment_session_id` FK; per-session `sequence_number` (`>= 1`); `entitlement_type` (`wallet` / `extension`); `authorized_seconds` (`1 .. POSTGRES_INT32_MAX`); `status` (`active`, `unsettled_missing`, `settled`, `cancelled` — with no Stage 3.1 cancellation shortcut); nullable unique partial `reservation_idempotency_key`; `issued_at`; `expires_at`; `created_at`; `updated_at`.
-- Unique `(entertainment_session_id, sequence_number)` (`uq_entertainment_lease_session_seq`) and partial unique `uq_entertainment_lease_single_unsettled` (`WHERE status IN ('active', 'unsettled_missing')`) until Stage 3.3 adds `device_id` (`enforcement_devices` FK), `extension_authorization_id` (`extension_authorizations` FK), target-policy hash, and evolves uniqueness to `(device_id, entertainment_session_id, sequence_number)` / per-device-session unsettled constraint.
+- **Stage 3.1 (`Migration 0005`) + Stage 3.2 (`Migration 0006`):** `id`; `entertainment_session_id` FK; per-session `sequence_number` (`>= 1`); `entitlement_type` (`wallet` / `extension`); nullable `extension_authorization_id` FK (`extension_authorizations`, bound via `ck_lease_entitlement_auth_consistency`: `NULL` when `'wallet'`, `NOT NULL` when `'extension'`); `authorized_seconds` (`1 .. POSTGRES_INT32_MAX`); `status` (`active`, `unsettled_missing`, `settled`, `cancelled`); nullable unique partial `reservation_idempotency_key`; `issued_at`; `expires_at`; `created_at`; `updated_at`.
+- Unique `(entertainment_session_id, sequence_number)` (`uq_entertainment_lease_session_seq`) and partial unique `uq_entertainment_lease_single_unsettled` (`WHERE status IN ('active', 'unsettled_missing')`) until Stage 3.3 adds `device_id` (`enforcement_devices` FK), target-policy hash, and evolves uniqueness per device/session.
 - Lease duration is at most `30` seconds initially and must not cross the earliest reserved credit-lot expiry boundary (requests crossing expiry are rejected, never silently clamped).
 - `wallet_transactions.entertainment_lease_id` (nullable FK to `entertainment_session_leases.id`) replaces `uq_wallet_tx_entertainment_session` with `uq_wallet_tx_entertainment_lease` (`WHERE entertainment_lease_id IS NOT NULL`), preserving legacy pre-`0005` rows and permitting multiple per-lease spend transactions per session.
 
@@ -570,29 +572,26 @@ Policy changes are versioned; each extension request and authorization retains t
 
 **`entertainment_lease_reports`:**
 
-- `id`; `lease_id` FK UNIQUE; `reported_active_seconds` (`0 .. POSTGRES_INT32_MAX`, `<= authorized_seconds`); unique `idempotency_key`; `settlement_outcome` (`settled_spend`, `settled_zero`); nullable unique `wallet_transaction_id` FK; `reported_at`; `created_at`.
-- `CHECK` (`ck_lease_reports_outcome_consistency`) binds `reported_active_seconds = 0 <-> settled_zero <-> wallet_transaction_id IS NULL` and `reported_active_seconds > 0 <-> settled_spend <-> wallet_transaction_id IS NOT NULL`, ensuring durable idempotency even for `0s` reports with no `wallet_transactions` row.
-- Wallet lease report: consumes reported seconds FIFO across the lease's active reservations, writes one `spend` `WalletTransaction` + `WalletAllocation` rows if `> 0`, resolves reservations, marks lease `settled`, and materializes overdue unreserved lots. Missing reports (`unsettled_missing`) block subsequent leases until late valid settlement or Stage 3.3 audited recovery.
+- `id`; `lease_id` FK `UNIQUE`; `reported_active_seconds` (`0 .. POSTGRES_INT32_MAX`, `<= authorized_seconds`); unique `idempotency_key`; `settlement_outcome` (`settled_spend`, `settled_zero`, `settled_debt`); nullable unique `wallet_transaction_id` FK; `reported_at`; `created_at`.
+- `CHECK` (`ck_lease_reports_outcome_consistency`) updated in `Migration 0006` binds `reported_active_seconds = 0 <-> settled_zero <-> wallet_transaction_id IS NULL`, `reported_active_seconds > 0 <-> settled_spend <-> wallet_transaction_id IS NOT NULL`, and `reported_active_seconds > 0 <-> settled_debt <-> wallet_transaction_id IS NULL`, ensuring durable idempotency for `0s`, wallet-spend, and debt-grant reports.
+- Wallet lease report: consumes reported seconds FIFO across the lease's active reservations, writes one `spend` `WalletTransaction` + `WalletAllocation` rows if `> 0`, resolves reservations, marks lease `settled`, and materializes overdue unreserved lots. Extension lease report: creates one `DebtLot` + updates `ExtensionAuthorization` if `> 0` (`settled_debt`), or records `settled_zero` if `0`. Missing reports (`unsettled_missing`) block subsequent leases until late valid settlement or Stage 3.3 audited recovery and never create debt.
 
-### 5.6 Debt and focus reward settlement records
+### 5.6 Debt and focus reward settlement records *(Implemented in Stage 3.2 — `Migration 0006`)*
 
 **`debt_lots`** are immutable grants of debt created from accepted extension lease reports:
 
-- `id`; `extension_authorization_id` FK; `lease_report_id` FK UNIQUE; `amount_seconds` (> 0); `created_at`.
-- One lot is created per accepted extension-use report. Unused authorization creates no lot.
-- No expiry field: debt never expires.
+- `id`; `extension_authorization_id` FK; `lease_report_id` FK `UNIQUE` (`uq_debt_lots_lease_report`); `amount_seconds` (`1 .. 2,147,483,647`); `created_at`. Index `ix_debt_lots_fifo` on `(created_at, id)`.
 
-**`focus_reward_settlements`** records the single reward settlement for a completed focus session:
+**`focus_reward_settlements`** records the single durable reward settlement for a completed focus session:
 
-- `id`; `focus_session_id` FK UNIQUE; `gross_reward_seconds`; `debt_repaid_seconds`; `wallet_requested_seconds`; `wallet_granted_seconds`; `cap_forfeited_seconds`; `created_at`.
-- `FocusSession.reward_seconds_granted` continues to mean actual wallet credit and equals `wallet_granted_seconds`.
+- `id`; `focus_session_id` FK `UNIQUE` (`uq_focus_reward_settlements_session`); `gross_reward_seconds`; `debt_repaid_seconds`; `wallet_requested_seconds`; `wallet_granted_seconds`; `cap_forfeited_seconds` (all `0 .. 2,147,483,647`); `created_at`.
+- `CHECK` constraints enforce `gross_reward_seconds = debt_repaid_seconds + wallet_requested_seconds` (`ck_focus_reward_settlements_gross_split`) and `wallet_requested_seconds = wallet_granted_seconds + cap_forfeited_seconds` (`ck_focus_reward_settlements_wallet_split`).
 
 **`debt_repayment_allocations`** is append-only:
 
-- `id`; `settlement_id` FK; `debt_lot_id` FK; `seconds_repaid` (> 0); `created_at`.
-- Unique `(settlement_id, debt_lot_id)`; repayment order is FIFO by debt-lot `created_at`, then `id`.
-- Outstanding debt is derived as sum(debt_lot.amount_seconds) minus sum(allocations.seconds_repaid). Repayment allocations cannot exceed the associated lot or focus gross reward.
-- Debt grants and repayments never create `wallet_transactions` rows. Only the post-debt remainder reaches the existing wallet earn path and wallet cap.
+- `id`; `settlement_id` FK; `debt_lot_id` FK; `seconds_repaid` (`1 .. 2,147,483,647`); `created_at`.
+- Unique `(settlement_id, debt_lot_id)` (`uq_debt_repayment_alloc_settlement_lot`); index `ix_debt_repayment_alloc_lot` on `(debt_lot_id)`; repayment order is FIFO `(created_at ASC, id ASC)`. Fail-closed ledger reads raise `InternalError` if allocations ever exceed a lot or aggregate grants.
+- Debt grants and repayments never create `wallet_transactions` rows. Only the post-debt remainder reaches `wallet_service.earn_credits_in_tx()` and `FocusSession.reward_seconds_granted` equals `wallet_granted_seconds`.
 
 ### 5.7 Atomic settlement boundaries
 
