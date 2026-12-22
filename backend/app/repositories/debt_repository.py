@@ -1,12 +1,15 @@
 """Flush-only repository queries for extension requests, authorizations, and debt."""
 
+from dataclasses import dataclass
+from datetime import datetime
 import logging
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, select, union_all
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import InternalError
+from app.core.time import coerce_utc
 from app.models.debt import (
     DebtLot,
     DebtRepaymentAllocation,
@@ -333,3 +336,139 @@ def get_lease_report_with_debt_lot(
     if report is None:
         return None, None
     return report, get_debt_lot_by_lease_report_id(session, report.id)
+
+
+@dataclass(frozen=True, slots=True)
+class DebtTransactionRow:
+    """Read-only union row representing either a DebtLot grant or DebtRepaymentAllocation."""
+
+    id: UUID
+    transaction_type: str
+    amount_seconds: int
+    debt_lot_id: UUID
+    extension_authorization_id: UUID | None
+    lease_report_id: UUID | None
+    repayment_allocation_id: UUID | None
+    settlement_id: UUID | None
+    focus_session_id: UUID | None
+    created_at: datetime
+
+
+def _parse_uuid(value: UUID | str) -> UUID:
+    return value if isinstance(value, UUID) else UUID(str(value))
+
+
+def _parse_optional_uuid(value: UUID | str | None) -> UUID | None:
+    if value is None or isinstance(value, UUID):
+        return value
+    return UUID(str(value))
+
+
+def _parse_utc_datetime(value: datetime | str) -> datetime:
+    if isinstance(value, datetime):
+        return coerce_utc(value)
+    return coerce_utc(datetime.fromisoformat(str(value)))
+
+
+def _grant_transactions_select():
+    return select(
+        DebtLot.id.label("id"),
+        literal("grant").label("transaction_type"),
+        DebtLot.amount_seconds.label("amount_seconds"),
+        DebtLot.id.label("debt_lot_id"),
+        DebtLot.extension_authorization_id.label("extension_authorization_id"),
+        DebtLot.lease_report_id.label("lease_report_id"),
+        literal(None).label("repayment_allocation_id"),
+        literal(None).label("settlement_id"),
+        literal(None).label("focus_session_id"),
+        DebtLot.created_at.label("created_at"),
+    )
+
+
+def _repay_transactions_select():
+    return select(
+        DebtRepaymentAllocation.id.label("id"),
+        literal("repay").label("transaction_type"),
+        (-DebtRepaymentAllocation.seconds_repaid).label("amount_seconds"),
+        DebtRepaymentAllocation.debt_lot_id.label("debt_lot_id"),
+        literal(None).label("extension_authorization_id"),
+        literal(None).label("lease_report_id"),
+        DebtRepaymentAllocation.id.label("repayment_allocation_id"),
+        DebtRepaymentAllocation.settlement_id.label("settlement_id"),
+        FocusRewardSettlement.focus_session_id.label("focus_session_id"),
+        DebtRepaymentAllocation.created_at.label("created_at"),
+    ).join(
+        FocusRewardSettlement,
+        DebtRepaymentAllocation.settlement_id == FocusRewardSettlement.id,
+    )
+
+
+def list_debt_transactions(
+    session: Session,
+    *,
+    transaction_type: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> list[DebtTransactionRow]:
+    """List debt grant and repayment history ordered deterministically (created_at DESC, id DESC)."""
+    if transaction_type == "grant":
+        source = _grant_transactions_select().subquery()
+    elif transaction_type == "repay":
+        source = _repay_transactions_select().subquery()
+    else:
+        source = union_all(
+            _grant_transactions_select(),
+            _repay_transactions_select(),
+        ).subquery()
+
+    stmt = (
+        select(source)
+        .order_by(source.c.created_at.desc(), source.c.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    rows = session.execute(stmt).mappings().all()
+    return [
+        DebtTransactionRow(
+            id=_parse_uuid(row["id"]),
+            transaction_type=str(row["transaction_type"]),
+            amount_seconds=int(row["amount_seconds"]),
+            debt_lot_id=_parse_uuid(row["debt_lot_id"]),
+            extension_authorization_id=_parse_optional_uuid(
+                row["extension_authorization_id"]
+            ),
+            lease_report_id=_parse_optional_uuid(row["lease_report_id"]),
+            repayment_allocation_id=_parse_optional_uuid(row["repayment_allocation_id"]),
+            settlement_id=_parse_optional_uuid(row["settlement_id"]),
+            focus_session_id=_parse_optional_uuid(row["focus_session_id"]),
+            created_at=_parse_utc_datetime(row["created_at"]),
+        )
+        for row in rows
+    ]
+
+
+def count_debt_transactions(
+    session: Session,
+    *,
+    transaction_type: str | None = None,
+) -> int:
+    """Count total debt grant and/or repayment history entries."""
+    if transaction_type == "grant":
+        return int(
+            session.execute(select(func.count()).select_from(DebtLot)).scalar_one()
+        )
+    if transaction_type == "repay":
+        return int(
+            session.execute(
+                select(func.count()).select_from(DebtRepaymentAllocation)
+            ).scalar_one()
+        )
+    grant_count = int(
+        session.execute(select(func.count()).select_from(DebtLot)).scalar_one()
+    )
+    repay_count = int(
+        session.execute(
+            select(func.count()).select_from(DebtRepaymentAllocation)
+        ).scalar_one()
+    )
+    return grant_count + repay_count
