@@ -1,12 +1,16 @@
-"""Entertainment policy startup initialization service."""
+"""Entertainment policy startup initialization and read-only active lookup."""
 
+import logging
 from uuid import UUID
 
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
+from app.core.exceptions import InternalError
 from app.database.session import immediate_transaction
 from app.models.policy import EntertainmentPolicy
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_EXTENSION_SECONDS = 900
 DEFAULT_MAX_OUTSTANDING_DEBT_SECONDS = 3_600
@@ -73,3 +77,20 @@ def initialize_default_entertainment_policy(engine: Engine) -> UUID:
         )
         created = _create_entertainment_policy(session, default_policy)
         return created.id
+
+
+def get_active_entertainment_policy_or_error(session: Session) -> EntertainmentPolicy:
+    """Return the single active EntertainmentPolicy or log and raise InternalError."""
+    active_policies = _list_active_entertainment_policies(session)
+    if len(active_policies) == 0:
+        logger.error(
+            "Entertainment policy integrity error: no active entertainment policy exists."
+        )
+        raise InternalError("Active entertainment policy is missing.")
+    if len(active_policies) > 1:
+        logger.error(
+            "Entertainment policy integrity error: found %d active entertainment policies.",
+            len(active_policies),
+        )
+        raise InternalError("Multiple active entertainment policies exist.")
+    return active_policies[0]
