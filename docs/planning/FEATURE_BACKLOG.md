@@ -83,7 +83,7 @@ All features follow Tymora's permanent documentation rules.
 - **API & Database Changes:** Entertainment sessions/segments; extension requests/authorizations; lease/report/reservation records; `GET /api/v1/debt`, `GET /api/v1/debt/transactions`; agent lease routes.
 - **Testing Requirements:** FIFO with multiple lots; exact expiry boundaries; lease never crosses a lot expiry; reservations cannot exceed unreserved lot seconds; each positive lease report creates one per-lease spend transaction with FIFO allocations and idempotent retries; multiple spends per session; pause consumes zero; out-of-order/duplicate/missing lease reports; backend outage and agent restart; zero-credit cutoff; no debt on late stop or missing report; explicit extension consent; per-extension/debt/exposure caps; unused extension no debt; atomic wallet/debt settlement; read-only GET snapshots; concurrency under `BEGIN IMMEDIATE`.
 - **Acceptance Criteria:** The backend is authoritative for time entitlement and accounting; the agent blocks configured applications at exhaustion; only actual use under a confirmed extension creates debt; future focus rewards repay FIFO debt before wallet credits; wallet never becomes negative.
-- **Implementation Status:** `Approved` *(Milestone 3 Stage 0 architecture accepted 2026-12-20 in PR `#11`; Stage 3.2 Debt Accounting & Reward Settlement plan prepared in [MILESTONE_3_STAGE_2_ARCHITECTURE.md](MILESTONE_3_STAGE_2_ARCHITECTURE.md) and awaiting review/authorization; Stages 3.2–3.3 unimplemented)*
+- **Implementation Status:** `In Progress` *(Milestone 3 Stage 0 architecture accepted 2026-12-20 in PR `#11`; **Stage 3.2 subset — explicit extension quotes/confirmations, non-expiring debt ledger, atomic FIFO focus repayment, and read-only `/api/v1/debt*` APIs — implemented in PRs `#14`–`#18` up to `7b3a471` and verified in `T6` (`324` local tests)**; **Stage 3.3 controlled entertainment HTTP lifecycle & agent lease/recovery routes remain unimplemented and gated on separate architecture review & owner authorization**)*
 - **Known Limitations:** Windows user-space enforcement is best-effort and can be bypassed by a sufficiently privileged user. Website/browser enforcement is deferred.
  
 ### `FEAT-007`: Basic Web Dashboard UI (`dashboard/`)
@@ -101,15 +101,15 @@ All features follow Tymora's permanent documentation rules.
 
 ---
 
-## Milestone 3 Planned & Staged Features (`PR #11` & Stage 3.1 `PR #12` Merged; Stage 3.2 Planning Gate; Stages 3.2+ Unimplemented)
+## Milestone 3 Planned & Staged Features (`Stage 3.1` & `Stage 3.2 T1–T5` Merged; `T6` Closeout Pending Review; Stages `3.3+` Unimplemented)
 
 | ID | Feature | Priority | Stage | Status |
 | --- | --- | --- | --- | --- |
 | `FEAT-005` | Wallet FIFO Spending & Reservation-Aware Credit Expiry | `P0` | `3.1` | `Completed (Merged PR #12 @ ebeda64)` |
-| `FEAT-006` | Debt Accounting & Focus Reward Settlement (Subset) | `P1` | `3.2` | `Architecture Planning Gate` |
-| `FEAT-006` | Controlled Entertainment Lifecycle & Leases | `P1` | `3.3` | `Approved (Per-Stage Gate)` |
-| `FEAT-103` | Windows Desktop App Enforcement Agent | `P1` | `3.4` | `Approved (Per-Stage Gate)` |
-| `FEAT-007` | Dashboard with Wallet, Debt, App Configuration & Timers | `P1` | `3.5` | `Approved (Per-Stage Gate)` |
+| `FEAT-006` | Debt Accounting, Explicit Extensions & Focus Reward Settlement (Stage 3.2 Subset) | `P1` | `3.2` | `Implemented & Verified (T1–T5 Merged PRs #14–#18 @ 7b3a471; T6 Closeout PR Open)` |
+| `FEAT-006` | Controlled Entertainment Lifecycle & Leases | `P1` | `3.3` | `Approved (Next Planning Gate — Unimplemented)` |
+| `FEAT-103` | Windows Desktop App Enforcement Agent | `P1` | `3.4` | `Approved (Per-Stage Gate — Unimplemented)` |
+| `FEAT-007` | Dashboard with Wallet, Debt, App Configuration & Timers | `P1` | `3.5` | `Approved (Per-Stage Gate — Unimplemented)` |
 
 ## Deferred Post-v0.1 Features
 

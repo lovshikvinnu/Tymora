@@ -30,11 +30,11 @@ sequenceDiagram
 
     U->>API: POST /sessions/{id}/complete (Idempotency-Key)
     API->>SVC: complete_focus_session()
-    SVC->>DB: BEGIN IMMEDIATE; check idempotency; verify segment <= 4h; materialize expired lots; close segment; compute exact gross reward (>=60s) * 2; [M3: repay oldest debt FIFO first]; clamp remainder to 10800s; insert earn tx + 48h credit_lot
-    DB-->>API: 200 OK (reward summary + wallet balance)
+    SVC->>DB: BEGIN IMMEDIATE; check idempotency & settlement guard; verify segment <= 4h; materialize expired lots; close segment; compute exact gross reward (>=60s)*2; check <= INT32_MAX; plan/repay FIFO debt first; clamp remainder to cap; insert earn tx + credit_lot + settlement + debt allocations
+    DB-->>API: 200 OK (reward summary incl. debt_repaid_seconds & remaining_outstanding_debt_seconds)
 ```
 
-*(Note: Milestone 2 Stages 1–6 implement focus completion and wallet earning directly; Milestone 3 Stage 3.2 inserts FIFO debt repayment ahead of wallet-cap clamping inside the same atomic transaction per [ADR-012](../adr/ADR-012-explicit-extension-debt-accounting.md).)*
+*(Note: Milestone 2 Stages 1–6 implemented focus completion and wallet earning; Milestone 3 Stage 3.2 (`PR #17` @ `a036878`) integrated `POSTGRES_INT32_MAX` overflow rollback, atomic FIFO debt repayment (`plan_fifo_repayment_in_tx`), `FocusRewardSettlement`, and `DebtRepaymentAllocation` ahead of wallet earning inside `focus_service._settle_completion_reward_in_tx()` across both `/complete` and `/review` `adjust_and_complete` per [ADR-012](../adr/ADR-012-explicit-extension-debt-accounting.md).)*
 
 ### Interrupted Session Recovery Flow (`ADR-008`)
 1. A session transitions to `needs_review` if:
@@ -48,7 +48,7 @@ sequenceDiagram
 
 ---
 
-## 2. Controlled Entertainment Lease & Explicit Extension Flow (`ADR-011`, `ADR-012`, `ADR-013` — Planned for Milestone 3)
+## 2. Controlled Entertainment Lease & Explicit Extension Flow (`ADR-011`, `ADR-012`, `ADR-013` — Stage 3.2 Extensions/Debt Implemented; Stage 3.3 HTTP Lifecycle & Stage 3.4 Agent Pending)
 
 > **Supersedes `ADR-007` stop-time overdraft:** The earlier `v0.1` stop-only overdraft flow is superseded. Milestone 3 uses sequential backend-authorized leases, FIFO credit-lot reservations, automatic cutoff, and explicit extension debt.
 
@@ -100,18 +100,18 @@ Both `start` and `resume` operations must check for conflicts and apply session/
 
 ---
 
-## 4. Read-Only `GET /wallet` Flow
+## 4. Read-Only `GET /wallet` & `GET /debt` Flows
 
-1. `GET /api/v1/wallet` executes strictly inside a **read-only** query.
-2. Currently (Milestone 2): sums `credit_lots.remaining_seconds` where `status = 'active'` AND `expires_at > now_utc`; Milestone 3 (`DATABASE.md §5.1`, `API_SPEC.md §6.3`) refines `available_balance_seconds` to spendable unreserved credit (`remaining_seconds - active_reserved_seconds`) alongside `reserved_balance_seconds`.
-3. No `expire` rows are written, no leases are reconciled, and no `credit_lots` statuses are updated during any `GET` request.
+1. `GET /api/v1/wallet`, `GET /api/v1/wallet/transactions`, `GET /api/v1/debt`, and `GET /api/v1/debt/transactions` execute strictly inside **read-only** queries.
+2. `GET /api/v1/wallet` (`Stage 3.1`) returns spendable unreserved unexpired balance (`available_balance_seconds = SUM(remaining_seconds - active_reserved_seconds)` where `expires_at > now_utc`) alongside `reserved_balance_seconds`; `GET /api/v1/debt` (`Stage 3.2`) returns `outstanding_debt_seconds`, `active_extension_exposure_seconds`, `total_debt_and_exposure_seconds`, `remaining_debt_capacity_seconds`, and oldest-first `open_debt_lots`; `GET /api/v1/debt/transactions` returns signed (`+` grant / `-` repay) paginated history.
+3. No `expire` rows are written, no debt lots/repayments are created, no leases are reconciled, no `credit_lots` statuses are updated, and no `idempotency_records` are pruned during any `GET` request.
 
 ---
 
-## 5. Application Startup Lifespan & Idempotency Flows *(Implemented in Milestone 2 Stages 2 & 5)*
+## 5. Application Startup Lifespan & Idempotency Flows *(Implemented in Milestone 2 Stages 2 & 5; Extended in Stage 3.2 T2)*
 
 1. **FastAPI Lifespan (`app/main.py`):**
-   - `create_app()` attaches no engine at module import time; `_lifespan()` builds one SQLAlchemy `Engine` via `build_engine()` during startup, calls `initialize_default_policy(engine)` inside `BEGIN IMMEDIATE`, runs `recover_interrupted_focus_sessions(engine)` (`Stage 5`), creates `sessionmaker`, and stores `db_engine`, `db_session_factory`, and `default_policy_id` on `application.state`.
+   - `create_app()` attaches no engine at module import time; `_lifespan()` builds one SQLAlchemy `Engine` via `build_engine()` during startup, calls `initialize_default_policy(engine)` inside `BEGIN IMMEDIATE`, calls `initialize_default_entertainment_policy(engine)` (`Stage 3.2`, defaults `900s` / `3600s` / `30s`) inside `BEGIN IMMEDIATE`, runs `recover_interrupted_focus_sessions(engine)` (`Stage 5`), creates `sessionmaker`, and stores `db_engine`, `db_session_factory`, and `default_policy_id` on `application.state`.
    - Application startup does **not** run Alembic migrations or `Base.metadata.create_all()`; an unmigrated DB or invalid policy state (`total > 0` with zero active rows, or `> 1` active rows) fails startup cleanly and disposes the engine. On shutdown, `engine.dispose()` releases resources and clears `application.state`.
 2. **Idempotency Cache Flow (`idempotency_service.py`):**
    - Keys must be UUIDv4 strings (`<= 64` chars, no whitespace padding). Fingerprints hash canonical JSON (`operation`, optional `target_resource_id`, normalized `payload`) via SHA-256.

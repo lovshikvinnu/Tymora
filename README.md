@@ -8,7 +8,7 @@ Tymora is a personal time-intelligence and productivity reward system. Users ear
 
 ## Current Status
 
-**Phase:** Tymora `v0.1` — **Milestone 2 Complete & Merged** (Stages 1–6, `245` passing backend tests); **Milestone 3 Stage 0 Architecture Accepted (2026-12-20)** (`ADR-011`–`ADR-013`); **Stage 3.1 Authorized (2026-12-21)** to begin once PR `#11` merges (no Milestone 3 code implemented yet)
+**Phase:** Tymora `v0.1` — **Milestones 1–2 (`PR #9`), Milestone 3 Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), and Stage 3.2 `T1`–`T5` (`PRs #14`–`#18` @ `7b3a471`) Merged** (`T6` closeout verified locally with `324` passing backend tests; **no GitHub Actions CI configured**); **Stages 3.3–3.5** (controlled entertainment session HTTP lifecycle, Windows desktop-app enforcement agent, and dashboard UI) remain **unimplemented and gated per stage**
 
 - Approved architecture decisions: [docs/adr/README.md](docs/adr/README.md) (`ADR-001`–`ADR-013`; `ADR-005` and `ADR-007` superseded by `ADR-011`/`ADR-012`)
 - Implementation status & active handoff:

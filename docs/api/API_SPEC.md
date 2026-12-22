@@ -1,9 +1,9 @@
 # Tymora API Specification (v0.1 Approved)
 
-> **Status:** Approved v0.1 Contract + Milestone 3 Architecture Contract (Milestone 3 endpoints are specified but not implemented)  
+> **Status:** Approved v0.1 Contract + Milestone 3 Architecture Contract (**Stage 3.1 Wallet FIFO/Reservations & Stage 3.2 Extension/Debt APIs Implemented; Stage 3.3+ Entertainment Lifecycle, Device & Agent Endpoints Deferred**)  
 > **Base URL:** `http://127.0.0.1:8000/api/v1`  
 > **Content Type:** `application/json; charset=utf-8`  
-> **Note:** Implemented endpoints remain `/api/v1/health`, `/api/v1/sessions*`, `/api/v1/wallet` (extended with Stage 3.1 `reserved_balance_seconds`, `reserved_seconds`, and `spendable_seconds` via merged PR `#12`), `/api/v1/wallet/transactions`, and `/api/v1/policy`. Milestone 3 extension, debt, entertainment lifecycle, device, and agent endpoints below remain accepted future contracts and are not implemented yet.
+> **Note:** Implemented endpoints are `/api/v1/health`, `/api/v1/sessions*` (including `Q5` debt repayment fields on reward responses), `/api/v1/wallet`, `/api/v1/wallet/transactions`, `/api/v1/policy`, `POST /api/v1/extension-requests`, `POST /api/v1/extension-requests/{request_id}/confirm`, `GET /api/v1/debt`, and `GET /api/v1/debt/transactions` (`PRs #12` & `#14`–`#18` merged). Stage 3.3+ entertainment lifecycle, device management, and agent endpoints below remain accepted future contracts and are not implemented yet. `EntertainmentPolicy` remains internal with no public policy APIs (`Q1`).
 
 ---
 
@@ -69,7 +69,7 @@
 
 ---
 
-## 5. Endpoint Catalogue (v0.1 Implemented + Milestone 3 Accepted Future Routes)
+## 5. Endpoint Catalogue (Implemented Through Stage 3.2 + Stage 3.3+ Future Routes)
 
 | Domain | Method | Path | Purpose | Idempotency Key |
 | --- | --- | --- | --- | --- |
@@ -90,14 +90,14 @@
 | Entertainment | `POST` | `/api/v1/entertainment-sessions/{session_id}/pause` | Close active segment; enter `paused` | No |
 | Entertainment | `POST` | `/api/v1/entertainment-sessions/{session_id}/resume` | Open new active segment; enter `active` | No |
 | Entertainment | `POST` | `/api/v1/entertainment-sessions/{session_id}/stop` | Stop session and reconcile the final lease; no implicit debt | **Required** |
-| Extensions | `POST` | `/api/v1/extension-requests` | Create a non-binding extension quote | **Required** |
-| Extensions | `POST` | `/api/v1/extension-requests/{request_id}/confirm` | Explicitly confirm exact extension and create authorization | **Required** |
-| Debt | `GET` | `/api/v1/debt` | Read current outstanding debt and debt lots | No |
-| Debt | `GET` | `/api/v1/debt/transactions` | Read debt grants and repayment allocations | No |
-| Agent | `POST` | `/api/v1/agent/enrollments` | Redeem one-time enrollment and provision device credential | **Required** |
-| Agent | `POST` | `/api/v1/agent/leases/renew` | Submit prior lease usage and receive next bounded lease | **Required** |
-| Agent | `POST` | `/api/v1/agent/leases/{lease_id}/report` | Submit final/early lease usage report | **Required** |
-| Device Management | `POST` | `/api/v1/devices/{device_id}/revoke` | Owner revokes an enrolled enforcement device | **Required** |
+| Extensions *(Stage 3.2)* | `POST` | `/api/v1/extension-requests` | Create a non-binding extension quote | **Required** |
+| Extensions *(Stage 3.2)* | `POST` | `/api/v1/extension-requests/{request_id}/confirm` | Explicitly confirm exact extension and create authorization | **Required** |
+| Debt *(Stage 3.2)* | `GET` | `/api/v1/debt` | Read current outstanding debt and debt lots | No |
+| Debt *(Stage 3.2)* | `GET` | `/api/v1/debt/transactions` | Read debt grants and repayment allocations | No |
+| Agent *(Future)* | `POST` | `/api/v1/agent/enrollments` | Redeem one-time enrollment and provision device credential | **Required** |
+| Agent *(Future)* | `POST` | `/api/v1/agent/leases/renew` | Submit prior lease usage and receive next bounded lease | **Required** |
+| Agent *(Future)* | `POST` | `/api/v1/agent/leases/{lease_id}/report` | Submit final/early lease usage report | **Required** |
+| Device Management *(Future)* | `POST` | `/api/v1/devices/{device_id}/revoke` | Owner revokes an enrolled enforcement device | **Required** |
 | Wallet | `GET` | `/api/v1/wallet` | Read-only balance & non-expired credit lots | No |
 | Wallet | `GET` | `/api/v1/wallet/transactions` | Read-only paginated ledger history | No |
 | Policy | `GET` | `/api/v1/policy` | Get active reward policy | No |
@@ -133,7 +133,7 @@ Requires `Idempotency-Key` (`400 MISSING_IDEMPOTENCY_KEY` if missing/blank; `422
 - Allowed from both `active` and `paused` (`Q1`).
 - Rejects `needs_review` sessions with `409 SESSION_NEEDS_REVIEW` and already-terminal sessions with `409 INVALID_STATE_TRANSITION` (closing Stage 3's zero-credit post-7d replay gap).
 - If `active` and open segment `> 14,400`s, commits bounded `needs_review` (`interruption_reason = "segment_exceeded_4h"`) and returns `409 SESSION_NEEDS_REVIEW`.
-- Otherwise, closes any open segment, computes reward via `reward_service.calculate_reward()` under the session's current `policy_id`, grants credits atomically via `wallet_service.earn_credits_in_tx()`, sets `status: "completed"` and `reward_seconds_granted`, and caches the `200 OK` response for 7 days in the same `BEGIN IMMEDIATE` transaction.
+- Otherwise, closes any open segment, computes reward via `reward_service.calculate_reward()` under the session's current `policy_id`, validates `raw_reward_seconds <= 2,147,483,647` (`422 VALIDATION_ERROR` atomic rollback on overflow), repays outstanding debt FIFO via `debt_service.plan_fifo_repayment_in_tx()`, grants only the post-debt remainder atomically via `wallet_service.earn_credits_in_tx()`, writes `FocusRewardSettlement` + append-only `DebtRepaymentAllocation` rows, sets `status: "completed"` and `reward_seconds_granted: wallet_granted_seconds`, exposes `debt_repaid_seconds` and `remaining_outstanding_debt_seconds` in `reward` (`Q5`), and caches the `200 OK` response for 7 days in the same `BEGIN IMMEDIATE` transaction.
 
 #### `POST /api/v1/sessions/{session_id}/review` — Recovery Review (`needs_review`)
 Requires `Idempotency-Key` and `X-Tymora-Request`.
@@ -159,13 +159,13 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 - Session must be in `needs_review` (`409 INVALID_STATE_TRANSITION` otherwise).
 - `review_note`: **mandatory** trimmed non-empty string (`1..1000` chars) for both actions.
 - `approved_active_seconds`: required strict integer `0..raw_elapsed_seconds` (`<= 2,147,483,647`) for `adjust_and_complete`, and **forbidden** (`null` / omitted) for `discard_session`.
-- Writes an immutable row in `focus_session_review_audits`; `adjust_and_complete` settles reward and credits atomically, while `discard_session` moves the session to `cancelled` with `total_active_seconds: 0` and `reward_seconds_granted: 0`.
+- Writes an immutable row in `focus_session_review_audits`; `adjust_and_complete` runs the same shared atomic reward settlement (overflow check → FIFO debt repayment → wallet remainder earning → `FocusRewardSettlement` / `DebtRepaymentAllocation` → `Q5` reward response fields), while `discard_session` moves the session to `cancelled` with `total_active_seconds: 0` and `reward_seconds_granted: 0` without touching debt.
 
 ---
 
-### 6.2 Timed Entertainment Sessions (Milestone 3 — Accepted Architecture; Not Implemented)
+### 6.2 Controlled Entertainment, Extensions & Debt (`Stage 3.2 Extensions & Debt Implemented; Stage 3.3 Entertainment Lifecycle & Agent APIs Future Work`)
 
-#### Start, pause, resume, and stop
+#### Start, pause, resume, and stop *(Future Stage 3.3 — Not Implemented)*
 
 - `POST /api/v1/entertainment-sessions` requires positive unexpired spendable wallet credit, no active focus session, and an enrolled/available Windows enforcement agent for the selected device.
 - Only one non-terminal entertainment session (`active` or `paused`) may exist. ADR-010 checks remain atomic inside `BEGIN IMMEDIATE`.
@@ -184,21 +184,24 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 - If a report is missing or cannot be reconciled, the session/device enters an unresolved recovery state. The backend issues no new entertainment lease/session until an audited recovery action resolves it. Missing/uncertain usage is never treated as debt.
 - When normal credit reaches zero, no further normal lease is issued and configured apps are blocked unless a separately confirmed extension authorization is active (ADR-012).
 
-#### Extension request and confirmation
+#### Extension request and confirmation *(Implemented in Stage 3.2 — `PR #18`, requires `X-Tymora-Request` & `Idempotency-Key`)*
 
-- `POST /api/v1/extension-requests` creates a non-binding quote only. It does not create debt, reserve extension time, or extend an agent lease.
-- The quote is available only when ordinary spendable wallet credit is zero. It shows requested seconds, resulting outstanding debt, productive focus time required to repay, current policy limits, and quote expiry.
-- `POST /api/v1/extension-requests/{request_id}/confirm` is a separate explicit user action. It confirms the exact quoted duration; the backend rejects an expired quote, a changed policy/limit, or a request that would exceed the maximum.
-- Maximum extension is `900` seconds per authorization; maximum outstanding debt is `3,600` seconds. These are versioned policy values. A request over a limit is rejected, never silently shortened. At most one extension authorization with unconsumed approved seconds may exist for the single open entertainment session; once fully consumed, another authorization may be confirmed if limits permit. Confirmation checks outstanding debt plus unused authorized extension exposure plus the new authorization against the `3,600`-second cap; exposure reserves headroom but is not debt.
-- Unused authorization is released when the session ends or authorization is revoked. Only actual active seconds reported against valid extension leases create debt lots. A late stop, missing report, agent/network failure, or enforcement overrun never creates debt.
+- **`POST /api/v1/extension-requests` (`201 Created` on create, `200 OK` on identical replay via cached response / `replayed: true`):** Creates a non-binding quote only (`300s` TTL, snapshotting active `EntertainmentPolicy` & `RewardPolicy`). It does not create debt, exposure, or extend a lease. Payload (`extra="forbid"`): `entertainment_session_id` (UUIDv4), `requested_seconds` (`StrictInt`, `1 .. 2,147,483,647`).
+  - Rejected unless ordinary spendable wallet credit is zero (`available_balance_seconds == 0`, `reserved_balance_seconds == 0`) and no unsettled lease (`active` / `unsettled_missing`) exists (`409 EXTENSION_NOT_AVAILABLE`). Allowed for both `active` and `paused` entertainment sessions (`Q3`).
+  - Enforces `requested_seconds <= max_extension_seconds` (`900`) and `outstanding_debt + active_exposure + requested_seconds <= max_outstanding_debt_seconds` (`3600`, `409 DEBT_LIMIT_EXCEEDED`).
+  - Returns `request_id`, `entertainment_session_id`, `policy_id`, `reward_policy_id`, `requested_seconds`, `quoted_outstanding_debt_seconds` (`outstanding_debt + requested_seconds`), `quoted_productive_repayment_seconds` (estimated under the snapshotted `RewardPolicy`), `max_extension_seconds`, `max_outstanding_debt_seconds`, `created_at`, `expires_at`, and `replayed` (omits `idempotency_key`).
+- **`POST /api/v1/extension-requests/{request_id}/confirm` (`201 Created` on confirmation, `200 OK` on replay):** Accepts **only an empty JSON object `{}`** (`extra="forbid"`), confirming the exact immutable quoted duration. Never resumes a paused session or issues a lease (`Q3`).
+  - Re-verifies quote non-expiry (`409 QUOTE_EXPIRED`), zero wallet/reservation/unsettled lease (`409 EXTENSION_NOT_AVAILABLE`), unchanged active `EntertainmentPolicy` & `RewardPolicy` (`409 POLICY_CHANGED`), single active authorization per session (`409 EXTENSION_ALREADY_ACTIVE`), and `outstanding_debt + active_exposure + approved_seconds <= max_outstanding_debt_seconds` (`409 DEBT_LIMIT_EXCEEDED`).
+  - Returns `authorization_id`, `request_id`, `entertainment_session_id`, `policy_id`, `approved_seconds`, `consumed_seconds`, `released_seconds`, `remaining_exposure_seconds`, `status` (`active` | `consumed` | `released` | `revoked`), `confirmed_at`, `released_at`, `resolved_at`, `revocation_reason`, and `replayed` (omits `idempotency_key`).
+- Unused authorization is released/revoked via service primitives (`debt_service.release_extension_authorization`, `revoke_extension_authorization` requiring non-empty `revocation_reason`) without creating debt. Only actual positive accepted active seconds from trusted internal extension leases create `DebtLot` records; missing reports (`unsettled_missing`), agent/network failures, or overruns never create debt.
 
-#### Debt read APIs
+#### Debt read APIs *(Implemented in Stage 3.2 — `PR #18`, Strictly Read-Only)*
 
-- `GET /api/v1/debt` returns a read-only outstanding total and debt lots ordered oldest-first.
-- `GET /api/v1/debt/transactions` returns a read-only, paginated history of extension debt grants and focus-reward repayment allocations.
-- Both routes are strictly read-only: no expiry materialization, debt mutation, lease reconciliation, or idempotency pruning.
+- **`GET /api/v1/debt`:** Returns read-only `outstanding_debt_seconds`, `active_extension_exposure_seconds`, `total_debt_and_exposure_seconds`, `max_outstanding_debt_seconds`, `remaining_debt_capacity_seconds`, FIFO-ordered (`created_at ASC, id ASC`) `open_debt_lots` (`debt_lot_id`, `extension_authorization_id`, `lease_report_id`, `amount_seconds`, `repaid_seconds`, `remaining_seconds`, `created_at`), and UTC `as_of`. Fails closed (`500 INTERNAL_ERROR`) if active `EntertainmentPolicy` is missing or debt ledger corruption exists.
+- **`GET /api/v1/debt/transactions`:** Returns strictly read-only paginated union history ordered newest-first (`created_at DESC, id DESC`), supporting `transaction_type` (`grant` | `repay`), `limit` (`1..100`, default `20`), and `offset` (`>= 0`, default `0`). Returns `{ items, total, limit, offset }`, where each item exposes `id`, `transaction_type`, signed `amount_seconds` (**positive `+` seconds** for `"grant"`, **negative `-` seconds** for `"repay"`, per `Q4`), `debt_lot_id`, nullable source foreign keys (`extension_authorization_id`, `lease_report_id`, `repayment_allocation_id`, `settlement_id`, `focus_session_id`), and `created_at`. Never exposes `idempotency_key`.
+- Both routes perform zero DB writes, expiry materialization, lease reconciliation, or idempotency pruning (verified by full 20-table snapshots).
 
-#### Agent device APIs and authentication
+#### Agent device APIs and authentication *(Future Stages 3.3–3.4 — Not Implemented)*
 
 - `POST /api/v1/agent/enrollments` redeems a one-time enrollment token and provisions a unique per-device credential. The server stores a verifier/hash; the Windows agent stores the credential using Windows-protected local storage.
 - `POST /api/v1/agent/leases/renew` submits the previous lease's usage report and, only after successful settlement, returns the next bounded lease.
