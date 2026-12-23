@@ -23,7 +23,7 @@ This document is the Stage 3.3 future-route addendum to [API_SPEC.md](API_SPEC.m
 | POST `/api/v1/entertainment-sessions/{session_id}/recovery/waive` | Required Idempotency-Key, explicit confirmation and mandatory review_note; owner-only audited recovery. |
 | GET `/api/v1/devices` | Read-only enrolled-device list/status. |
 | POST `/api/v1/devices/{device_id}/revoke` | Owner-only revocation; required Idempotency-Key. |
-| POST `/api/v1/devices/{device_id}/rotate` | Owner-only revoke-and-re-enroll: revoke old credential and issue a fresh one-time enrollment token (never a device secret); required Idempotency-Key and explicit reason. Agent redeems token through enrollment route. |
+| POST `/api/v1/devices/{device_id}/revoke` | Owner-only revocation with required Idempotency-Key and explicit reason (`decommission` or `compromise`). Credential replacement after revocation uses a local owner CLI operation to issue a one-time enrollment token; neither token nor device secret is returned to the dashboard. |
 | GET/PUT `/api/v1/devices/{device_id}/targets` | Read or replace the device's validated executable target configuration. PUT creates a new target version/hash. |
 
 ## Agent routes
