@@ -33,3 +33,8 @@ The exact HMAC/signature scheme, canonical request representation, key derivatio
 - Adds request verification and replay-state management.
 - Protects the agent API from credential replay and cross-device access when correctly implemented.
 - Requires a precise cryptographic protocol and security tests before implementation.
+
+
+## Stage 3.3 Binding Resolution
+
+Proposed protocol: per-device random 256-bit HMAC-SHA256 secret; canonical signed method, raw path/query, timestamp, base64url nonce and SHA-256 body hash; ±60-second timestamp skew; SQLite nonce retention 10 minutes. All agent GET and POST routes require device authentication. Ed25519 signs lease contracts with `kid`, root-signed online signing-key certificates and an offline root public key pinned by the agent. Key custody and the narrow ADR-013 storage refinement are recorded in proposed [ADR-018](ADR-018-device-hmac-and-ed25519-lease-signing.md) and the [security addendum](../architecture/STAGE_3_3_SECURITY_ADDENDUM.md).
