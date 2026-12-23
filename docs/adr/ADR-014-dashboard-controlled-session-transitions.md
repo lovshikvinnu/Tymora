@@ -33,3 +33,8 @@ The user has explicitly approved the direction that dashboard Pause/Stop command
 - Requires durable command storage, polling/retry, idempotency, and an owner recovery path.
 - A dashboard action is asynchronous and may remain pending when the agent is offline.
 - No false session completion is shown when enforcement or accounting is uncertain.
+
+
+## Stage 3.3 Binding Resolution
+
+See [Stage 3.3 Architecture Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md). Owner routes are `/entertainment-sessions/{id}/pause` and `/stop`; the session remains `active` until the agent's atomic completion or explicit audited waiver. Clean Stop on an already-paused session completes synchronously. Detailed state and API semantics in the addendum are normative for this proposal.
