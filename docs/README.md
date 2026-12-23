@@ -45,7 +45,7 @@ New contributors and AI coding agents should read in this order:
 | | [api/STAGE_3_3_API_ADDENDUM.md](api/STAGE_3_3_API_ADDENDUM.md) | Stage 3.3 owner, device and agent API contracts |
 | | [database/STAGE_3_3_DATABASE_ADDENDUM.md](database/STAGE_3_3_DATABASE_ADDENDUM.md) | Stage 3.3 Migration 0007 schema proposal |
 | | [database/DATABASE.md](database/DATABASE.md) | SQLite WAL + SQLAlchemy 2.x schema & ledger rules |
-| **Decisions** | [adr/README.md](adr/README.md) | Accepted Architecture Decision Records (`ADR-001`–`ADR-018`; `ADR-005` & `ADR-007` superseded; `ADR-014`–`ADR-018` proposed) |
+| **Decisions** | [adr/README.md](adr/README.md) | Architecture Decision Records (`ADR-001`–`ADR-018`; `ADR-005` & `ADR-007` superseded; `ADR-014`–`ADR-018` proposed) |
 | **Handoffs** | [handoffs/CURRENT_HANDOFF.md](handoffs/CURRENT_HANDOFF.md) | Active context for seamless engineer/agent takeover |
 | **Implementation** | [implementation/IMPLEMENTATION_STATUS.md](implementation/IMPLEMENTATION_STATUS.md) | Planned vs Implemented vs Tested vs Released matrix |
 | | [implementation/CHANGELOG.md](implementation/CHANGELOG.md) | Concise user-facing change history |
