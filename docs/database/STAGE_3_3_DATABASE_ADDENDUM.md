@@ -16,7 +16,7 @@ This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not
 - `credential_ciphertext` BLOB NOT NULL; `credential_key_id` VARCHAR(64) NOT NULL; `credential_version` INTEGER CHECK >= 1.
 - `created_at`, nullable `revoked_at`, nullable `last_seen_at`; CHECK active implies revoked_at NULL and revoked implies revoked_at NOT NULL.
 - Credential ciphertext is decryptable only through an OS-protected master key held outside SQLite. Never persist plaintext or a one-way verifier for an HMAC key that the backend must use to verify HMACs.
-- Rotation and revocation are owner-only, idempotent, and audited.
+- Rotation and revocation are owner-only, idempotent, and audited in append-only `device_credential_audits` (UUID PK, device FK, action enrollment/rotation/revocation, credential_version, actor_reference, review_note where applicable, idempotency_key UNIQUE, created_at).
 
 ### enforcement_targets
 - `id` UUID PK; `device_id` FK; `target_key` VARCHAR(255); `display_name` VARCHAR(120); `enabled` BOOLEAN; `force_terminate` BOOLEAN NOT NULL DEFAULT 0; `created_at`, `updated_at`.
@@ -27,7 +27,7 @@ This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not
 
 - Add nullable `device_id` FK to `entertainment_sessions` and `entertainment_session_leases`. NULL is retained for historical rows. New Stage 3.3 sessions require an active device; every new lease device must equal the session device.
 - Keep existing unique indexes `uq_entertainment_sessions_single_open`, `uq_entertainment_lease_single_unsettled`, lease sequence uniqueness, reservation/report checks, and wallet transaction invariants unchanged.
-- Historical paused sessions with NULL device remain readable but cannot resume until owner-authorized rebind. Active legacy sessions with NULL or revoked device fail startup integrity validation and require owner recovery. No automatic device assignment.
+- Historical paused sessions with NULL device remain readable but cannot resume until owner-authorized rebind. Active legacy sessions with NULL device fail startup integrity validation and require owner recovery. A revoked but correctly bound device is not a startup integrity error; only its exact pre-revocation final report is permitted. No automatic device assignment.
 
 ## 3. session_commands
 
@@ -71,4 +71,4 @@ Extension waiver cancels the lease without DebtLot or mutation to ExtensionAutho
 
 ## 6. Startup preflight and integrity
 
-At startup, read-only checks validate active session/device binding, no multiple unresolved commands or leases, matching session/device/lease FKs, valid command timestamps/status, no completed/waived command with unresolved lease, target snapshot/key availability, active extension exposure reconciliation, and presence of critical unique indexes/FK integrity. Startup does not settle, cancel, waive, synthesize reports, or finalize. Integrity failure blocks agent lease/command operations and raises `EntertainmentRecoveryIntegrityError`.
+At startup, read-only checks validate non-null active session/device binding, no multiple unresolved commands or leases, matching session/device/lease FKs, valid command timestamps/status, no completed/waived command with unresolved lease, target snapshot/key availability, active extension exposure reconciliation, and presence of critical unique indexes/FK integrity. A revoked but correctly bound device enters report-only recovery mode. Startup does not settle, cancel, waive, synthesize reports, or finalize. Integrity failure blocks agent lease/command operations and raises `EntertainmentRecoveryIntegrityError`.
