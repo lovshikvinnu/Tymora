@@ -28,7 +28,7 @@ This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not
 
 - Add nullable `device_id` FK to `entertainment_sessions` and `entertainment_session_leases`. Add nullable `signing_key_id` VARCHAR(64) and `contract_version` INTEGER to `entertainment_session_leases`; new leases require both and historical rows may remain NULL. NULL device is retained for historical rows. New Stage 3.3 sessions require an active device; every new lease device must equal the session device.
 - Keep existing unique indexes `uq_entertainment_sessions_single_open`, `uq_entertainment_lease_single_unsettled`, lease sequence uniqueness, reservation/report checks, and wallet transaction invariants unchanged.
-- Historical paused sessions with NULL device remain readable but cannot resume until owner-authorized rebind. Active legacy sessions with NULL device fail startup integrity validation and require owner recovery. A revoked but correctly bound device is not a startup integrity error; only its exact pre-revocation final report is permitted. No automatic device assignment.
+- Historical paused sessions with NULL device remain readable but cannot resume until owner-authorized rebind. Active legacy sessions with NULL device fail startup integrity validation and require owner recovery. A revoked but correctly bound device is not a startup integrity error; a decommissioned device may submit only its exact pre-revocation final report, while a compromised device is hard-blocked and requires owner waiver for unresolved leases. No automatic device assignment.
 
 ## 3. session_commands
 
