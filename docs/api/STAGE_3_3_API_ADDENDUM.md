@@ -23,7 +23,7 @@ This document is the Stage 3.3 future-route addendum to [API_SPEC.md](API_SPEC.m
 | POST `/api/v1/entertainment-sessions/{session_id}/recovery/waive` | Required Idempotency-Key, explicit confirmation and mandatory review_note; owner-only audited recovery. |
 | GET `/api/v1/devices` | Read-only enrolled-device list/status. |
 | POST `/api/v1/devices/{device_id}/revoke` | Owner-only revocation; required Idempotency-Key. |
-| POST `/api/v1/devices/{device_id}/rotate` | Owner-authorized credential rotation; required Idempotency-Key. |
+| POST `/api/v1/devices/{device_id}/rotate` | Owner-only revoke-and-re-enroll: revoke old credential and issue a fresh one-time enrollment token (never a device secret); required Idempotency-Key and explicit reason. Agent redeems token through enrollment route. |
 | GET/PUT `/api/v1/devices/{device_id}/targets` | Read or replace the device's validated executable target configuration. PUT creates a new target version/hash. |
 
 ## Agent routes
@@ -31,9 +31,9 @@ This document is the Stage 3.3 future-route addendum to [API_SPEC.md](API_SPEC.m
 | Method and path | Contract |
 | --- | --- |
 | POST `/api/v1/agent/enrollments` | Redeem one-time enrollment token; return device ID and credential once (201). This preserves the route name in API_SPEC §5. |
-| GET `/api/v1/agent/state` | Device-authenticated session, lease/command reconciliation state and target snapshot. |
+| GET `/api/v1/agent/state` | Device-authenticated session, lease/command reconciliation state, target snapshot, and current root-signed Ed25519 key-revocation list with version/issued/expiry metadata. |
 | GET `/api/v1/agent/commands/next` | Device-authenticated at-least-once command poll; returns same immutable command ID until resolved. |
-| POST `/api/v1/agent/leases/renew` | Device-authenticated prior-lease settlement (if ordinary expiry) plus next bounded lease issuance. Reject while a command or unresolved lease exists. |
+| POST `/api/v1/agent/leases/renew` | Check unresolved command before settlement. If an eligible naturally expired prior lease is settled but wallet exhaustion prevents a next lease, commit prior settlement and return 200 with `prior_settlement`, `next_lease: null`, `denial_reason: "INSUFFICIENT_CREDITS"`, and `cutoff_required: true`; do not raise an exception that rolls back settlement. |
 | POST `/api/v1/agent/leases/{lease_id}/report` | Standalone natural-expiry/ordinary lease report only. Must not settle a lease bound to an active command. |
 | POST `/api/v1/agent/commands/{command_id}/ack` | Acknowledge exact command; duplicate acknowledgement is idempotent. |
 | POST `/api/v1/agent/commands/{command_id}/complete` | Single atomic enforcement-stopped confirmation and final usage report (when command.lease_id is non-null), settlement, segment closure and session finalization. |
@@ -52,7 +52,7 @@ The standalone `/agent/leases/{lease_id}/report` remains for ordinary lease expi
 - Same key with different payload/target: 409 `IDEMPOTENCY_KEY_CONFLICT`.
 - Conflicting unresolved command: 409 `INVALID_STATE_TRANSITION`.
 - Unresolved lease: 409 `LEASE_UNRECONCILED`.
-- Revoked device ordinary operation: 403 `DEVICE_REVOKED`; exact pre-revocation final-report exception only for matching lease/command.
+- Revoked device ordinary operation: 403 `DEVICE_REVOKED`. `reason="decommission"` permits only the exact pre-revocation final report/completion with same-key idempotent replay; `reason="compromise"` hard-blocks every post-revocation request, including final reports, and requires owner waiver for unresolved leases.
 - Late report after waiver: 409 `LEASE_ALREADY_RESOLVED`.
 - Invalid HMAC, stale timestamp, duplicate nonce, or wrong device binding: 401/403 without revealing credential-verification detail.
 
