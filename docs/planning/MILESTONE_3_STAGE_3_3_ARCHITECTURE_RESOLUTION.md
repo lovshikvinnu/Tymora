@@ -196,6 +196,21 @@ The Stage 3.3 API surface is reconciled with existing `docs/api/API_SPEC.md` nam
 
 All agent GET and POST routes require HMAC + freshness + device authorization. Owner routes require browser CSRF and owner authorization. Device revoke/rotate, target, list/current/detail, and recovery routes are explicit contracts; no agent credential can call them.
 
-## 10. Acceptance criteria and gate
+## 10. Independent-review finding closure map
+
+| Finding | Resolution location |
+| --- | --- |
+| ARCH-001 — API contract drift and split completion | §9; API addendum; command completion is one atomic endpoint; API_SPEC-compatible owner routes and missing list/current/device/target/recovery routes are defined. |
+| ARCH-002 — route isolation and cryptographic gaps | §§1–3; security addendum; proposed ADR-018. All agent GET/POST routes authenticate; owner routes remain browser-only. |
+| ARCH-003 — waiver accounting and late-report race | §5; database addendum; waiver, reservation release, overdue-lot materialization, extension exposure and append-only audit are transactional. |
+| ARCH-004 — ADR-010, policy lease limit and counters | §§4 and 7; session remains active during pending command; policy max lease is passed to wallet primitive; Stop releases unused extension exposure. |
+| ARCH-005 — command state machine and escalation | §4; command states, deadlines, retries, idempotency, Pause-to-Stop supersession and zero-lease completion are explicit. |
+| ARCH-006 — persistence/migration gaps | §6; database addendum specifies enrollment/device/target/snapshot/command/event/nonce/recovery tables, FKs, indexes and historical NULL compatibility. |
+| ARCH-007 — startup recovery | §8; read-only startup integrity scan and non-destructive failure behavior are defined. |
+| ARCH-008 — documentation drift | README, docs hub, ADR index, roadmap, feature backlog and current handoff are synchronized; PR description updated. |
+
+## 11. Acceptance criteria and gate
+
+Architecture approval requires: no unresolved owner decision; exact auth matrix and crypto wire format; coherent command transition matrix; exact waiver accounting and audit; complete Migration 0007 schema/preflight; API_SPEC and DATABASE alignment; startup integrity rules; and independent review of the exact final PR head. This remains documentation-only. Stage 3.3 implementation, code, migrations, and Stage 3.4 enforcement remain blocked until the owner separately authorizes them.
 
 Architecture approval requires: no unresolved owner decision; exact auth matrix and crypto wire format; coherent command transition matrix; exact waiver accounting and audit; complete Migration 0007 schema/preflight; API_SPEC and DATABASE alignment; startup integrity rules; and independent review of the exact final PR head. This remains documentation-only. Stage 3.3 implementation, code, migrations, and Stage 3.4 enforcement remain blocked until the owner separately authorizes them.
