@@ -236,3 +236,8 @@ This is a planning proposal. It does not authorize any implementation task.
 - ADR-011/013 signing and key-management references are made implementable.
 - Open decisions in §14 are resolved or explicitly deferred with safe defaults.
 - Stage 3.3 remains documentation-only until the owner separately authorizes implementation.
+
+
+## Stage 3.3 Architecture Resolution (PR #20)
+
+The binding owner decisions and technical contracts are now consolidated in [Stage 3.3 Architecture Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md). It supersedes provisional/open portions of the original proposal, including the provisional API/state/security/persistence sections. Supporting contracts: [API addendum](../api/STAGE_3_3_API_ADDENDUM.md), [Migration 0007 schema addendum](../database/STAGE_3_3_DATABASE_ADDENDUM.md), and [security addendum](../architecture/STAGE_3_3_SECURITY_ADDENDUM.md). ADR-018 records the proposed HMAC/Ed25519 refinement. All remain proposed pending independent re-review; implementation is not authorized.
