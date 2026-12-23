@@ -57,7 +57,7 @@ All routes remain loopback-bound in local v0.1. Host validation applies to every
 | Entertainment lifecycle/list/detail | Browser CSRF for mutations; browser-origin read policy | Deny | Deny | Deny | Deny |
 | Device/target management | Browser CSRF; owner authorization | Own identity/status only where explicitly exposed by agent state | Deny | Deny | Deny |
 | Agent state/command poll/ack/renew | Deny | HMAC + nonce + device/session binding | Deny | Deny | Deny |
-| Agent command completion | Deny | HMAC + nonce + exact command/lease binding | Only exact pre-revocation lease/command final report | Deny | Deny |
+| Agent command completion | Deny | HMAC + nonce + exact command/lease binding | Decommission only: exact pre-revocation lease/command final report; compromise: deny all | Deny | Deny |
 | Enrollment redemption | Deny | Deny | Deny | One-time token only | Deny |
 | Recovery/waiver | Browser CSRF + owner authorization | Deny | Deny | Deny | Deny |
 
@@ -167,7 +167,7 @@ All foreign keys above use RESTRICT/NO ACTION, never ON DELETE CASCADE. Audit/ev
 ## 8. Startup and reconnect recovery
 
 On FastAPI `_lifespan` startup, run a read-only integrity scan before accepting agent lease operations:
-1. Verify each active entertainment session has a non-null existing device binding; a missing binding raises `EntertainmentRecoveryIntegrityError`. A revoked bound device is a valid recovery condition: permit only the exact pre-revocation final report and deny all renewals/ordinary operations.
+1. Verify each active entertainment session has a non-null existing device binding; a missing binding raises `EntertainmentRecoveryIntegrityError`. A revoked bound device is a valid recovery condition: for decommission permit only the exact pre-revocation final report; for compromise deny all post-revocation requests. Deny renewals/ordinary operations in either case.
 2. Verify no session has more than one unresolved command and no device/session has more than one unsettled lease.
 3. Verify every command's session/device/lease bindings agree and any bound lease belongs to the same session/device.
 4. Verify command status/timestamp combinations and that completed/waived commands have no unresolved bound lease.
