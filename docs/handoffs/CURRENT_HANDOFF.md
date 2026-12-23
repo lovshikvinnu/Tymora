@@ -1,6 +1,6 @@
 # Tymora Current Engineering Handoff
 
-**Handoff Date:** 2026-12-22  
+**Handoff Date:** 2026-12-23  
 **Current Development Phase:** Tymora — **Milestone 3 Stage 3.2 (`T1`–`T5`) Merged into `main` (`PRs #14`–`#18` up to `7b3a471`); `T6` Verification & Documentation Closeout Pending Independent Review (`docs/m3-stage-3-2-t6-closeout`)**  
 **Latest Merged `main` Commit:** `7b3a471217df81b22e67087eb11a2961266ba28fd12d6393348e392dafcc1629` (`PR #18` Stage 3.2 T5 merged)  
 **Active Development Branch:** `docs/m3-stage-3-2-t6-closeout` — Stage 3.2 T6 verification (two added T6 concurrency/HTTP integration tests + documentation closeout; zero production code or schema changes; `unmerged / awaiting review`).  
@@ -23,7 +23,7 @@
 | **T3** | `debt_repository` + `debt_service` quotes, `{}` confirms, partial auths, trusted internal lease/report primitives | `#16` | `8ac3ccede7ffb0e222a3a2e931fbfb931e82a49e90c324f0fb00d75aaf428404` |
 | **T4** | FIFO repayment planning, atomic focus settlement (`/complete` & `/review`), overflow `422` rollback, `Q5` fields | `#17` | `a0368786b993f805dbafcebdbdccd4a49784302c58e90884c59643a0077df1b5` |
 | **T5** | `POST /api/v1/extension-requests`, `POST /api/v1/extension-requests/{id}/confirm`, `GET /api/v1/debt`, `GET /api/v1/debt/transactions` | `#18` | `7b3a471217df81b22e67087eb11a2961266ba28fd12d6393348e392dafcc1629` |
-| **T6** | Final verification, T6 concurrency & HTTP E2E tests, documentation closeout | Pending | Branch `docs/m3-stage-3-2-t6-closeout` (open for review) |
+| **T6** | Final verification, T6 concurrency & HTTP E2E tests, documentation closeout | `#19` | `be07da535c1bbc86fed33269e0a13da887d94818367cc078676145546a7170ff` |
 
 ---
 
@@ -51,6 +51,7 @@
 
 ## 4. Next Authorized Gate
 
-1. **Immediate Step:** Independent review and merge of the Stage 3.2 `T6` closeout PR (`docs/m3-stage-3-2-t6-closeout`).
-2. **Next Milestone Gate:** **Stage 3.3 Architecture & Planning Review** (`Controlled Entertainment Session Lifecycle, Agent Lease APIs, and Device Authentication`). **Stage 3.3 implementation is NOT authorized yet.**
-3. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories when creating or reviewing branches.
+1. **Current Step:** Review the documentation-only Stage 3.3 architecture proposal at [MILESTONE_3_STAGE_3_3_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE.md) and ADR-014.
+2. **Approval boundary:** Owner-approved direction is limited to dashboard/owner-initiated Pause and Stop, with agent acknowledgement and final usage report before backend finalization. The detailed command state machine, schemas, API shapes, timeout/retry, replay protection and owner recovery remain proposals requiring review.
+3. **Implementation boundary:** No Stage 3.3 code, migration, runtime tests, Stage 3.4 Windows agent work, or Stage 3.5 dashboard UI is authorized by this documentation PR.
+4. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories when creating or reviewing branches.
