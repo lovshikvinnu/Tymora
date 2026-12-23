@@ -24,7 +24,7 @@ BASE64URL_NONCE
 LOWERCASE_HEX_SHA256_BODY
 ```
 
-`RAW_PATH_AND_QUERY` is the exact ASGI `scope["raw_path"]` bytes decoded as the original path representation, followed only when non-empty by `?` plus the exact `scope["query_string"]` bytes; do not normalize, decode/re-encode, reorder, or otherwise canonicalize the query. The nonce is base64url-encoded without `=` padding. For GET or any empty body, the body digest is the lowercase hex SHA-256 of zero bytes: `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+`RAW_PATH_AND_QUERY` is the exact ASGI `scope["raw_path"]` byte sequence, followed only when `scope["query_string"]` is non-empty by the literal `?` byte and the exact `scope["query_string"]` bytes. Do not decode, normalize, percent-decode/re-encode, reorder, or otherwise canonicalize either component. Construct the signed byte string by joining the five fields with single LF (`0x0A`) separator bytes; all textual fields use ASCII/UTF-8 as applicable, and the raw path/query bytes are inserted unchanged. The nonce is base64url-encoded without `=` padding. For GET or any empty body, the body digest is the lowercase hex SHA-256 of zero bytes: `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
 
 Verification order is mandatory: validate timestamp and parse headers; load the device secret; compute and compare HMAC using constant-time comparison; only after successful HMAC verification, insert `(device_id, nonce)` under `BEGIN IMMEDIATE`. Commit nonce consumption before domain-handler execution, including when the handler later returns 409/422. Invalid signatures must never consume nonce rows.
 
@@ -37,6 +37,8 @@ Backend stores the device HMAC secret encrypted at rest, not as a one-way verifi
 Backend signs a versioned canonical lease payload with Ed25519. Agent verifies using a pinned offline root public key and a root-signed online signing-key certificate. Contract includes signing `kid`, certificate validity, lease/session/device IDs, entitlement type, sequence, authorized seconds, issue/expiry timestamps, policy/target snapshot hashes, version and signature.
 
 Private signing key remains outside SQLite in OS-protected storage. Old public certificates remain valid through max outstanding lease lifetime plus 10 minutes. Key compromise stops new signatures, revokes the affected `kid`, rotates the online key under offline root, and forces reconciliation/owner waiver for affected outstanding leases. HMAC request key and Ed25519 signing key are separate.
+
+The root-signed online certificate canonical JCS object contains `schema_version`, `kid`, `algorithm: "Ed25519"`, `public_key` (raw 32-byte key encoded base64url without padding), `not_before`, `not_after`, and `root_signature`; sign the JCS bytes prefixed by `Tymora-SigningCert-v1\\n`. The root-signed revocation object contains `schema_version`, monotonically increasing `list_version`, `issued_at`, `expires_at`, sorted unique `revoked_kids`, and `root_signature`; sign its JCS bytes prefixed by `Tymora-KeyRevocation-v1\\n`. The agent rejects rollback to an older list version and fails closed when the cached list expires and a fresh authenticated state response cannot be obtained.
 
 ## 4. Revocation and final-report grace
 
