@@ -21,6 +21,7 @@ This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not
 ### enforcement_targets
 - `id` UUID PK; `device_id` FK; `target_key` VARCHAR(255); `display_name` VARCHAR(120); `enabled` BOOLEAN; `force_terminate` BOOLEAN NOT NULL DEFAULT 0; `created_at`, `updated_at`.
 - UNIQUE `(device_id, target_key)`; non-empty target key and display name. Validate executable identity, not arbitrary command lines. No cascade delete.
+- `enforcement_devices` also stores `target_version` INTEGER >= 0 and current `target_hash` CHAR(64). `enforcement_target_snapshots` stores immutable per-device snapshots: UUID PK, device FK, version, SHA-256 hash, canonical JSON payload, created_at; UNIQUE `(device_id, version)` and `(device_id, hash)`. Each new lease stores nullable `target_snapshot_id` FK and `target_snapshot_hash`; historical leases remain NULL-compatible. A target update increments version and writes a snapshot atomically.
 
 ## 2. Existing table evolution
 
@@ -44,7 +45,7 @@ Columns:
 Constraints/indexes:
 - UNIQUE `(entertainment_session_id, sequence_number)`.
 - UNIQUE `(entertainment_session_id, idempotency_key)`.
-- CHECK positive sequence, valid command/status enum, non-empty idempotency key, and timestamp/status consistency: acknowledged_at required for acknowledged/completed; completed_at required only for completed; resolved_at required for waived/superseded and recovery resolution.
+- CHECK positive sequence, valid command/status enum, non-empty idempotency key, and timestamp/status consistency: acknowledged_at required for acknowledged/completed (a valid completion received before a separate ack sets it implicitly in the completion transaction); completed_at required only for completed; resolved_at required for waived/superseded.
 - Partial unique `uq_session_commands_single_unresolved` on `entertainment_session_id` WHERE status IN ('pending','acknowledged','recovery_required').
 - All FKs RESTRICT/NO ACTION; no ON DELETE CASCADE.
 
