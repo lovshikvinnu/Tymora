@@ -4,7 +4,7 @@
 **Current Development Phase:** Tymora — **Milestone 3 Stage 3.2 Complete (`PR #19` merged); Stage 3.3 Architecture Documentation Under Owner Review**  
 **Latest Merged `main` Commit:** `be07da535c1bbc86fed33269e0a13da887d94818367cc078676145546a7170ff` (`PR #19` Stage 3.2 T6 final verification and closeout)  
 **Active Documentation Branch:** `docs/m3-stage-3-3-architecture-v2` — Stage 3.3 architecture proposal and ADR-014–ADR-017 (documentation only; awaiting owner review).  
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Milestone 3 Stage 0 (`PR #11`), Milestone 3 Stage 3.1 (`PR #12`), and Milestone 3 Stage 3.2 (`PRs #14`–`#19`) is merged into `main`. **Stage 3.3 (Controlled Entertainment Session Lifecycle & Agent Leases)**, **Stage 3.4 (Windows Enforcement Agent)**, and **Stage 3.5 (Dashboard)** remain **unimplemented** and require separate architecture/planning review and explicit owner authorization before coding. No GitHub Actions CI is configured; all reported tests ran locally.
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Milestone 3 Stage 0 (`PR #11`), Milestone 3 Stage 3.1 (`PR #12`), and Milestone 3 Stage 3.2 (`PRs #14`–`#19`) are merged into `main`. **Stage 3.3 (Controlled Entertainment Session Lifecycle & Agent Leases)**, **Stage 3.4 (Windows Enforcement Agent)**, and **Stage 3.5 (Dashboard)** remain **unimplemented** and require separate architecture/planning review and explicit owner authorization before coding. No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
@@ -52,6 +52,6 @@
 ## 4. Next Authorized Gate
 
 1. **Completed:** Stage 3.2 T6 closeout merged via PR `#19`; latest `main` is `be07da5`.
-2. **Current Gate:** Review [Stage 3.3 Architecture Proposal](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE.md) and proposed ADRs `ADR-014`–`ADR-017`. The owner-approved Pause/Stop direction is recorded; remaining details are explicitly proposed/open.
-3. **Authorization:** Stage 3.3 implementation is NOT authorized. No application code, migrations, or agent implementation may begin until architecture review is complete and the owner explicitly authorizes the implementation stage.
+2. **Current Gate:** Review [Stage 3.3 Architecture Proposal](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE.md), [Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md), API/database/security addenda, and proposed ADRs `ADR-014`–`ADR-018`. Owner-approved decisions and delegated defaults are documented; exact final PR head requires independent re-review.
+3. **Authorization:** Stage 3.3 implementation is NOT authorized. Documentation corrections in PR #20 do not authorize code, migrations, or an implementation branch. No application code, migrations, or agent implementation may begin until architecture review is complete and the owner explicitly authorizes the implementation stage.
 4. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories when creating or reviewing branches.
