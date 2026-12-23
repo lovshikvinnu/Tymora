@@ -14,18 +14,19 @@ This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not
 ### enforcement_devices
 - `id` UUID PK; `display_name` VARCHAR(120); `status` CHECK active/revoked.
 - `credential_ciphertext` BLOB NOT NULL; `credential_key_id` VARCHAR(64) NOT NULL; `credential_version` INTEGER CHECK >= 1.
-- `created_at`, nullable `revoked_at`, nullable `last_seen_at`; CHECK active implies revoked_at NULL and revoked implies revoked_at NOT NULL.
+- `created_at`, nullable `revoked_at`, nullable `last_seen_at`; nullable `revoke_reason` CHECK in (`decommission`, `compromise`); CHECK active implies revoked_at/revoke_reason NULL and revoked implies both NOT NULL.
+- `target_version` INTEGER NOT NULL CHECK >= 0; `target_hash` CHAR(64) NOT NULL for the current canonical target set.
 - Credential ciphertext is decryptable only through an OS-protected master key held outside SQLite. Never persist plaintext or a one-way verifier for an HMAC key that the backend must use to verify HMACs.
-- Rotation and revocation are owner-only, idempotent, and audited in append-only `device_credential_audits` (UUID PK, device FK, action enrollment/rotation/revocation, credential_version, actor_reference, review_note where applicable, idempotency_key UNIQUE, created_at).
+- Credential replacement is owner-triggered revoke-and-re-enroll only. No `previous_credential_*` columns or overlap window exist. Revocation/re-enrollment is audited in append-only `device_credential_audits` (UUID PK, device FK, action enrollment/re-enrollment/revocation, credential_version, actor_reference, review_note where applicable, idempotency_key UNIQUE, created_at); one-time enrollment tokens are the only secret-delivery mechanism.
 
 ### enforcement_targets
 - `id` UUID PK; `device_id` FK; `target_key` VARCHAR(255); `display_name` VARCHAR(120); `enabled` BOOLEAN; `force_terminate` BOOLEAN NOT NULL DEFAULT 0; `created_at`, `updated_at`.
 - UNIQUE `(device_id, target_key)`; non-empty target key and display name. Validate executable identity, not arbitrary command lines. No cascade delete.
-- `enforcement_devices` also stores `target_version` INTEGER >= 0 and current `target_hash` CHAR(64). `enforcement_target_snapshots` stores immutable per-device snapshots: UUID PK, device FK, version, SHA-256 hash, canonical JSON payload, created_at; UNIQUE `(device_id, version)` and `(device_id, hash)`. Each new lease stores nullable `target_snapshot_id` FK and `target_snapshot_hash`; historical leases remain NULL-compatible. A target update increments version and writes a snapshot atomically.
+- `enforcement_target_snapshots` stores immutable per-device snapshots: UUID PK, device FK, version, SHA-256 hash, canonical JSON payload, created_at; UNIQUE `(device_id, version)` and non-unique index `ix_target_snapshots_device_hash` on `(device_id, hash)`. Reverting to an earlier hash at a new version is allowed. An unchanged-current-hash PUT is a zero-write no-op. Each new lease stores nullable `target_snapshot_id` FK and `target_snapshot_hash`; historical leases remain NULL-compatible.
 
 ## 2. Existing table evolution
 
-- Add nullable `device_id` FK to `entertainment_sessions` and `entertainment_session_leases`. NULL is retained for historical rows. New Stage 3.3 sessions require an active device; every new lease device must equal the session device.
+- Add nullable `device_id` FK to `entertainment_sessions` and `entertainment_session_leases`. Add nullable `signing_key_id` VARCHAR(64) and `contract_version` INTEGER to `entertainment_session_leases`; new leases require both and historical rows may remain NULL. NULL device is retained for historical rows. New Stage 3.3 sessions require an active device; every new lease device must equal the session device.
 - Keep existing unique indexes `uq_entertainment_sessions_single_open`, `uq_entertainment_lease_single_unsettled`, lease sequence uniqueness, reservation/report checks, and wallet transaction invariants unchanged.
 - Historical paused sessions with NULL device remain readable but cannot resume until owner-authorized rebind. Active legacy sessions with NULL device fail startup integrity validation and require owner recovery. A revoked but correctly bound device is not a startup integrity error; only its exact pre-revocation final report is permitted. No automatic device assignment.
 
@@ -44,8 +45,8 @@ Columns:
 
 Constraints/indexes:
 - UNIQUE `(entertainment_session_id, sequence_number)`.
-- UNIQUE `(entertainment_session_id, idempotency_key)`.
-- CHECK positive sequence, valid command/status enum, non-empty idempotency key, and timestamp/status consistency: acknowledged_at required for acknowledged/completed (a valid completion received before a separate ack sets it implicitly in the completion transaction); completed_at required only for completed; resolved_at required for waived/superseded.
+- UNIQUE `(entertainment_session_id, idempotency_key)`. Compute `request_hash` using the repository's `idempotency_service.compute_request_hash()` over canonical JSON containing session ID and command intent (`pause` or `stop`), excluding transport headers and timestamps.
+- CHECK positive sequence, valid command/status enum, non-empty idempotency key, and timestamp/status consistency: acknowledged_at required for acknowledged/completed (a valid completion received before a separate ack sets it implicitly in the completion transaction); completed_at is NOT NULL iff status is completed; resolved_at is NULL for pending/acknowledged/recovery_required and NOT NULL for every terminal state completed/waived/superseded.
 - Partial unique `uq_session_commands_single_unresolved` on `entertainment_session_id` WHERE status IN ('pending','acknowledged','recovery_required').
 - All FKs RESTRICT/NO ACTION; no ON DELETE CASCADE.
 
@@ -65,9 +66,9 @@ Constraints/indexes:
 
 ## 5. Accounting waiver invariants
 
-Wallet waiver cancels the lease; active CreditLotReservation rows become released with consumed_seconds=0, released_seconds=reserved_seconds, resolved_at set. Call `wallet_service.materialize_expired_lots(session, now_utc=resolved_now)` after reservation release in the same transaction. Create no EntertainmentLeaseReport, WalletTransaction or WalletAllocation.
+Wallet waiver cancels the lease; active CreditLotReservation rows become released with consumed_seconds=0, released_seconds=reserved_seconds, resolved_at set. Call `wallet_service.materialize_expired_lots(session, now_utc=resolved_now)` after reservation release in the same transaction. Close any open EntertainmentSessionSegment at resolved_now; its duration_seconds is the accepted usage accumulated in that segment. Open-segment duration_seconds remains NULL until close. Create no EntertainmentLeaseReport, WalletTransaction or WalletAllocation.
 
-Extension waiver cancels the lease without DebtLot or mutation to ExtensionAuthorization.consumed_seconds. Pause waiver retains unused active authorization; Stop waiver calls `debt_service.release_extension_authorization_in_tx()` in the same transaction. Waived lease reports are rejected and cannot be replayed as a settlement.
+Extension waiver cancels the lease without DebtLot or mutation to ExtensionAuthorization.consumed_seconds. Pause waiver retains unused active authorization; Stop waiver calls `debt_service.release_extension_authorization_in_tx()` in the same transaction. Both close any open EntertainmentSessionSegment at resolved_now with accepted accumulated usage only. Waived lease reports are rejected and cannot be replayed as a settlement.
 
 ## 6. Startup preflight and integrity
 
