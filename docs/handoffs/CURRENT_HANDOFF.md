@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
-**Handoff Date:** 2026-12-22  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.2 (`T1`–`T5`) Merged into `main` (`PRs #14`–`#18` up to `7b3a471`); `T6` Verification & Documentation Closeout Pending Independent Review (`docs/m3-stage-3-2-t6-closeout`)**  
-**Latest Merged `main` Commit:** `7b3a471217df81b22e67087eb11a2961266ba28fd12d6393348e392dafcc1629` (`PR #18` Stage 3.2 T5 merged)  
-**Active Development Branch:** `docs/m3-stage-3-2-t6-closeout` — Stage 3.2 T6 verification (two added T6 concurrency/HTTP integration tests + documentation closeout; zero production code or schema changes; `unmerged / awaiting review`).  
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Milestone 3 Stage 0 (`PR #11`), Milestone 3 Stage 3.1 (`PR #12`), and Milestone 3 Stage 3.2 `T1`–`T5` (`PRs #14`–`#18`) are merged into `main`. **Stage 3.3 (Controlled Entertainment Session Lifecycle & Agent Leases)**, **Stage 3.4 (Windows Enforcement Agent)**, and **Stage 3.5 (Dashboard)** remain **unimplemented** and require separate architecture/planning review and explicit owner authorization before coding. No GitHub Actions CI is configured; all reported tests ran locally.
+**Handoff Date:** 2026-12-23  
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.2 Complete (`PR #19` merged); Stage 3.3 Architecture Documentation Under Owner Review**  
+**Latest Merged `main` Commit:** `be07da535c1bbc86fed33269e0a13da887d94818367cc078676145546a7170ff` (`PR #19` Stage 3.2 T6 final verification and closeout)  
+**Active Documentation Branch:** `docs/m3-stage-3-3-architecture-v2` — Stage 3.3 architecture proposal and ADR-014–ADR-017 (documentation only; awaiting owner review).  
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Milestone 3 Stage 0 (`PR #11`), Milestone 3 Stage 3.1 (`PR #12`), and Milestone 3 Stage 3.2 (`PRs #14`–`#19`) is merged into `main`. **Stage 3.3 (Controlled Entertainment Session Lifecycle & Agent Leases)**, **Stage 3.4 (Windows Enforcement Agent)**, and **Stage 3.5 (Dashboard)** remain **unimplemented** and require separate architecture/planning review and explicit owner authorization before coding. No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
@@ -14,7 +14,7 @@
 - **Milestone 3 Stage 0:** Accepted `ADR-011`–`ADR-013` via `PR #11` (`0da86a59a0280d90790ca26d7e1322fedde0fd2c16523032416a3e474ea748c5`).
 - **Milestone 3 Stage 3.1:** FIFO wallet spending, credit-lot reservations, trusted lease clock, `S + A + O_unreserved` cap headroom, durable `0s` settlement, `Migration 0005`, and `GET /api/v1/wallet` extensions merged via `PR #12` (`ebeda64d523b1c5700c0d8f4cf1680477d2cb8a5aebb6cacb9320f926e5c24b8`).
 - **Milestone 3 Stage 3.2 Architecture Plan:** [MILESTONE_3_STAGE_2_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_2_ARCHITECTURE.md) merged via `PR #13` (`ca78609604bcc7125e525ee9931cbf9581adf694f409c98150cca7ffdbff3e44`).
-- **Milestone 3 Stage 3.2 (`T1`–`T5` Merged; `T6` Closeout Open):**
+- **Milestone 3 Stage 3.2 (`T1`–`T5` Merged; `T6` Closeout Merged):**
 
 | Task | Scope | PR | Merge Commit (`main`) |
 |---|---|---:|---|
@@ -23,7 +23,7 @@
 | **T3** | `debt_repository` + `debt_service` quotes, `{}` confirms, partial auths, trusted internal lease/report primitives | `#16` | `8ac3ccede7ffb0e222a3a2e931fbfb931e82a49e90c324f0fb00d75aaf428404` |
 | **T4** | FIFO repayment planning, atomic focus settlement (`/complete` & `/review`), overflow `422` rollback, `Q5` fields | `#17` | `a0368786b993f805dbafcebdbdccd4a49784302c58e90884c59643a0077df1b5` |
 | **T5** | `POST /api/v1/extension-requests`, `POST /api/v1/extension-requests/{id}/confirm`, `GET /api/v1/debt`, `GET /api/v1/debt/transactions` | `#18` | `7b3a471217df81b22e67087eb11a2961266ba28fd12d6393348e392dafcc1629` |
-| **T6** | Final verification, T6 concurrency & HTTP E2E tests, documentation closeout | Pending | Branch `docs/m3-stage-3-2-t6-closeout` (open for review) |
+| **T6** | Final verification, T6 concurrency & HTTP E2E tests, documentation closeout | `#19` | `be07da535c1bbc86fed33269e0a13da887d94818367cc078676145546a7170ff` |
 
 ---
 
@@ -51,6 +51,7 @@
 
 ## 4. Next Authorized Gate
 
-1. **Immediate Step:** Independent review and merge of the Stage 3.2 `T6` closeout PR (`docs/m3-stage-3-2-t6-closeout`).
-2. **Next Milestone Gate:** **Stage 3.3 Architecture & Planning Review** (`Controlled Entertainment Session Lifecycle, Agent Lease APIs, and Device Authentication`). **Stage 3.3 implementation is NOT authorized yet.**
+1. **Completed:** Stage 3.2 T6 closeout merged via PR `#19`; latest `main` is `be07da5`.
+2. **Current Gate:** Review [Stage 3.3 Architecture Proposal](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE.md) and proposed ADRs `ADR-014`–`ADR-017`. The owner-approved Pause/Stop direction is recorded; remaining details are explicitly proposed/open.
+3. **Authorization:** Stage 3.3 implementation is NOT authorized. No application code, migrations, or agent implementation may begin until architecture review is complete and the owner explicitly authorizes the implementation stage.
 3. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories when creating or reviewing branches.
