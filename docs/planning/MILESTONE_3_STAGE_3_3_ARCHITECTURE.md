@@ -5,6 +5,8 @@
 - **Scope:** Documentation and architecture only. No runtime implementation is authorized by this document.
 - **Related decisions:** ADR-010, ADR-011, ADR-012, ADR-013; proposed ADR-014 through ADR-017.
 
+> **Binding resolution:** The original proposal's provisional/open sections are superseded by [MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md](MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md). Supporting contracts: [API addendum](../api/STAGE_3_3_API_ADDENDUM.md), [Migration 0007 database addendum](../database/STAGE_3_3_DATABASE_ADDENDUM.md), [security addendum](../architecture/STAGE_3_3_SECURITY_ADDENDUM.md), and proposed [ADR-018](../adr/ADR-018-device-hmac-and-ed25519-lease-signing.md). The original proposal remains historical context; the resolution addendum is normative where they differ.
+
 ## 1. Purpose and Stage Boundary
 
 Stage 3.3 connects the existing wallet/debt lease primitives to a controlled entertainment session lifecycle and an authenticated Windows agent API. It must not implement the Windows process-enforcement agent itself (Stage 3.4) or the dashboard UI (Stage 3.5).
