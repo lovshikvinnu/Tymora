@@ -157,14 +157,14 @@ All foreign keys above use RESTRICT/NO ACTION, never ON DELETE CASCADE. Audit/ev
 - Lease renewal re-reads session status, device status, unresolved command, unresolved lease, active policy, and target snapshot inside the same `BEGIN IMMEDIATE` transaction before issuing a lease. Pause/Stop creation uses the same write serialization and binds the currently unsettled lease, so no lease can be issued after the transition commits.
 - Entertainment start/resume checks active focus inside the same `BEGIN IMMEDIATE` transaction as its state transition. Focus start/resume checks active entertainment; unresolved Pause/Stop leaves entertainment status active and therefore continues to block focus under ADR-010.
 - Wallet lease orchestration must pass `EntertainmentPolicy.max_lease_seconds` explicitly to `wallet_service.reserve_credits_for_lease_in_tx()`; it must not silently use the primitive's 30-second default when active policy differs. Extension issuance must use the same active policy bound.
-- `total_active_seconds` is the sum of closed accepted entertainment segment durations (one shared clock, not per process). `credits_deducted_seconds` is the sum of accepted positive wallet lease spend seconds only; extension debt seconds are not wallet credits. Update both exactly once during accepted lease/segment settlement, never from agent-supplied session totals.
+- `total_active_seconds` is the sum of accepted active seconds reported across wallet and extension leases (one shared clock, not per process). Each open segment accumulates accepted report seconds and receives its final `duration_seconds` when closed; the session total equals closed-segment durations plus the accumulated usage in any open segment. `credits_deducted_seconds` is the sum of accepted positive wallet lease spend seconds only; extension debt seconds are not wallet credits. Update both exactly once during accepted report settlement, never from agent-supplied session totals.
 - Extension confirmation rejects a session with an unresolved Stop command. Stop finalization releases unused authorization in the same transaction after final lease settlement.
 - No transaction waits for agent network I/O. All cross-row invariants use `BEGIN IMMEDIATE`.
 
 ## 8. Startup and reconnect recovery
 
 On FastAPI `_lifespan` startup, run a read-only integrity scan before accepting agent lease operations:
-1. Verify each active entertainment session has an active bound device; a missing/revoked binding raises `EntertainmentRecoveryIntegrityError`.
+1. Verify each active entertainment session has a non-null existing device binding; a missing binding raises `EntertainmentRecoveryIntegrityError`. A revoked bound device is a valid recovery condition: permit only the exact pre-revocation final report and deny all renewals/ordinary operations.
 2. Verify no session has more than one unresolved command and no device/session has more than one unsettled lease.
 3. Verify every command's session/device/lease bindings agree and any bound lease belongs to the same session/device.
 4. Verify command status/timestamp combinations and that completed/waived commands have no unresolved bound lease.
