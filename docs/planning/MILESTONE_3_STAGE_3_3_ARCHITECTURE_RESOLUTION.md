@@ -175,6 +175,8 @@ On FastAPI `_lifespan` startup, run a read-only integrity scan before accepting 
 
 Startup must not settle, cancel, expire, waive, synthesize reports, or finalize sessions. If integrity checks fail, agent lease/command routes remain unavailable and the error is surfaced for owner recovery. Pending commands and leases remain durable. Agent reconnect follows ordinary HMAC and idempotent completion/reconciliation; it does not bypass startup checks.
 
+After the read-only startup scan succeeds, a bounded command-deadline reconciler runs every 5 seconds. Each tick uses a short `BEGIN IMMEDIATE` transaction to move overdue pending/acknowledged commands to `recovery_required` and append a deadline event. It marks a lease `unsettled_missing` only after the persisted lease expiry plus the 10-second reconciliation grace, using the existing lease service primitive. It never cancels a lease, creates a report, or finalizes a session. Multiple backend processes are safe because state predicates and event sequence allocation are serialized in SQLite. Every agent retry uses a fresh HMAC nonce and timestamp but reuses the same Idempotency-Key for the same operation.
+
 ## 9. API contract reconciliation
 
 The Stage 3.3 API surface is reconciled with existing `docs/api/API_SPEC.md` names:
