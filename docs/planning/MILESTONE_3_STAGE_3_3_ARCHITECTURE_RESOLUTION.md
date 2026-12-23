@@ -142,7 +142,7 @@ Migration `0007_stage_3_3_agent_commands_and_recovery` is a proposed online-only
 
 - Add nullable `entertainment_sessions.device_id` FK to devices and nullable `entertainment_session_leases.device_id` FK. Nullable preserves historical rows. New Stage 3.3 session creation requires a non-null active device and all new leases must match the session device.
 - Preserve existing `uq_entertainment_sessions_single_open`, `uq_entertainment_lease_single_unsettled`, lease sequence uniqueness, wallet/debt report constraints, and all ledger invariants. Do not weaken the one-unsettled-lease rule.
-- Historical paused sessions with NULL device remain readable but cannot resume until explicitly rebound by an owner operation; active legacy session with NULL/revoked device at startup is an integrity error requiring owner recovery, never automatic reassignment.
+- Historical paused sessions with NULL device remain readable but cannot resume until explicitly rebound by an owner operation; an active legacy session with NULL device at startup is an integrity error requiring owner recovery. A correctly bound revoked device remains in report-only recovery mode, never automatic reassignment.
 
 ### 6.3 Commands and event/audit tables
 
