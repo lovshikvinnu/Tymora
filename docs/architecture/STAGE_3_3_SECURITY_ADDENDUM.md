@@ -14,7 +14,7 @@ The global `TYMORA_ALLOW_TRUSTED_LOCAL_SERVICES` setting is not an authorization
 
 ## 2. HMAC-SHA256 request protocol
 
-Generate a unique 32-byte random secret per device. Canonical UTF-8 message:
+Generate a unique 32-byte random secret per device. Canonical request byte sequence:
 
 ```text
 UPPERCASE_METHOD
@@ -38,7 +38,7 @@ Backend signs a versioned canonical lease payload with Ed25519. Agent verifies u
 
 Private signing key remains outside SQLite in OS-protected storage. Old public certificates remain valid through max outstanding lease lifetime plus 10 minutes. Key compromise stops new signatures, revokes the affected `kid`, rotates the online key under offline root, and forces reconciliation/owner waiver for affected outstanding leases. HMAC request key and Ed25519 signing key are separate.
 
-The root-signed online certificate canonical JCS object contains `schema_version`, `kid`, `algorithm: "Ed25519"`, `public_key` (raw 32-byte key encoded base64url without padding), `not_before`, `not_after`, and `root_signature`; sign the JCS bytes prefixed by `Tymora-SigningCert-v1\\n`. The root-signed revocation object contains `schema_version`, monotonically increasing `list_version`, `issued_at`, `expires_at`, sorted unique `revoked_kids`, and `root_signature`; sign its JCS bytes prefixed by `Tymora-KeyRevocation-v1\\n`. The agent rejects rollback to an older list version and fails closed when the cached list expires and a fresh authenticated state response cannot be obtained.
+The root-signed online certificate unsigned JCS object contains `schema_version`, `kid`, `algorithm: "Ed25519"`, `public_key` (raw 32-byte key encoded base64url without padding), `not_before`, and `not_after`; its `root_signature` is carried separately and is computed over the domain separator plus JCS bytes of the unsigned object. The root-signed revocation unsigned JCS object contains `schema_version`, monotonically increasing `list_version`, `issued_at`, `expires_at`, and sorted unique `revoked_kids`; its `root_signature` is likewise carried separately and computed over the domain separator plus JCS bytes of the unsigned object. The agent rejects rollback to an older list version and fails closed when the cached list expires and a fresh authenticated state response cannot be obtained.
 
 ## 4. Revocation and final-report grace
 
