@@ -31,3 +31,8 @@ Agent polling and HTTP responses can be lost, duplicated, delayed, or replayed. 
 - Requires command and attempt/event persistence plus cleanup/retention policy.
 - The system can recover after process restarts and lost responses.
 - The protocol is more complex than a synchronous dashboard request but avoids false finalization and duplicate accounting.
+
+
+## Stage 3.3 Binding Resolution
+
+The binding command states are `pending`, `acknowledged`, `recovery_required`, `completed`, `waived`, and `superseded`. There is no `executing` state. Ack deadline is 10 seconds; completion deadline is 30 seconds after acknowledgement (40 seconds after creation if unacknowledged); expiry moves to recovery and never finalizes. Pause may be superseded by Stop. A single `/agent/commands/{id}/complete` request atomically submits final enforcement-stop confirmation and usage report, settles the bound lease, and finalizes the session. See the [resolution addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md).
