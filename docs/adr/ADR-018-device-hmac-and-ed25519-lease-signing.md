@@ -24,7 +24,9 @@ Stage 3.3 needs both authenticated agent requests and verifiable backend-issued 
 4. Backend HMAC secrets are encrypted at rest with an OS-protected master key stored outside SQLite. Windows agent secrets use DPAPI. Plaintext is never logged or returned after enrollment.
 5. Backend signs versioned lease contracts using Ed25519. The agent verifies using a pinned offline root public key and a root-signed online signing-key certificate. Every contract carries `kid`; old public certificates remain valid through the maximum outstanding lease lifetime plus 10 minutes.
 6. Signing private keys remain outside SQLite in OS-protected storage. Compromise revokes the affected `kid`, stops signing, rotates under the offline root, and requires reconciliation of affected leases.
-7. Owner-controlled credential rotation/revocation is audited. Revoked devices may submit only the exact final report for a lease issued before revocation, under the bounded exception in the Stage 3.3 Architecture Resolution Addendum.
+7. Credential replacement is owner-triggered revoke-and-re-enroll through a fresh one-time enrollment token; the dashboard never receives plaintext device secrets and there is no previous-secret grace window.
+8. Revocation reason is explicit: `decommission` permits only the exact pre-revocation final report with same-key idempotent replay; `compromise` hard-blocks all post-revocation agent requests including final reports and requires owner waiver for unresolved leases.
+9. Every new lease persists `signing_key_id` and `contract_version`; the root-signed signing certificate is embedded in lease responses and the root-signed revocation list is delivered by authenticated `GET /api/v1/agent/state`. Certificate and revocation payloads use distinct JCS domain separators.
 
 ## Consequences
 
