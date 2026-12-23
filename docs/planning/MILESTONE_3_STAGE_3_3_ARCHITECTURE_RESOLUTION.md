@@ -9,9 +9,9 @@ This addendum is normative for Stage 3.3 wherever the original proposal leaves a
 
 ## 1. Owner decisions and selected defaults
 
-The owner approved decisions 1–4 and delegated the remaining architecture choices. The resulting Stage 3.3 contract is:
+The owner approved the previously recorded product and lifecycle decisions and has now explicitly selected the credential re-enrollment and compromise-revocation policies below. Remaining protocol details use the safe engineering defaults documented here. The resulting Stage 3.3 contract is:
 
-1. **Agent request authentication:** HMAC-SHA256 with a unique random 256-bit secret per device. Canonical message is UTF-8:
+1. **Agent request authentication:** HMAC-SHA256 with a unique random 256-bit secret per device. Canonical request byte sequence is:
    `UPPERCASE_METHOD + "\n" + RAW_PATH_AND_QUERY + "\n" + UNIX_TIMESTAMP_SECONDS + "\n" + BASE64URL_NONCE + "\n" + LOWERCASE_HEX_SHA256_BODY`.
    The signature is lowercase hexadecimal HMAC-SHA256. The request carries `X-Tymora-Device-Id`, `X-Tymora-Timestamp`, `X-Tymora-Nonce`, and `X-Tymora-Signature`. The exact raw path/query and exact received body bytes are signed before JSON parsing. Clock skew is at most ±60 seconds. Nonces are unique per device and retained for 10 minutes. The backend verifies the HMAC in constant time before inserting the nonce under `BEGIN IMMEDIATE`; duplicate nonce is rejected. Nonce consumption commits before domain dispatch, including when an authenticated handler later returns 409/422. Idempotency keys remain separate from nonce values.
 2. **Lease contract signing:** Ed25519. The backend signs a versioned JSON lease payload serialized with RFC 8785 JSON Canonicalization Scheme (JCS), prefixed by the domain separator `Tymora-Lease-v1\n`, using its private key. The agent verifies using a pinned offline root public key and a root-signed signing-key certificate containing `kid`, public key, validity interval, and algorithm. Lease payloads include `kid`, signature, lease/session/device IDs, entitlement type, sequence, authorized seconds, issued/expiry UTC timestamps, policy/target snapshot hashes, and contract version. Unknown, expired, revoked, or invalid signing-key certificates fail closed.
