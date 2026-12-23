@@ -101,13 +101,13 @@ All features follow Tymora's permanent documentation rules.
 
 ---
 
-## Milestone 3 Planned & Staged Features (`Stage 3.1` & `Stage 3.2 T1–T5` Merged; `T6` Closeout Pending Review; Stages `3.3+` Unimplemented)
+## Milestone 3 Planned & Staged Features (`Stage 3.1` & `Stage 3.2 T1–T5` Merged; `T6` Closeout Merged PR #19; Stage `3.3` Architecture Under Review; Stages `3.3+` Unimplemented)
 
 | ID | Feature | Priority | Stage | Status |
 | --- | --- | --- | --- | --- |
 | `FEAT-005` | Wallet FIFO Spending & Reservation-Aware Credit Expiry | `P0` | `3.1` | `Completed (Merged PR #12 @ ebeda64)` |
-| `FEAT-006` | Debt Accounting, Explicit Extensions & Focus Reward Settlement (Stage 3.2 Subset) | `P1` | `3.2` | `Implemented & Verified (T1–T5 Merged PRs #14–#18 @ 7b3a471; T6 Closeout PR Open)` |
-| `FEAT-006` | Controlled Entertainment Lifecycle & Leases | `P1` | `3.3` | `Approved (Next Planning Gate — Unimplemented)` |
+| `FEAT-006` | Debt Accounting, Explicit Extensions & Focus Reward Settlement (Stage 3.2 Subset) | `P1` | `3.2` | `Implemented & Verified (T1–T6 Merged PRs #14–#19 @ be07da5)` |
+| `FEAT-006` | Controlled Entertainment Lifecycle & Leases | `P1` | `3.3` | `Under Architecture Review (PR #20 resolution addenda complete; awaiting independent re-review; no implementation authorized)` |
 | `FEAT-103` | Windows Desktop App Enforcement Agent | `P1` | `3.4` | `Approved (Per-Stage Gate — Unimplemented)` |
 | `FEAT-007` | Dashboard with Wallet, Debt, App Configuration & Timers | `P1` | `3.5` | `Approved (Per-Stage Gate — Unimplemented)` |
 

@@ -624,3 +624,8 @@ The current v0.1 schema has a unique partial index `uq_wallet_tx_entertainment_s
 ## 6. Related Decisions
 
 See [ADR Index](../adr/README.md) (`ADR-002`, `ADR-003`, `ADR-004`, `ADR-006`, `ADR-008`, `ADR-010`, `ADR-011`, `ADR-012`, `ADR-013`).
+
+
+## Stage 3.3 Future Schema Addendum (Proposed; Not Implemented)
+
+The proposed Migration 0007 schema, command/event/recovery constraints, device enrollment and target snapshot tables, historical-row compatibility, and waiver accounting invariants are specified in [STAGE_3_3_DATABASE_ADDENDUM.md](STAGE_3_3_DATABASE_ADDENDUM.md). It supplements the accepted 0001–0006 schema and does not authorize migration implementation.

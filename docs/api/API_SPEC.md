@@ -283,3 +283,8 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 ## 7. Related Decisions
 
 See [ADR Index](../adr/README.md) (`ADR-003`, `ADR-004`, `ADR-006`, `ADR-008`, `ADR-010`, `ADR-011`, `ADR-012`, `ADR-013`).
+
+
+## Stage 3.3 Future Contract Addendum (Proposed; Not Implemented)
+
+The Stage 3.3 future routes and their authentication, idempotency, response, and atomic completion semantics are defined in [STAGE_3_3_API_ADDENDUM.md](STAGE_3_3_API_ADDENDUM.md). That addendum reconciles and supersedes the provisional Stage 3.3 route candidates in §5 and the provisional entertainment lifecycle notes in §6.2. It does not change any implemented Stage 3.1/3.2 endpoint. Stage 3.3 remains unimplemented and requires independent architecture approval and explicit owner authorization.

@@ -81,3 +81,8 @@ The Windows enforcement agent is a trusted local service with narrowly scoped pe
 - User-space enforcement is best-effort, not tamper-proof. A sufficiently privileged user may stop or bypass the agent; this must be disclosed.
 - Milestone 3 covers Windows desktop applications only. Browser/website blocking and Android are deferred.
 
+
+
+## Stage 3.3 Security Addendum (Proposed; Not Implemented)
+
+The route-class authorization matrix, HMAC-SHA256 device request protocol, Ed25519 lease-signing contract, key custody, and revoked-device reconciliation boundary are specified in [STAGE_3_3_SECURITY_ADDENDUM.md](STAGE_3_3_SECURITY_ADDENDUM.md). These proposed controls refine the accepted browser CSRF and agent trust boundaries; they do not authorize implementation.
