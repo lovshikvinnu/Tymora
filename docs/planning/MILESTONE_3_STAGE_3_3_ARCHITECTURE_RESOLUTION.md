@@ -212,5 +212,3 @@ All agent GET and POST routes require HMAC + freshness + device authorization. O
 ## 11. Acceptance criteria and gate
 
 Architecture approval requires: no unresolved owner decision; exact auth matrix and crypto wire format; coherent command transition matrix; exact waiver accounting and audit; complete Migration 0007 schema/preflight; API_SPEC and DATABASE alignment; startup integrity rules; and independent review of the exact final PR head. This remains documentation-only. Stage 3.3 implementation, code, migrations, and Stage 3.4 enforcement remain blocked until the owner separately authorizes them.
-
-Architecture approval requires: no unresolved owner decision; exact auth matrix and crypto wire format; coherent command transition matrix; exact waiver accounting and audit; complete Migration 0007 schema/preflight; API_SPEC and DATABASE alignment; startup integrity rules; and independent review of the exact final PR head. This remains documentation-only. Stage 3.3 implementation, code, migrations, and Stage 3.4 enforcement remain blocked until the owner separately authorizes them.
