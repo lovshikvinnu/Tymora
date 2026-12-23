@@ -1,6 +1,6 @@
 # Tymora Product Roadmap (v0.1 – v1.0)
 
-> **Governance Rule:** Milestone 1, Milestone 2 (`v0.1` core backend), Milestone 3 Stage 0 (`PR #11`, `ADR-011`–`013`), Milestone 3 Stage 3.1 (`PR #12` @ `ebeda64`), and Milestone 3 Stage 3.2 `T1`–`T5` (`PRs #14`–`#18` up to `7b3a471`) are merged into `main`, with Stage 3.2 `T6` verification & documentation closeout completed locally (`324` passing backend tests) on `docs/m3-stage-3-2-t6-closeout` pending review. **Stages 3.3 onwards** (controlled entertainment session lifecycle & agent leases, `FEAT-103` Windows enforcement agent, `FEAT-007` dashboard) remain **unimplemented** and subject to stage-by-stage architecture review and owner authorization. Post-Milestone 3 releases (`v0.2` through `v1.0`) remain **planned future scope**. No GitHub Actions CI is configured.
+> **Governance Rule:** Milestones 1–2, Milestone 3 Stage 0, Stage 3.1, and Stage 3.2 T1–T6 are merged into main through PR #19 (be07da5). Stage 3.2 closeout recorded 324 locally passing backend tests; no GitHub Actions CI is configured. Stage 3.3 architecture is documented in [MILESTONE_3_STAGE_3_3_ARCHITECTURE.md](MILESTONE_3_STAGE_3_3_ARCHITECTURE.md) and awaits owner review; **Stage 3.3 implementation is not authorized**. Stages 3.4–3.5 remain gated. Post-Milestone 3 releases (v0.2 through v1.0) remain planned future scope.
 
 ---
 
@@ -17,7 +17,9 @@
 
 ---
 
-## Current Stage — Milestone 3 Stage 3.2 Verified (`T1`–`T5` Merged; `T6` Closeout Pending Review)
-- **Completed & Merged:** Milestones 1–2 (`FEAT-001`–`FEAT-004`), Milestone 3 Stage 0 (`PR #11` @ `0da86a5`), Milestone 3 Stage 3.1 (`FEAT-005` FIFO spending, lot reservations, `S + A + O_unreserved` cap headroom, durable `0s` settlement, `Migration 0005`, merged in `PR #12` @ `ebeda64`), and Milestone 3 Stage 3.2 `T1`–`T5` (`PRs #14`–`#18` up to `7b3a471`: `Migration 0006`, `EntertainmentPolicy` bootstrap, quote/confirm & debt ledger services, atomic FIFO focus reward repayment, and extension/debt HTTP APIs), with `324` passing local backend tests (no GitHub Actions CI configured).
-- **Accepted Architecture:** [Milestone 3 Stage 0 Architecture Review](MILESTONE_3_STAGE_0_ARCHITECTURE_REVIEW.md) (`ADR-011`–`ADR-013`, superseding `ADR-005` and `ADR-007`) and [Milestone 3 Stage 2 Architecture & Plan](MILESTONE_3_STAGE_2_ARCHITECTURE.md).
-- **Next Gate:** Independent review and merge of the Stage 3.2 `T6` closeout PR, followed by **Stage 3.3 architecture & planning review** (Controlled Entertainment Lifecycle & Agent Leases). Stage 3.3 onwards remain unimplemented and subject to stage-by-stage review and owner authorization.
+## Current Stage — Milestone 3 Stage 3.2 Complete; Stage 3.3 Architecture Review
+
+- **Completed & Merged:** Milestones 1–2 (PR #9), Stage 0 (PR #11), Stage 3.1 (PR #12), and Stage 3.2 T1–T6 (PRs #14–#19). Latest merged main: be07da535c1bbc86fed33269e0a13da887d94818367cc078676145546a7170ff.
+- **Verification:** Stage 3.2 T6 reported 62 focused tests and 324 full backend tests passing locally. No GitHub Actions CI is configured.
+- **Accepted Architecture:** Stage 0 ADRs ADR-011–ADR-013, plus [ADR-014](../adr/ADR-014-owner-initiated-session-transitions.md) for owner-initiated Pause/Stop commands.
+- **Current Gate:** [Stage 3.3 Architecture Proposal](MILESTONE_3_STAGE_3_3_ARCHITECTURE.md) is documentation-only and awaits owner review. Stage 3.3 implementation, migrations, and runtime tests are **not authorized**. Stage 3.4 (Windows agent implementation) and Stage 3.5 (dashboard UI) remain separate gates.
