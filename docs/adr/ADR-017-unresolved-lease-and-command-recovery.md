@@ -34,3 +34,8 @@ The exact waiver accounting representation, audit schema, owner confirmation UX,
 - Uncertainty remains visible and may require owner action.
 - No false usage, credit consumption, or debt is created.
 - Recovery requires durable audit records and careful transactional design.
+
+
+## Stage 3.3 Binding Resolution
+
+Owner waiver requires explicit confirmation and a mandatory review note. Wallet waiver releases active reservations, materializes expired lots in the same transaction, and creates no report/spend. Extension waiver creates no DebtLot and does not increase consumed seconds; Pause retains unused authorization, Stop releases it. Waived leases reject late reports. A revoked device may submit only the exact final report for a lease issued before revocation. Startup recovery is read-only and never auto-settles or finalizes. See the [resolution addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md).
