@@ -216,6 +216,19 @@ All agent GET and POST routes require HMAC + freshness + device authorization. O
 | ARCH-007 — startup recovery | §8; read-only startup integrity scan and non-destructive failure behavior are defined. |
 | ARCH-008 — documentation drift | README, docs hub, ADR index, roadmap, feature backlog and current handoff are synchronized; PR description updated. |
 
-## 11. Acceptance criteria and gate
+## 11. NEW-001–NEW-008 re-review closure map
+
+| Finding | Resolution |
+| --- | --- |
+| NEW-001 — credential rotation delivery | Owner-triggered revocation followed by local CLI one-time re-enrollment token; no browser secret delivery or previous-credential grace columns. §§2.1, 9; API and database addenda. |
+| NEW-002 — target snapshot uniqueness | Unique `(device_id, version)` only; non-unique `(device_id, hash)` lookup index; reverting to an earlier hash is valid and unchanged PUT is a no-op. §6.1; database addendum. |
+| NEW-003 — signing key persistence and distribution | New leases persist `signing_key_id` and `contract_version`; root-signed certificate is embedded in lease response; root-signed revocation list is delivered by authenticated agent state; distinct JCS domain separators and startup key-custody validation. §§2.2, 8; API/database/security addenda; ADR-018. |
+| NEW-004 — renewal partial-success rollback | Check pending command before settlement; commit eligible prior settlement and return an explicit 200 cutoff response when wallet exhaustion prevents the next lease. §9; API addendum. |
+| NEW-005 — waiver and command idempotency | Waiver closes any open segment using accepted usage only; terminal timestamp CHECKs are exact; distinct-key unresolved-command requests return 409; superseded-key replay is defined. §§4.2, 5; database/API addenda. |
+| NEW-006 — compromise revocation loophole | Decommission permits exact same-key final-report replay; compromise hard-blocks every post-revocation request and requires owner waiver. §§1.5, 2.1; security/API addenda; ADR-018. |
+| NEW-007 — middleware, nonce and reconciler lifecycle | Explicit route-class dispatch and preflight handling; constant-time HMAC verification before nonce insertion; byte-exact raw path/query and nonce encoding; nonce committed before handler; startup key checks and reconciler cancellation/join. §§1, 8; security addendum. |
+| NEW-008 — schema/document sync | Device target version/hash columns are explicit; command request hash uses the repository idempotency helper contract; docs hub status reflects Stage 3.2 T6. Database addendum and docs hub. |
+
+## 12. Acceptance criteria and gate
 
 Architecture approval requires: no unresolved owner decision; exact auth matrix and crypto wire format; coherent command transition matrix; exact waiver accounting and audit; complete Migration 0007 schema/preflight; API_SPEC and DATABASE alignment; startup integrity rules; and independent review of the exact final PR head. This remains documentation-only. Stage 3.3 implementation, code, migrations, and Stage 3.4 enforcement remain blocked until the owner separately authorizes them.
