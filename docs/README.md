@@ -30,7 +30,7 @@ New contributors and AI coding agents should read in this order:
 | | [planning/PRODUCT_VISION.md](planning/PRODUCT_VISION.md) | Philosophy (**Work → Earn → Enjoy**), target users, vision |
 | | [planning/ROADMAP.md](planning/ROADMAP.md) | Releases `v0.1` through `v1.0` (Approved vs Planned) |
 | | [planning/FEATURE_BACKLOG.md](planning/FEATURE_BACKLOG.md) | Prioritized feature lifecycle tracker |
-| | [planning/RELEASE_PLAN.md](planning/RELEASE_PLAN.md) | Release gates and v0.1 milestones (`Stage 3.1` & `Stage 3.2 T1–T5` merged; `3.3–3.5` gated) |
+| | [planning/RELEASE_PLAN.md](planning/RELEASE_PLAN.md) | Release gates and v0.1 milestones (`Stage 3.1` & `Stage 3.2 T1–T6` merged; `3.3–3.5` gated) |
 | | [planning/REQUIREMENTS.md](planning/REQUIREMENTS.md) | Functional & non-functional requirements |
 | **Engineering** | [engineering/DEVELOPMENT_SETUP.md](engineering/DEVELOPMENT_SETUP.md) | Python 3.12 setup, `.env`, backend & Vite proxy setup |
 | | [engineering/CODING_STANDARDS.md](engineering/CODING_STANDARDS.md) | Layer rules, code standards, permanent documentation rules |
