@@ -93,7 +93,7 @@ Persisted states: `pending`, `acknowledged`, `recovery_required`, `completed`, `
 | completed | Identical completion replay | completed | Return original result |
 | completed/waived | Conflicting or late report | unchanged | 409; no accounting mutation |
 
-A same-intent owner retry with the same idempotency key returns the original command. A different idempotency key for the same unresolved intent returns the existing command only if the payload and intent are identical; conflicting Pause/Stop returns 409. A Pause may be superseded by Stop; Stop is not superseded by Pause. A recovery-required Stop is resolved only by valid completion or owner waiver.
+A same-intent owner retry with the same idempotency key and matching request hash returns the original command. Any different idempotency key while a command is unresolved returns 409 `INVALID_STATE_TRANSITION` with the existing command ID in error details, even when intent matches. A replay of the original Pause key after its command was superseded returns the original Pause command representation with status `superseded` and never recreates it. A Pause may be superseded by Stop; Stop is not superseded by Pause. A recovery-required Stop is resolved only by valid completion or owner waiver.
 
 ### 4.3 Zero-lease command
 
@@ -115,7 +115,8 @@ Within one `BEGIN IMMEDIATE` transaction:
 3. Resolve active reservations as `released`, `consumed_seconds = 0`, `released_seconds = reserved_seconds`, `resolved_at = resolved_now`.
 4. Mark lease `cancelled`; create no `EntertainmentLeaseReport`, no `WalletTransaction`, and no `WalletAllocation`.
 5. Call `wallet_service.materialize_expired_lots(session, now_utc=resolved_now)` after reservation release in the same transaction.
-6. Append immutable recovery/waiver audit and set command `waived`; then finalize Pause/Stop.
+6. Close any open `EntertainmentSessionSegment` in the same transaction with `ended_at = resolved_now` and `duration_seconds` equal to accepted usage accumulated in that segment; never infer missing usage.
+7. Append immutable recovery/waiver audit and set command `waived`; then finalize Pause/Stop.
 
 This does not assert that actual usage was zero. It releases only the accounting reservation because the owner explicitly accepts irreducible uncertainty after bounded lease expiry.
 
@@ -136,11 +137,11 @@ Migration `0007_stage_3_3_agent_commands_and_recovery` is a proposed online-only
 - `enforcement_enrollment_tokens`: `id` UUID PK; `token_verifier` unique 64-char hex SHA-256 verifier; `created_at`, `expires_at`, nullable `redeemed_at`, nullable `redeemed_device_id` FK; `created_by`; `CHECK(expires_at > created_at)`; one-time redemption under `BEGIN IMMEDIATE`; rate-limit failures by token verifier and local source.
 - `enforcement_devices`: `id` UUID PK; `display_name` varchar(120); `status` in active/revoked; `credential_ciphertext` blob; `credential_key_id` varchar(64); `credential_version` integer >=1; `created_at`, nullable `revoked_at`, nullable `last_seen_at`; nullable `previous_credential_ciphertext`, `previous_credential_key_id`, and `previous_credential_expires_at` only during bounded rotation; status/timestamp consistency CHECK. Credential ciphertext is encrypted with an OS-protected key outside SQLite. Append-only `device_credential_audits` records enrollment/rotation/revocation, credential version, actor, idempotency key, and timestamp.
 - `enforcement_targets`: `id` UUID PK; `device_id` FK; `target_key` varchar(255); `display_name` varchar(120); `enabled` boolean; `force_terminate` boolean default false; `created_at`, `updated_at`; unique `(device_id, target_key)`; executable identity validation; no cascade delete.
-- `enforcement_devices` also stores monotonically increasing `target_version` and current `target_hash` (SHA-256 of RFC 8785 canonical JSON for the sorted enabled target set). Each target PUT increments version and writes an immutable `enforcement_target_snapshots` row (`id`, device FK, version, hash, canonical JSON payload, created_at; unique `(device_id, version)` and `(device_id, hash)`). Each new lease stores `target_snapshot_id` FK and `target_snapshot_hash`; the signed lease embeds the same hash. Historical leases retain NULL snapshot fields.
+- `enforcement_devices` stores `target_version` INTEGER NOT NULL CHECK >= 0 and current `target_hash` CHAR(64) NOT NULL (SHA-256 of RFC 8785 canonical JSON for the sorted enabled target set). A changed target PUT increments version and writes an immutable `enforcement_target_snapshots` row (`id`, device FK, version, hash, canonical JSON payload, created_at; unique `(device_id, version)` and non-unique index `(device_id, hash)`). Reverting to a prior hash at a new version is allowed; unchanged-current-hash PUT is a zero-write no-op. Each new lease stores `target_snapshot_id` FK, `target_snapshot_hash`, `signing_key_id`, and `contract_version`; the signed lease embeds the same hashes.
 
 ### 6.2 Existing entertainment tables
 
-- Add nullable `entertainment_sessions.device_id` FK to devices and nullable `entertainment_session_leases.device_id` FK. Nullable preserves historical rows. New Stage 3.3 session creation requires a non-null active device and all new leases must match the session device.
+- Add nullable `entertainment_sessions.device_id` FK to devices and nullable `entertainment_session_leases.device_id` FK. Add nullable `entertainment_session_leases.signing_key_id` VARCHAR(64) and `contract_version` INTEGER for historical compatibility; every new lease requires both. Nullable device preserves historical rows. New Stage 3.3 session creation requires a non-null active device and all new leases must match the session device.
 - Preserve existing `uq_entertainment_sessions_single_open`, `uq_entertainment_lease_single_unsettled`, lease sequence uniqueness, wallet/debt report constraints, and all ledger invariants. Do not weaken the one-unsettled-lease rule.
 - Historical paused sessions with NULL device remain readable but cannot resume until explicitly rebound by an owner operation; an active legacy session with NULL device at startup is an integrity error requiring owner recovery. A correctly bound revoked device remains in report-only recovery mode, never automatic reassignment.
 
@@ -192,7 +193,7 @@ The Stage 3.3 API surface is reconciled with existing `docs/api/API_SPEC.md` nam
 ### Agent
 - `POST /api/v1/agent/enrollments` — one-time token redemption; returns credential once.
 - `GET /api/v1/agent/state`; `GET /api/v1/agent/commands/next`.
-- `POST /api/v1/agent/leases/renew` — optional prior lease report plus bounded next lease; blocked by unresolved command.
+- `POST /api/v1/agent/leases/renew` — check unresolved command before prior-lease settlement. If an eligible naturally expired prior lease is settled but wallet exhaustion prevents a next lease, commit the settlement and return 200 with `prior_settlement`, `next_lease: null`, `denial_reason: "INSUFFICIENT_CREDITS"`, and `cutoff_required: true`. A pending command returns 409 before settlement; its bound lease remains for command completion/recovery.
 - `POST /api/v1/agent/leases/{lease_id}/report` — natural-expiry/ordinary standalone report only, not command-bound final settlement.
 - `POST /api/v1/agent/commands/{command_id}/ack`.
 - `POST /api/v1/agent/commands/{command_id}/complete` — one atomic request containing enforcement-stopped confirmation and final report if command has a lease. A command with NULL lease_id completes without a report.
