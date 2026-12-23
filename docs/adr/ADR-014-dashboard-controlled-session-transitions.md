@@ -1,0 +1,35 @@
+# ADR-014: Dashboard-Controlled Entertainment Session Transitions
+
+- **Decision ID:** ADR-014
+- **Date:** 2026-12-23
+- **Status:** proposed (owner-approved direction; detailed protocol pending architecture approval)
+
+## Context and Problem
+
+The dashboard may be closed or disconnected while the Windows enforcement agent continues to own the active local enforcement boundary. A dashboard Pause or Stop action must not make the backend claim that enforcement has stopped before the agent has stopped it and reported final usage.
+
+## Options Considered
+
+1. Finalize the session immediately when the owner clicks Pause/Stop. Rejected: this can discard active lease usage and falsely claim enforcement stopped.
+2. Let the agent autonomously decide all session transitions. Rejected: owner intent and session state would be difficult to audit and control.
+3. Persist an owner command, require agent acknowledgement/execution and final report, then finalize after settlement. Proposed.
+
+## Proposed Decision
+
+1. The authenticated owner/dashboard may request Pause or Stop.
+2. The backend persists a command and marks the session transition pending in the same transaction.
+3. Pending transition blocks further lease issuance/renewal immediately.
+4. The agent acknowledges the command, executes the enforcement stop, and submits the final usage report.
+5. The backend settles the persisted lease using the existing wallet or extension service selected by lease entitlement type.
+6. The backend finalizes the session only after settlement succeeds.
+7. A dashboard request is initially reported as pending; the UI must not show confirmed paused/completed until backend finalization.
+8. If the agent disappears or a report is unresolved, the session remains pending/recovery-required. No timeout is a successful transition.
+
+The user has explicitly approved the direction that dashboard Pause/Stop commands require agent acknowledgement and a final usage report. The detailed status machine, deadlines, retry policy, persistence schema, and recovery semantics in this ADR remain proposed until reviewed.
+
+## Consequences and Trade-offs
+
+- Preserves the backend as the source of truth and prevents lease issuance after owner intent.
+- Requires durable command storage, polling/retry, idempotency, and an owner recovery path.
+- A dashboard action is asynchronous and may remain pending when the agent is offline.
+- No false session completion is shown when enforcement or accounting is uncertain.
