@@ -32,4 +32,4 @@ This directory contains immutable records of significant architectural decisions
 | [ADR-010](ADR-010-focus-entertainment-mutual-exclusion.md) | Focus and Entertainment Session Mutual Exclusion | 2026-12-19 | Accepted |
 | [ADR-011](ADR-011-server-authoritative-entertainment-entitlements.md) | Server-Authoritative Entertainment Entitlements and Automatic Cutoff | 2026-12-20 | Accepted |
 | [ADR-012](ADR-012-explicit-extension-debt-accounting.md) | Explicit Entertainment Extensions and Separate Debt Accounting | 2026-12-20 | Accepted |
-| [ADR-013](ADR-013-windows-enforcement-agent.md) | Windows Enforcement Agent, Device Authentication, and Failure Boundaries | 2026-12-20 | Accepted |
+| [ADR-013](ADR-013-windows-enforcement-agent.md) | Windows Enforcement Agent, Device Authentication, and Failure Boundaries | 2026-12-20 | Accepted |\n| [ADR-014](ADR-014-owner-initiated-session-transitions.md) | Owner-Initiated Entertainment Session Transitions | 2026-12-23 | Accepted |
