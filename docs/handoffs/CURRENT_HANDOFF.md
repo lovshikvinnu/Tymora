@@ -54,4 +54,4 @@
 1. **Completed:** Stage 3.2 T6 closeout merged via PR `#19`; latest `main` is `be07da5`.
 2. **Current Gate:** Review [Stage 3.3 Architecture Proposal](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE.md) and proposed ADRs `ADR-014`–`ADR-017`. The owner-approved Pause/Stop direction is recorded; remaining details are explicitly proposed/open.
 3. **Authorization:** Stage 3.3 implementation is NOT authorized. No application code, migrations, or agent implementation may begin until architecture review is complete and the owner explicitly authorizes the implementation stage.
-3. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories when creating or reviewing branches.
+4. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories when creating or reviewing branches.
