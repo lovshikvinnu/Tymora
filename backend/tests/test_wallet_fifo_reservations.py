@@ -45,6 +45,8 @@ def _setup_migrated_db(tmp_path: Path, filename: str = "fifo_wallet.db") -> str:
 
 def _make_settings(db_url: str) -> Settings:
     return Settings(
+        _env_file=None,
+        env="test",
         database_url=db_url,
         host="127.0.0.1",
         port=8000,

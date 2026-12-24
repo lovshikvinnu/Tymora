@@ -1,0 +1,80 @@
+"""SQLAlchemy repository for Stage 3.3 enrollment, devices, audits, and nonces.
+
+All functions flush only; transaction boundaries (BEGIN IMMEDIATE) are owned by services.
+"""
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app.models.enforcement import (
+    DeviceCredentialAudit,
+    DeviceRequestNonce,
+    EnforcementDevice,
+    EnforcementEnrollmentToken,
+)
+
+
+def create_enrollment_token(session: Session, token: EnforcementEnrollmentToken) -> EnforcementEnrollmentToken:
+    session.add(token)
+    session.flush()
+    return token
+
+
+def get_enrollment_token_by_id(session: Session, token_id: UUID) -> EnforcementEnrollmentToken | None:
+    return session.execute(
+        select(EnforcementEnrollmentToken).where(EnforcementEnrollmentToken.id == token_id)
+    ).scalar_one_or_none()
+
+
+def get_enrollment_token_by_verifier(
+    session: Session, token_verifier: str
+) -> EnforcementEnrollmentToken | None:
+    return session.execute(
+        select(EnforcementEnrollmentToken).where(
+            EnforcementEnrollmentToken.token_verifier == token_verifier
+        )
+    ).scalar_one_or_none()
+
+
+def create_device(session: Session, device: EnforcementDevice) -> EnforcementDevice:
+    session.add(device)
+    session.flush()
+    return device
+
+
+def get_device_by_id(session: Session, device_id: UUID) -> EnforcementDevice | None:
+    return session.execute(
+        select(EnforcementDevice).where(EnforcementDevice.id == device_id)
+    ).scalar_one_or_none()
+
+
+def list_devices(session: Session) -> list[EnforcementDevice]:
+    """Return all devices ordered deterministically by created_at DESC, id DESC."""
+    stmt = select(EnforcementDevice).order_by(
+        EnforcementDevice.created_at.desc(),
+        EnforcementDevice.id.desc(),
+    )
+    return list(session.execute(stmt).scalars().all())
+
+
+def create_credential_audit(session: Session, audit: DeviceCredentialAudit) -> DeviceCredentialAudit:
+    session.add(audit)
+    session.flush()
+    return audit
+
+
+def insert_request_nonce(session: Session, nonce_row: DeviceRequestNonce) -> DeviceRequestNonce:
+    session.add(nonce_row)
+    session.flush()
+    return nonce_row
+
+
+def prune_expired_nonces(session: Session, *, now_utc: datetime) -> int:
+    """Delete only nonces whose 10-minute retention window has strictly elapsed."""
+    result = session.execute(
+        delete(DeviceRequestNonce).where(DeviceRequestNonce.expires_at <= now_utc)
+    )
+    return int(result.rowcount or 0)

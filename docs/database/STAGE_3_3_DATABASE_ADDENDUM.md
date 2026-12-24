@@ -1,6 +1,6 @@
-# Database Design Addendum — Stage 3.3 Migration 0007 (T1 Implemented in PR B, Pending Merge)
+# Database Design Addendum — Stage 3.3 Migration 0007 (T1 Merged in PR #22)
 
-This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not alter the accepted 0001–0006 migrations or existing wallet/debt invariants. Migration `0007_stage_3_3_agent_commands_and_recovery` is implemented in PR B (T1, pending merge); runtime services, routes, and enforcement logic remain unimplemented (PR C–H). Online-only SQLite migration; preflight historical rows, preserve data, verify critical indexes and run `PRAGMA foreign_key_check` before commit. Downgrade is also online-only and refuses to run once Stage 3.3 records or non-NULL session/lease bindings exist, preventing destructive loss of device, command, nonce, or recovery history.
+This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not alter the accepted 0001–0006 migrations or existing wallet/debt invariants. Migration `0007_stage_3_3_agent_commands_and_recovery` is merged in PR #22 (`a230614`); PR C implements T2/T3 enrollment and cryptographic security (pending review/merge). Target, session lifecycle, lease, command, and recovery runtime services/routes remain unimplemented (PR D–H). Online-only SQLite migration; preflight historical rows, preserve data, verify critical indexes and run `PRAGMA foreign_key_check` before commit. Downgrade is also online-only and refuses to run once Stage 3.3 records or non-NULL session/lease bindings exist, preventing destructive loss of device, command, nonce, or recovery history.
 
 ## 1. Enrollment and device tables
 

@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from app.api.v1.router import api_v1_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
+from app.core.key_custody import load_and_validate_crypto_context
 from app.core.logging import configure_logging
 from app.core.security import configure_security
 from app.database.session import build_engine, create_session_factory
@@ -22,17 +23,19 @@ def _clear_database_state(application: FastAPI) -> None:
     application.state.db_engine = None
     application.state.db_session_factory = None
     application.state.default_policy_id = None
+    application.state.crypto_context = None
 
 
 @asynccontextmanager
 async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
-    """Initialize SQLite engine, default policy, and session factory for app lifetime."""
+    """Initialize SQLite engine, validated crypto keys, default policies, and session factory."""
     resolved_settings: Settings = application.state.settings
     engine = build_engine(
         resolved_settings.database_url,
         busy_timeout_ms=resolved_settings.sqlite_busy_timeout_ms,
     )
     try:
+        crypto_context = load_and_validate_crypto_context(resolved_settings)
         default_policy_id = initialize_default_policy(engine)
         initialize_default_entertainment_policy(engine)
         recover_interrupted_focus_sessions(engine)
@@ -40,6 +43,7 @@ async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
         application.state.db_engine = engine
         application.state.db_session_factory = session_factory
         application.state.default_policy_id = default_policy_id
+        application.state.crypto_context = crypto_context
     except BaseException:
         _clear_database_state(application)
         engine.dispose()

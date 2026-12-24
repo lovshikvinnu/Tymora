@@ -1,6 +1,6 @@
-# API Specification Addendum — Stage 3.3 (Contract Frozen; API Routes Not Implemented)
+# API Specification Addendum — Stage 3.3 (PR C Enrollment/Devices Implemented; PR D–H Not Implemented)
 
-This document is the Stage 3.3 future-route addendum to [API_SPEC.md](API_SPEC.md). It does not change implemented Stage 3.1/3.2 endpoints. It reconciles the Stage 3.3 contract with the existing canonical route names in API_SPEC §5 and incorporates approved owner decisions **D1–D7**. The T1 database foundation (`Migration 0007` and ORM models) is implemented in **PR B** (pending merge); **all Stage 3.3 API routes and runtime services (PR C–H) remain unimplemented and separately gated**.
+This document is the Stage 3.3 future-route addendum to [API_SPEC.md](API_SPEC.md). It does not change implemented Stage 3.1/3.2 endpoints. It reconciles the Stage 3.3 contract with the existing canonical route names in API_SPEC §5 and incorporates approved owner decisions **D1–D7**. PR B (T1 database foundation) is merged (`a230614`). PR C implements only `POST /api/v1/agent/enrollments`, `GET /api/v1/devices`, and `POST /api/v1/devices/{device_id}/revoke` (pending review/merge). **Targets, entertainment sessions, leases, commands, and recovery routes (PR D–H) remain unimplemented and separately gated.**
 
 ## Authorization classes
 

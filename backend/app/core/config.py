@@ -54,6 +54,16 @@ class Settings(BaseSettings):
     sqlite_busy_timeout_ms: int = Field(default=5000, ge=100, le=60000)
     allow_trusted_local_services: bool = False
 
+    # Stage 3.3 OS-protected key provisioning (D6). No general-purpose bypass flag.
+    hmac_master_key_id: str | None = None
+    hmac_master_key_file: str | None = None
+    hmac_master_key_dpapi_file: str | None = None
+    signing_key_id: str | None = None
+    signing_private_key_file: str | None = None
+    signing_private_key_dpapi_file: str | None = None
+    signing_certificate_file: str | None = None
+    root_public_key_file: str | None = None
+
     @field_validator("host")
     @classmethod
     def validate_loopback_host(cls, value: str) -> str:

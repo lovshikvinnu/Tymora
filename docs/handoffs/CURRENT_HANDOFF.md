@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-24  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.3 PR B (T1 — Database Foundation + Migration 0007)**
-**Latest Merged `main` Commit:** `e7026ddd73737387709840d71d0e27d47fa356dc125ca0c7ccba49c8bd25a91e` (`PR #21` Stage 3.3 PR A contract freeze merge; prior `PR #20` architecture baseline)
-**Active Implementation Branch:** `feat/m3-stage-3-3-pr-b-database-foundation` — Stage 3.3 PR B T1 database foundation and Migration 0007.
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Milestone 3 Stage 0 (`PR #11`), Milestone 3 Stage 3.1 (`PR #12`), Milestone 3 Stage 3.2 (`PRs #14`–`#19`), and Stage 3.3 architecture baseline (`PR #20` @ `11798bc`) are merged into `main`. **PR A is merged. PR B T1 (database foundation) is separately authorized and being implemented. PR C–H, Stage 3.4 (Windows Enforcement Agent), and Stage 3.5 (Dashboard) remain gated and are not authorized. No GitHub Actions CI is configured; all reported tests ran locally.
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.3 PR C (T2 + T3 — Enrollment and Cryptographic Security)**  
+**Latest Merged `main` Commit:** `a230614c2a5f0b641a83a3c10d50889c1db126a8a7b774f28e96adbb04088252` (`PR #22` Stage 3.3 T1 database foundation & Migration `0007` merge; prior `PR #21` contract freeze at `e7026ddd`)  
+**Active Implementation Branch:** `feat/m3-stage-3-3-pr-c-enrollment-crypto-security` — Stage 3.3 PR C (T2 + T3: enrollment, CLI, `GET /api/v1/devices`, device revoke, RFC 8785 JCS, AES-256-GCM, Ed25519/certs/revocations, DPAPI/POSIX key custody, HMAC-SHA256 auth + pre-handler nonce commit, route-class isolation).  
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), PR A (`PR #21`), and PR B (`PR #22`) are merged into `main`. **PR C (T2 + T3) is authorized and implemented pending review/merge. PR D–H, Stage 3.4 (Windows Enforcement Agent), and Stage 3.5 (Dashboard) remain gated and are not authorized.** No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
@@ -27,7 +27,13 @@
 
 ---
 
-## 2. PR B T1 Verification Snapshot (`2026-12-24`, Local)
+## 2. PR C T2 + T3 Verification Snapshot (`2026-12-24`, Local)
+
+- **Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
+- **Backend regression:** Single-process `pytest -q` passed **`371 passed, 0 failed`** (`494 warnings`, `98.28s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #21, for exact commands and details.
+- **Migration & dependencies:** Alembic `upgrade head -> check -> downgrade -1 -> upgrade head -> check` exited `0` (`No new upgrade operations detected.`). `python -m pip check` reported `No broken requirements found.` (`exit 0`). Added pinned `cryptography==51.0.1` only (no separate JCS dependency per **D5**).
+
+### Previous PR B T1 Verification Snapshot (`2026-12-24`, Local)
 
 - **Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
 - **Backend regression:** Single-process `pytest -q` passed **`336 passed, 0 failed`** (`472 warnings`, `128.77s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #20, for exact commands and details.
@@ -58,15 +64,13 @@
 
 ## 4. Current Authorized Gate
 
-1. **Completed:** Stage 3.2 T6 closeout (`PR #19`), Stage 3.3 architecture baseline (`PR #20`), and PR A contract freeze (`PR #21`, merge `e7026ddd`).
-2. **Active (PR B):** T1 — Database foundation and Migration 0007. The implementation adds device/enrollment/target/snapshot/command/event/recovery/nonce tables, nullable historical device/signing metadata, and ORM models.
+1. **Completed:** Stage 3.2 T6 closeout (`PR #19`), Stage 3.3 architecture baseline (`PR #20`), PR A contract freeze (`PR #21`, `e7026ddd`), and PR B T1 database foundation (`PR #22`, `a230614`).
+2. **Active (PR C):** T2 + T3 — Enrollment and cryptographic security (`POST /api/v1/agent/enrollments`, `GET /api/v1/devices`, `POST /api/v1/devices/{device_id}/revoke`, local owner CLI, RFC 8785 JCS, AES-256-GCM, Ed25519 certs/revocations, DPAPI/POSIX key custody, HMAC-SHA256 auth + pre-handler nonce commit, route-class isolation).
 3. **Planned Delivery Sequence (separately gated; not authorized yet):**
-   - **PR B:** T1 — Database foundation and migration 0007
-   - **PR C:** T2 + T3 — Enrollment and cryptographic security
    - **PR D:** T4 — Targets and session lifecycle
    - **PR E:** T5 — Sequential lease engine
    - **PR F:** T6 — Durable Pause/Stop commands
    - **PR G:** T7 — Recovery and reconciler
    - **PR H:** T8 — Integration and release gate
-4. **Authorization:** PR B T1 is authorized. This does **not** authorize PR C–H or any later Stage 3.3/3.4/3.5 work.
+4. **Authorization:** PR C (T2 + T3) is authorized. This does **not** authorize PR D–H or any later Stage 3.3/3.4/3.5 work.
 5. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.
