@@ -527,23 +527,17 @@ def _resolve_trusted_lease_issuance_time() -> datetime:
     return ensure_utc(utc_now())
 
 
-def reserve_credits_for_lease_in_tx(
+def _reserve_credits_for_lease_at_in_tx(
     session: Session,
     *,
     entertainment_session_id: UUID | str,
     sequence_number: int,
     requested_seconds: int,
     idempotency_key: str,
-    max_lease_seconds: int = DEFAULT_MAX_LEASE_SECONDS,
+    max_lease_seconds: int,
+    resolved_issued_at: datetime,
 ) -> LeaseReservationResult:
-    """Atomically reserve FIFO unexpired spendable credits for a new wallet lease.
-
-    Uses the server-trusted issuance clock resolved via
-    ``_resolve_trusted_lease_issuance_time()`` consistently for overdue expiry
-    materialization, eligible lot selection, earliest-lot-expiry boundary rejection,
-    lease ``issued_at`` / ``expires_at`` derivation, and reservation creation.
-    Callers cannot supply a custom issuance or expiry timestamp.
-    """
+    """Private helper performing FIFO reservation at one already-resolved trusted timestamp."""
     validated_session_id = _validate_uuidv4(
         entertainment_session_id, field_name="entertainment_session_id"
     )
@@ -560,8 +554,6 @@ def reserve_credits_for_lease_in_tx(
         maximum=validated_max_lease,
     )
     normalized_key = validate_idempotency_key(idempotency_key)
-
-    resolved_issued_at = _resolve_trusted_lease_issuance_time()
     resolved_expires_at = resolved_issued_at + timedelta(seconds=validated_requested)
 
     ent_session = wallet_repository.get_entertainment_session_by_id(
@@ -737,6 +729,147 @@ def reserve_credits_for_lease_in_tx(
             session
         ),
         replayed=False,
+    )
+
+
+def reserve_credits_for_lease_in_tx(
+    session: Session,
+    *,
+    entertainment_session_id: UUID | str,
+    sequence_number: int,
+    requested_seconds: int,
+    idempotency_key: str,
+    max_lease_seconds: int = DEFAULT_MAX_LEASE_SECONDS,
+) -> LeaseReservationResult:
+    """Atomically reserve FIFO unexpired spendable credits for a new wallet lease.
+
+    Uses the server-trusted issuance clock resolved via
+    ``_resolve_trusted_lease_issuance_time()`` consistently for overdue expiry
+    materialization, eligible lot selection, earliest-lot-expiry boundary rejection,
+    lease ``issued_at`` / ``expires_at`` derivation, and reservation creation.
+    Callers cannot supply a custom issuance or expiry timestamp.
+    """
+    resolved_issued_at = _resolve_trusted_lease_issuance_time()
+    return _reserve_credits_for_lease_at_in_tx(
+        session,
+        entertainment_session_id=entertainment_session_id,
+        sequence_number=sequence_number,
+        requested_seconds=requested_seconds,
+        idempotency_key=idempotency_key,
+        max_lease_seconds=max_lease_seconds,
+        resolved_issued_at=resolved_issued_at,
+    )
+
+
+def reserve_bounded_credits_for_lease_in_tx(
+    session: Session,
+    *,
+    entertainment_session_id: UUID | str,
+    sequence_number: int,
+    idempotency_key: str,
+    max_lease_seconds: int = DEFAULT_MAX_LEASE_SECONDS,
+) -> LeaseReservationResult:
+    """Reserve up to ``max_lease_seconds`` FIFO credits using ONE trusted issuance timestamp.
+
+    Resolves ``_resolve_trusted_lease_issuance_time()`` exactly once inside the
+    caller's ``BEGIN IMMEDIATE`` transaction and uses that single timestamp for:
+    overdue lot materialization, eligible lot selection, earliest-lot-expiry
+    boundary clamping, strict expiry-boundary validation, reservation creation,
+    lease ``issued_at`` / ``expires_at``, and returned balance calculations.
+
+    Callers cannot supply a custom issuance or expiry timestamp.
+    """
+    validated_session_id = _validate_uuidv4(
+        entertainment_session_id, field_name="entertainment_session_id"
+    )
+    validated_seq = _validate_strict_int(
+        sequence_number, field_name="sequence_number", minimum=1
+    )
+    validated_max_lease = _validate_strict_int(
+        max_lease_seconds, field_name="max_lease_seconds", minimum=1
+    )
+    normalized_key = validate_idempotency_key(idempotency_key)
+    resolved_issued_at = _resolve_trusted_lease_issuance_time()
+
+    ent_session = wallet_repository.get_entertainment_session_by_id(
+        session, validated_session_id
+    )
+    if ent_session is None:
+        raise NotFoundError(
+            code="ENTERTAINMENT_SESSION_NOT_FOUND",
+            message=f"Entertainment session {validated_session_id} was not found.",
+            details={"entertainment_session_id": str(validated_session_id)},
+        )
+
+    unsettled = wallet_repository.get_unsettled_lease_for_session(
+        session, validated_session_id
+    )
+    if unsettled is not None:
+        raise ConflictError(
+            code="LEASE_UNRECONCILED",
+            message="Entertainment session already has an active or unsettled lease.",
+            details={
+                "entertainment_session_id": str(validated_session_id),
+                "existing_lease_id": str(unsettled.id),
+                "existing_lease_status": unsettled.status,
+            },
+        )
+
+    materialize_expired_lots(session, now_utc=resolved_issued_at)
+
+    eligible_lots = wallet_repository.list_available_active_lots(
+        session, now_utc=resolved_issued_at
+    )
+    reserved_map = wallet_repository.sum_active_reserved_by_lot(
+        session, lot_ids=[lot.id for lot in eligible_lots]
+    )
+
+    total_spendable = 0
+    needed = validated_max_lease
+    used_expiries: list[datetime] = []
+    for lot in eligible_lots:
+        spendable = lot.remaining_seconds - reserved_map.get(lot.id, 0)
+        if spendable <= 0:
+            continue
+        total_spendable += spendable
+        if needed > 0:
+            used_expiries.append(coerce_utc(lot.expires_at))
+            needed -= min(needed, spendable)
+
+    if total_spendable <= 0:
+        raise ConflictError(
+            code="INSUFFICIENT_CREDITS",
+            message="Spendable unexpired wallet balance (0s) is insufficient to issue a lease.",
+            details={"available_seconds": 0},
+        )
+
+    earliest_lot_expiry = min(used_expiries)
+    seconds_until_expiry = max(
+        0, int((earliest_lot_expiry - resolved_issued_at).total_seconds())
+    )
+    if seconds_until_expiry < 1:
+        raise ConflictError(
+            code="INSUFFICIENT_CREDITS",
+            message=(
+                "Earliest spendable credit lot expires before a 1-second lease can complete; "
+                "cannot issue a wallet lease across its expiry boundary."
+            ),
+            details={
+                "available_seconds": total_spendable,
+                "earliest_lot_expires_at": earliest_lot_expiry.isoformat(),
+                "max_seconds_before_expiry": 0,
+            },
+        )
+
+    bounded_seconds = min(validated_max_lease, total_spendable, seconds_until_expiry)
+    return _reserve_credits_for_lease_at_in_tx(
+        session,
+        entertainment_session_id=validated_session_id,
+        sequence_number=validated_seq,
+        requested_seconds=bounded_seconds,
+        idempotency_key=normalized_key,
+        max_lease_seconds=validated_max_lease,
+        resolved_issued_at=resolved_issued_at,
     )
 
 

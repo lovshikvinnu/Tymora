@@ -446,48 +446,6 @@ def _settle_lease_in_tx(
     )
 
 
-def _compute_bounded_wallet_request_seconds(
-    session: Session,
-    *,
-    max_lease_seconds: int,
-    resolved_now: datetime,
-) -> tuple[int, int]:
-    """Return ``(total_spendable, bounded_request_seconds)`` respecting FIFO lot expiry."""
-    eligible_lots = wallet_repository.list_available_active_lots(
-        session, now_utc=resolved_now
-    )
-    if not eligible_lots:
-        return 0, 0
-    reserved_map = wallet_repository.sum_active_reserved_by_lot(
-        session, lot_ids=[lot.id for lot in eligible_lots]
-    )
-    total_spendable = 0
-    needed = max_lease_seconds
-    used_expiries: list[datetime] = []
-    for lot in eligible_lots:
-        spendable = lot.remaining_seconds - reserved_map.get(lot.id, 0)
-        if spendable <= 0:
-            continue
-        total_spendable += spendable
-        if needed > 0:
-            used_expiries.append(coerce_utc(lot.expires_at))
-            needed -= min(needed, spendable)
-
-    if total_spendable <= 0:
-        return 0, 0
-
-    candidate = min(max_lease_seconds, total_spendable)
-    earliest_expiry = min(used_expiries)
-    seconds_until_expiry = int((earliest_expiry - resolved_now).total_seconds())
-    if seconds_until_expiry < 1:
-        return total_spendable, 0
-
-    # Re-walk lots using the clamped duration so we don't needlessly include a later lot
-    # or cross an earlier expiring lot boundary.
-    bounded = min(candidate, seconds_until_expiry)
-    return total_spendable, bounded
-
-
 def _try_issue_next_lease_in_tx(
     session: Session,
     *,
@@ -496,13 +454,17 @@ def _try_issue_next_lease_in_tx(
     ent_session: EntertainmentSession,
     reservation_idempotency_key: str,
     prior_entitlement_type: Literal["wallet", "extension"] | None,
-    resolved_now: datetime,
 ) -> tuple[IssuedLeaseResponse | None, DenialReason | None]:
     """Attempt to issue and sign the next bounded wallet or extension lease inside tx.
 
-    Always passes ``EntertainmentPolicy.max_lease_seconds`` explicitly to the wallet
-    reservation primitive. Never rolls back any prior settlement on exhaustion; returns
-    ``(None, denial_reason)`` for the caller to handle per D2.
+    Delegates wallet bounding and reservation to
+    ``wallet_service.reserve_bounded_credits_for_lease_in_tx()`` so ONE trusted
+    server UTC timestamp governs expiry materialization, earliest-lot-expiry
+    clamping, boundary validation, reservation creation, lease ``issued_at`` /
+    ``expires_at``, and contract signing (zero TOCTOU mismatch, no caller-supplied
+    timestamp). Always passes ``EntertainmentPolicy.max_lease_seconds`` explicitly.
+    Never rolls back any prior settlement on exhaustion; returns ``(None, denial_reason)``
+    for the caller to handle per D2.
     """
     active_policy = entertainment_policy_service.get_active_entertainment_policy_or_error(
         session
@@ -514,48 +476,24 @@ def _try_issue_next_lease_in_tx(
         entertainment_repository.get_max_lease_sequence_number(session, ent_session.id) + 1
     )
 
-    wallet_service.materialize_expired_lots(session, now_utc=resolved_now)
-    total_spendable, bounded_wallet_seconds = _compute_bounded_wallet_request_seconds(
-        session,
-        max_lease_seconds=active_policy.max_lease_seconds,
-        resolved_now=resolved_now,
-    )
-
     # Wallet entitlement takes priority whenever spendable unexpired credit exists.
-    if total_spendable > 0:
-        if bounded_wallet_seconds < 1:
+    w_lease = None
+    try:
+        w_lease = wallet_service.reserve_bounded_credits_for_lease_in_tx(
+            session,
+            entertainment_session_id=ent_session.id,
+            sequence_number=next_seq,
+            idempotency_key=reservation_idempotency_key,
+            max_lease_seconds=active_policy.max_lease_seconds,
+        )
+    except ConflictError as exc:
+        if exc.code != "INSUFFICIENT_CREDITS":
+            raise
+        # Never fall through to extension while unexpired spendable wallet credit > 0.
+        if exc.details.get("available_seconds", 0) > 0:
             return None, "INSUFFICIENT_CREDITS"
-        try:
-            w_lease = wallet_service.reserve_credits_for_lease_in_tx(
-                session,
-                entertainment_session_id=ent_session.id,
-                sequence_number=next_seq,
-                requested_seconds=bounded_wallet_seconds,
-                idempotency_key=reservation_idempotency_key,
-                max_lease_seconds=active_policy.max_lease_seconds,
-            )
-        except ConflictError as exc:
-            if exc.code != "INSUFFICIENT_CREDITS":
-                raise
-            max_before = exc.details.get("max_seconds_before_expiry")
-            if isinstance(max_before, int) and max_before >= 1:
-                retry_seconds = min(bounded_wallet_seconds, max_before)
-                try:
-                    w_lease = wallet_service.reserve_credits_for_lease_in_tx(
-                        session,
-                        entertainment_session_id=ent_session.id,
-                        sequence_number=next_seq,
-                        requested_seconds=retry_seconds,
-                        idempotency_key=reservation_idempotency_key,
-                        max_lease_seconds=active_policy.max_lease_seconds,
-                    )
-                except ConflictError as retry_exc:
-                    if retry_exc.code == "INSUFFICIENT_CREDITS":
-                        return None, "INSUFFICIENT_CREDITS"
-                    raise
-            else:
-                return None, "INSUFFICIENT_CREDITS"
 
+    if w_lease is not None:
         lease_row = wallet_repository.get_lease_by_id(session, w_lease.lease_id)
         if lease_row is None:
             raise InternalError("Newly reserved wallet lease could not be re-read.")
@@ -964,7 +902,6 @@ def renew_lease(
             ent_session=ent_session,
             reservation_idempotency_key=normalized_key,
             prior_entitlement_type=prior_entitlement_type,
-            resolved_now=resolved_now,
         )
 
         # 7. D2: If prior settlement succeeded and next lease cannot be issued,

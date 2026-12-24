@@ -30,7 +30,7 @@
 ## 2. PR E T5 Verification Snapshot (`2026-12-24`, Local)
 
 - **Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
-- **Backend regression:** Single-process `pytest -q` passed **`404 passed, 0 failed`** (`560 warnings`, `179.50s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #23.
+- **Backend regression:** Single-process `pytest -q` passed **`415 passed, 0 failed`** (`580 warnings`, `234.93s`, `exit 0`), including PR #25 review corrections (single trusted wallet issuance clock eliminating TOCTOU + lot-expiry boundary and extension release/revoke lifecycle regressions). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #23.
 - **Migration & dependencies:** No new migration (reuses Migration `0007` verbatim) and no new dependencies. Alembic `upgrade head -> check -> downgrade -1 -> upgrade head -> check` exited `0` (`No new upgrade operations detected.`), `PRAGMA foreign_key_check == []`, `table_count=29`, `python -m pip check` clean (`exit 0`).
 
 ### Previous PR D T4 Verification Snapshot (`2026-12-24`, Local)

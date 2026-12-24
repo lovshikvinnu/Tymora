@@ -5,6 +5,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import hashlib
+import inspect
 import json
 from pathlib import Path
 import secrets
@@ -37,7 +38,7 @@ from app.core.crypto import (
 )
 from app.core.jcs import canonicalize_jcs
 from app.core.security import REQUIRED_CUSTOM_HEADER
-from app.core.time import utc_now
+from app.core.time import coerce_utc, to_utc_iso, utc_now
 from app.database.session import immediate_transaction
 from app.main import create_app
 from app.models.debt import DebtLot, ExtensionAuthorization
@@ -1272,3 +1273,533 @@ class TestStandaloneReportingAndConcurrency:
                 lot2 = s.get(CreditLot, lot2_id)
                 assert lot1 is not None and lot1.status == "expired" and lot1.remaining_seconds == 0
                 assert lot2 is not None and lot2.status == "active" and lot2.remaining_seconds == 50
+
+
+# ---------------------------------------------------------------------------
+# PR #25 Review Finding 1 — Single trusted issuance timestamp & lot boundaries
+# ---------------------------------------------------------------------------
+
+class TestTrustedIssuanceTimeAndLotExpiryBoundaries:
+    def test_reservation_primitives_forbid_caller_supplied_timestamps(self) -> None:
+        forbidden_params = {"now_utc", "issued_at", "expires_at"}
+        for fn in (
+            wallet_service.reserve_credits_for_lease_in_tx,
+            wallet_service.reserve_bounded_credits_for_lease_in_tx,
+            debt_service.issue_extension_lease_in_tx,
+        ):
+            params = set(inspect.signature(fn).parameters.keys())
+            assert params.isdisjoint(forbidden_params), (
+                f"{fn.__name__} must not accept caller-supplied timestamp params: "
+                f"{params & forbidden_params}"
+            )
+
+    def test_single_trusted_clock_read_eliminates_toctou_and_matches_contract(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client, root_priv, clock = _setup_env(tmp_path, monkeypatch)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            device_id, secret = _enroll_device(client, clock)
+            base_t0 = clock.current
+            lot_id = _seed_credits(engine, clock, 60, expires_in_seconds=29)
+            _start_session(client, device_id)
+
+            # Replace wallet_service.utc_now with a ticking clock advancing +5s per call.
+            # If issuance read the clock more than once, boundary calc and reservation would diverge.
+            tick_calls = 0
+
+            def _ticking_wallet_now() -> datetime:
+                nonlocal tick_calls
+                val = base_t0 + timedelta(seconds=5 * tick_calls)
+                tick_calls += 1
+                return val
+
+            monkeypatch.setattr(wallet_service, "utc_now", _ticking_wallet_now)
+
+            res = _agent_request(
+                client,
+                method="POST",
+                path="/api/v1/agent/leases/renew",
+                device_id=device_id,
+                secret=secret,
+                clock=clock,
+                json_body={},
+                idempotency_key=str(uuid4()),
+            )
+            assert res.status_code == 200, res.text
+            assert tick_calls == 1, f"Expected single trusted clock read, got {tick_calls}"
+
+            nxt = res.json()["next_lease"]
+            assert nxt["authorized_seconds"] == 29
+
+            with Session(engine) as s:
+                lot = s.get(CreditLot, lot_id)
+                lease = s.get(EntertainmentSessionLease, UUID(nxt["lease_id"]))
+                assert lot is not None and lease is not None
+                persisted_issued = coerce_utc(lease.issued_at)
+                persisted_expires = coerce_utc(lease.expires_at)
+                assert persisted_issued == base_t0
+                assert persisted_expires == coerce_utc(lot.expires_at)
+
+                # Signed Ed25519 contract timestamps MUST match persisted lease row exactly.
+                payload = nxt["contract"]["payload"]
+                assert payload["issued_at"] == to_utc_iso(persisted_issued)
+                assert payload["expires_at"] == to_utc_iso(persisted_expires)
+                assert nxt["issued_at"] == to_utc_iso(persisted_issued)
+                assert nxt["expires_at"] == to_utc_iso(persisted_expires)
+
+                cert_env = nxt["contract"]["signing_certificate"]
+                online_pub = verify_signing_certificate(
+                    root_public_key=root_priv.public_key(),
+                    certificate=cert_env["certificate"],
+                    root_signature=cert_env["root_signature"],
+                    now_utc=base_t0,
+                    expected_kid="signing-v1",
+                )
+                verify_lease_payload(
+                    public_key=online_pub,
+                    payload=payload,
+                    signature_b64=nxt["contract"]["signature"],
+                )
+
+    @pytest.mark.parametrize(
+        ("expires_in_seconds", "expected_authorized"),
+        [
+            (29, 29),  # lot expires just before proposed 30s lease
+            (30, 30),  # lot expires exactly at proposed 30s lease
+            (31, 30),  # lot expires just after proposed 30s lease
+        ],
+    )
+    def test_lot_expiry_just_before_exactly_at_and_just_after_proposed_lease(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        expires_in_seconds: int,
+        expected_authorized: int,
+    ) -> None:
+        client, _root, clock = _setup_env(tmp_path, monkeypatch)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            device_id, secret = _enroll_device(client, clock)
+            lot_id = _seed_credits(engine, clock, 60, expires_in_seconds=expires_in_seconds)
+            _start_session(client, device_id)
+
+            res = _agent_request(
+                client,
+                method="POST",
+                path="/api/v1/agent/leases/renew",
+                device_id=device_id,
+                secret=secret,
+                clock=clock,
+                json_body={},
+                idempotency_key=str(uuid4()),
+            )
+            assert res.status_code == 200, res.text
+            nxt = res.json()["next_lease"]
+            assert nxt["authorized_seconds"] == expected_authorized
+
+            with Session(engine) as s:
+                lot = s.get(CreditLot, lot_id)
+                lease = s.get(EntertainmentSessionLease, UUID(nxt["lease_id"]))
+                assert lot is not None and lease is not None
+                assert coerce_utc(lease.expires_at) <= coerce_utc(lot.expires_at)
+                assert nxt["contract"]["payload"]["issued_at"] == to_utc_iso(coerce_utc(lease.issued_at))
+                assert nxt["contract"]["payload"]["expires_at"] == to_utc_iso(coerce_utc(lease.expires_at))
+
+    def test_subsecond_and_exact_expiry_lots_fail_closed_without_extension_fallthrough(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client, _root, clock = _setup_env(tmp_path, monkeypatch)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            device_id, secret = _enroll_device(client, clock)
+            lot_id = _seed_credits(engine, clock, 10, expires_in_seconds=60)
+            _start_session(client, device_id)
+
+            # Tighten lot expiry to 0.5s after clock.current — unexpired (> now), yet < 1s lease.
+            with immediate_transaction(engine) as tx:
+                lot = tx.get(CreditLot, lot_id)
+                assert lot is not None
+                lot.expires_at = clock.current + timedelta(milliseconds=500)
+                tx.flush()
+
+            sub_res = _agent_request(
+                client,
+                method="POST",
+                path="/api/v1/agent/leases/renew",
+                device_id=device_id,
+                secret=secret,
+                clock=clock,
+                json_body={},
+                idempotency_key=str(uuid4()),
+            )
+            assert sub_res.status_code == 409
+            assert sub_res.json()["error"]["code"] == "INSUFFICIENT_CREDITS"
+
+            # Advance to exact lot expiry (now == expires_at) -> rejected 409 with zero lease.
+            # Because initial issuance returns 409, the transaction rolls back cleanly (no partial write).
+            clock.advance(0.5)
+            exact_res = _agent_request(
+                client,
+                method="POST",
+                path="/api/v1/agent/leases/renew",
+                device_id=device_id,
+                secret=secret,
+                clock=clock,
+                json_body={},
+                idempotency_key=str(uuid4()),
+            )
+            assert exact_res.status_code == 409
+            assert exact_res.json()["error"]["code"] == "INSUFFICIENT_CREDITS"
+            with Session(engine) as s:
+                assert len(s.execute(select(EntertainmentSessionLease)).scalars().all()) == 0
+                lot_row = s.get(CreditLot, lot_id)
+                assert lot_row is not None and lot_row.status == "active"
+
+            # Add a second fresh lot: next committed issuance materializes the exact-expiry lot as expired.
+            lot2_id = _seed_credits(engine, clock, 20, expires_in_seconds=60)
+            ok_res = _agent_request(
+                client,
+                method="POST",
+                path="/api/v1/agent/leases/renew",
+                device_id=device_id,
+                secret=secret,
+                clock=clock,
+                json_body={},
+                idempotency_key=str(uuid4()),
+            )
+            assert ok_res.status_code == 200, ok_res.text
+            assert ok_res.json()["next_lease"]["authorized_seconds"] == 20
+            with Session(engine) as s:
+                lot1_after = s.get(CreditLot, lot_id)
+                lot2_after = s.get(CreditLot, lot2_id)
+                assert lot1_after is not None and lot1_after.status == "expired"
+                assert lot2_after is not None and lot2_after.status == "active"
+
+
+# ---------------------------------------------------------------------------
+# PR #25 Review Finding 2 — Extension authorization release/revoke regressions
+# ---------------------------------------------------------------------------
+
+class TestExtensionAuthorizationLifecycleRegressions:
+    @pytest.mark.parametrize("action", ["release", "revoke"])
+    def test_extension_lease_blocks_release_or_revoke_until_settled_then_denies_renewal(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str
+    ) -> None:
+        client, _root, clock = _setup_env(tmp_path, monkeypatch)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            device_id, secret = _enroll_device(client, clock)
+            _seed_credits(engine, clock, 10)
+            sess = _start_session(client, device_id)
+
+            # Exhaust wallet via L1 (10s).
+            l1 = _agent_request(
+                client, method="POST", path="/api/v1/agent/leases/renew",
+                device_id=device_id, secret=secret, clock=clock, json_body={}, idempotency_key=str(uuid4()),
+            ).json()["next_lease"]
+            clock.advance(10)
+            assert _agent_request(
+                client, method="POST", path=f"/api/v1/agent/leases/{l1['lease_id']}/report",
+                device_id=device_id, secret=secret, clock=clock,
+                json_body={
+                    "entertainment_session_id": sess["id"],
+                    "sequence_number": 1,
+                    "entitlement_type": "wallet",
+                    "reported_active_seconds": 10,
+                },
+                idempotency_key=str(uuid4()),
+            ).status_code == 200
+
+            # Confirm 45s extension authorization and issue active extension lease L2 (30s).
+            auth_id = _confirm_extension(engine, clock, sess["id"], 45)
+            l2 = _agent_request(
+                client, method="POST", path="/api/v1/agent/leases/renew",
+                device_id=device_id, secret=secret, clock=clock, json_body={}, idempotency_key=str(uuid4()),
+            ).json()["next_lease"]
+            assert l2["entitlement_type"] == "extension"
+            assert l2["authorized_seconds"] == 30
+
+            # Under ADR-017 / debt_service contract, release/revoke is blocked while lease is active.
+            with pytest.raises(Exception) as exc_active:
+                with immediate_transaction(engine) as tx:
+                    if action == "release":
+                        debt_service.release_extension_authorization_in_tx(tx, authorization_id=auth_id)
+                    else:
+                        debt_service.revoke_extension_authorization_in_tx(
+                            tx, authorization_id=auth_id, revocation_reason="Owner stopped"
+                        )
+            assert getattr(exc_active.value, "status_code", None) == 409
+            assert getattr(exc_active.value, "code", None) == "LEASE_UNRECONCILED"
+
+            # Mark L2 unsettled_missing: release/revoke & renewal remain blocked; ZERO debt created.
+            with immediate_transaction(engine) as tx:
+                wallet_service.mark_lease_unsettled_missing_in_tx(
+                    tx, lease_id=l2["lease_id"], now_utc=clock.current
+                )
+            with pytest.raises(Exception) as exc_missing:
+                with immediate_transaction(engine) as tx:
+                    if action == "release":
+                        debt_service.release_extension_authorization_in_tx(tx, authorization_id=auth_id)
+                    else:
+                        debt_service.revoke_extension_authorization_in_tx(
+                            tx, authorization_id=auth_id, revocation_reason="Owner stopped"
+                        )
+            assert getattr(exc_missing.value, "code", None) == "LEASE_UNRECONCILED"
+
+            blocked_renew = _agent_request(
+                client, method="POST", path="/api/v1/agent/leases/renew",
+                device_id=device_id, secret=secret, clock=clock, json_body={}, idempotency_key=str(uuid4()),
+            )
+            assert blocked_renew.status_code == 409
+            assert blocked_renew.json()["error"]["code"] == "LEASE_UNRECONCILED"
+            with Session(engine) as s:
+                assert len(s.execute(select(DebtLot)).scalars().all()) == 0
+
+            # Submit valid report for L2 (18s used) -> debt strictly equals accepted 18s.
+            clock.advance(18)
+            rep_key = str(uuid4())
+            rep_body = {
+                "entertainment_session_id": sess["id"],
+                "sequence_number": 2,
+                "entitlement_type": "extension",
+                "reported_active_seconds": 18,
+            }
+            rep = _agent_request(
+                client, method="POST", path=f"/api/v1/agent/leases/{l2['lease_id']}/report",
+                device_id=device_id, secret=secret, clock=clock, json_body=rep_body, idempotency_key=rep_key,
+            )
+            assert rep.status_code == 200, rep.text
+            assert rep.json()["settlement_outcome"] == "settled_debt"
+            assert rep.json()["outstanding_debt_seconds"] == 18
+            assert rep.json()["authorization_consumed_seconds"] == 18
+            assert rep.json()["session_total_active_seconds"] == 28
+            assert rep.json()["session_credits_deducted_seconds"] == 10
+
+            # Duplicate settlement with same key MUST NOT double-count anything.
+            dup_rep = _agent_request(
+                client, method="POST", path=f"/api/v1/agent/leases/{l2['lease_id']}/report",
+                device_id=device_id, secret=secret, clock=clock, json_body=rep_body, idempotency_key=rep_key,
+            )
+            assert dup_rep.status_code == 200
+            assert dup_rep.json()["replayed"] is True
+            assert dup_rep.json()["session_total_active_seconds"] == 28
+            assert dup_rep.json()["authorization_consumed_seconds"] == 18
+            assert dup_rep.json()["outstanding_debt_seconds"] == 18
+
+            # Release or revoke remaining 27s unused exposure via approved debt_service primitive.
+            with immediate_transaction(engine) as tx:
+                if action == "release":
+                    auth_res = debt_service.release_extension_authorization_in_tx(tx, authorization_id=auth_id)
+                    assert auth_res.status == "released"
+                else:
+                    auth_res = debt_service.revoke_extension_authorization_in_tx(
+                        tx, authorization_id=auth_id, revocation_reason="Owner revoked unused time"
+                    )
+                    assert auth_res.status == "revoked"
+                assert auth_res.released_seconds == 27
+                assert auth_res.consumed_seconds == 18
+
+            # Subsequent renewal MUST return 409 EXTENSION_NOT_AVAILABLE with zero new lease or debt.
+            denied = _agent_request(
+                client, method="POST", path="/api/v1/agent/leases/renew",
+                device_id=device_id, secret=secret, clock=clock, json_body={}, idempotency_key=str(uuid4()),
+            )
+            assert denied.status_code == 409
+            assert denied.json()["error"]["code"] == "EXTENSION_NOT_AVAILABLE"
+
+            with Session(engine) as s:
+                lots = s.execute(select(DebtLot)).scalars().all()
+                assert len(lots) == 1
+                assert lots[0].amount_seconds == 18
+                leases = s.execute(select(EntertainmentSessionLease)).scalars().all()
+                assert len(leases) == 2
+                ent = s.get(EntertainmentSession, UUID(sess["id"]))
+                assert ent is not None
+                assert ent.total_active_seconds == 28
+                assert ent.credits_deducted_seconds == 10
+
+    @pytest.mark.parametrize("target_status", ["released", "revoked"])
+    def test_report_against_non_active_extension_auth_fails_closed_without_debt(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target_status: str
+    ) -> None:
+        """Directly verifies debt_service fail-closed guard when auth is already non-active."""
+        client, _root, clock = _setup_env(tmp_path, monkeypatch)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            device_id, secret = _enroll_device(client, clock)
+            _seed_credits(engine, clock, 10)
+            sess = _start_session(client, device_id)
+
+            l1 = _agent_request(
+                client, method="POST", path="/api/v1/agent/leases/renew",
+                device_id=device_id, secret=secret, clock=clock, json_body={}, idempotency_key=str(uuid4()),
+            ).json()["next_lease"]
+            clock.advance(10)
+            assert _agent_request(
+                client, method="POST", path=f"/api/v1/agent/leases/{l1['lease_id']}/report",
+                device_id=device_id, secret=secret, clock=clock,
+                json_body={
+                    "entertainment_session_id": sess["id"],
+                    "sequence_number": 1,
+                    "entitlement_type": "wallet",
+                    "reported_active_seconds": 10,
+                },
+                idempotency_key=str(uuid4()),
+            ).status_code == 200
+
+            auth_id = _confirm_extension(engine, clock, sess["id"], 30)
+            l2 = _agent_request(
+                client, method="POST", path="/api/v1/agent/leases/renew",
+                device_id=device_id, secret=secret, clock=clock, json_body={}, idempotency_key=str(uuid4()),
+            ).json()["next_lease"]
+
+            # Simulate out-of-band released/revoked authorization state (normally prevented by
+            # release/revoke LEASE_UNRECONCILED check) to verify settlement fails closed.
+            with immediate_transaction(engine) as tx:
+                auth = tx.get(ExtensionAuthorization, auth_id)
+                assert auth is not None
+                auth.status = target_status
+                auth.released_seconds = auth.approved_seconds - auth.consumed_seconds
+                auth.released_at = clock.current
+                auth.resolved_at = clock.current
+                auth.revocation_reason = "Simulated revoke" if target_status == "revoked" else None
+                tx.flush()
+
+            rep = _agent_request(
+                client, method="POST", path=f"/api/v1/agent/leases/{l2['lease_id']}/report",
+                device_id=device_id, secret=secret, clock=clock,
+                json_body={
+                    "entertainment_session_id": sess["id"],
+                    "sequence_number": 2,
+                    "entitlement_type": "extension",
+                    "reported_active_seconds": 15,
+                },
+                idempotency_key=str(uuid4()),
+            )
+            assert rep.status_code == 409
+            assert rep.json()["error"]["code"] == "INVALID_STATE_TRANSITION"
+
+            # Verify zero debt, zero report, zero counter increment, lease still active.
+            with Session(engine) as s:
+                assert len(s.execute(select(DebtLot)).scalars().all()) == 0
+                assert len(s.execute(select(EntertainmentLeaseReport)).scalars().all()) == 1
+                lease2 = s.get(EntertainmentSessionLease, UUID(l2["lease_id"]))
+                assert lease2 is not None and lease2.status == "active"
+                ent = s.get(EntertainmentSession, UUID(sess["id"]))
+                assert ent is not None and ent.total_active_seconds == 10
+
+            # Renewal while lease remains unsettled fails with LEASE_UNRECONCILED; zero debt.
+            r_unsettled = _agent_request(
+                client, method="POST", path="/api/v1/agent/leases/renew",
+                device_id=device_id, secret=secret, clock=clock, json_body={}, idempotency_key=str(uuid4()),
+            )
+            assert r_unsettled.status_code == 409
+            assert r_unsettled.json()["error"]["code"] == "LEASE_UNRECONCILED"
+
+            # Once L2 is administratively cancelled (e.g., waiver), renewal denies EXTENSION_NOT_AVAILABLE.
+            with immediate_transaction(engine) as tx:
+                lease2 = tx.get(EntertainmentSessionLease, UUID(l2["lease_id"]))
+                assert lease2 is not None
+                lease2.status = "cancelled"
+                tx.flush()
+
+            r_denied = _agent_request(
+                client, method="POST", path="/api/v1/agent/leases/renew",
+                device_id=device_id, secret=secret, clock=clock, json_body={}, idempotency_key=str(uuid4()),
+            )
+            assert r_denied.status_code == 409
+            assert r_denied.json()["error"]["code"] == "EXTENSION_NOT_AVAILABLE"
+            with Session(engine) as s:
+                assert len(s.execute(select(DebtLot)).scalars().all()) == 0
+
+    def test_extension_zero_report_then_release_creates_zero_debt_and_denies_renewal(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client, _root, clock = _setup_env(tmp_path, monkeypatch)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            device_id, secret = _enroll_device(client, clock)
+            _seed_credits(engine, clock, 5)
+            sess = _start_session(client, device_id)
+
+            # Drain wallet (5s).
+            l1 = _agent_request(
+                client, method="POST", path="/api/v1/agent/leases/renew",
+                device_id=device_id, secret=secret, clock=clock, json_body={}, idempotency_key=str(uuid4()),
+            ).json()["next_lease"]
+            clock.advance(5)
+            assert _agent_request(
+                client, method="POST", path=f"/api/v1/agent/leases/{l1['lease_id']}/report",
+                device_id=device_id, secret=secret, clock=clock,
+                json_body={
+                    "entertainment_session_id": sess["id"],
+                    "sequence_number": 1,
+                    "entitlement_type": "wallet",
+                    "reported_active_seconds": 5,
+                },
+                idempotency_key=str(uuid4()),
+            ).status_code == 200
+
+            auth_id = _confirm_extension(engine, clock, sess["id"], 25)
+            l2 = _agent_request(
+                client, method="POST", path="/api/v1/agent/leases/renew",
+                device_id=device_id, secret=secret, clock=clock, json_body={}, idempotency_key=str(uuid4()),
+            ).json()["next_lease"]
+
+            # Settle L2 with 12s via sequential renewal -> L3 issued for remaining 13s.
+            clock.advance(12)
+            r3 = _agent_request(
+                client, method="POST", path="/api/v1/agent/leases/renew",
+                device_id=device_id, secret=secret, clock=clock,
+                json_body={
+                    "prior_report": {
+                        "lease_id": l2["lease_id"],
+                        "sequence_number": 2,
+                        "entitlement_type": "extension",
+                        "reported_active_seconds": 12,
+                    }
+                },
+                idempotency_key=str(uuid4()),
+            )
+            assert r3.status_code == 200
+            l3 = r3.json()["next_lease"]
+            assert l3["authorized_seconds"] == 13
+
+            # Settle L3 with 0s (twice, same key) -> settled_zero, zero extra debt, no double count.
+            zero_key = str(uuid4())
+            zero_body = {
+                "entertainment_session_id": sess["id"],
+                "sequence_number": 3,
+                "entitlement_type": "extension",
+                "reported_active_seconds": 0,
+            }
+            z1 = _agent_request(
+                client, method="POST", path=f"/api/v1/agent/leases/{l3['lease_id']}/report",
+                device_id=device_id, secret=secret, clock=clock, json_body=zero_body, idempotency_key=zero_key,
+            )
+            assert z1.status_code == 200
+            assert z1.json()["settlement_outcome"] == "settled_zero"
+            assert z1.json()["debt_lot_id"] is None
+            z2 = _agent_request(
+                client, method="POST", path=f"/api/v1/agent/leases/{l3['lease_id']}/report",
+                device_id=device_id, secret=secret, clock=clock, json_body=zero_body, idempotency_key=zero_key,
+            )
+            assert z2.status_code == 200 and z2.json()["replayed"] is True
+
+            # Release remaining 13s exposure -> zero extra debt, renewal denied EXTENSION_NOT_AVAILABLE.
+            with immediate_transaction(engine) as tx:
+                rel = debt_service.release_extension_authorization_in_tx(tx, authorization_id=auth_id)
+                assert rel.status == "released"
+                assert rel.consumed_seconds == 12
+                assert rel.released_seconds == 13
+
+            denied = _agent_request(
+                client, method="POST", path="/api/v1/agent/leases/renew",
+                device_id=device_id, secret=secret, clock=clock, json_body={}, idempotency_key=str(uuid4()),
+            )
+            assert denied.status_code == 409
+            assert denied.json()["error"]["code"] == "EXTENSION_NOT_AVAILABLE"
+            with Session(engine) as s:
+                lots = s.execute(select(DebtLot)).scalars().all()
+                assert len(lots) == 1 and lots[0].amount_seconds == 12
