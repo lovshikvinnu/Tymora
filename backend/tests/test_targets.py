@@ -126,14 +126,35 @@ class TestEnforcementTargetsAndSnapshots:
             expected_hash_a = hashlib.sha256(expected_canonical).hexdigest()
             assert body_a["target_hash"] == expected_hash_a
 
-            # Re-sending identical enabled target set in different order -> zero-write no-op.
-            ra_noop = client.put(
+            # Re-sending identical enabled target set while dropping the disabled target
+            # persists the mutable removal WITHOUT bumping target_version or snapshot.
+            ra_drop_disabled = client.put(
                 f"/api/v1/devices/{device_id}/targets",
                 headers=BROWSER_MUT_HEADERS,
                 json={
                     "targets": [
                         {"target_key": "Discord.exe", "display_name": "Discord", "enabled": True, "force_terminate": True},
                         {"target_key": "steam.exe", "display_name": "Steam", "enabled": True, "force_terminate": False},
+                    ]
+                },
+            )
+            assert ra_drop_disabled.status_code == 200
+            assert ra_drop_disabled.json()["changed"] is True
+            assert ra_drop_disabled.json()["target_version"] == 1
+            assert ra_drop_disabled.json()["target_hash"] == expected_hash_a
+            assert [t["target_key"] for t in ra_drop_disabled.json()["targets"]] == [
+                "Discord.exe",
+                "steam.exe",
+            ]
+
+            # Re-sending identical full configuration -> strict zero-write no-op.
+            ra_noop = client.put(
+                f"/api/v1/devices/{device_id}/targets",
+                headers=BROWSER_MUT_HEADERS,
+                json={
+                    "targets": [
+                        {"target_key": "steam.exe", "display_name": "Steam", "enabled": True, "force_terminate": False},
+                        {"target_key": "Discord.exe", "display_name": "Discord", "enabled": True, "force_terminate": True},
                     ]
                 },
             )
@@ -307,3 +328,112 @@ class TestEnforcementTargetsAndSnapshots:
                     )
                 ).scalars().all()
                 assert len(snaps) == 4
+
+    def test_disabled_only_add_update_remove_preserves_version_and_snapshot(
+        self, tmp_path: Path
+    ) -> None:
+        client, _ = _setup_app(tmp_path)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            device_id = _seed_device(engine)
+
+            # Seed one enabled target (v1, 1 snapshot).
+            r1 = client.put(
+                f"/api/v1/devices/{device_id}/targets",
+                headers=BROWSER_MUT_HEADERS,
+                json={
+                    "targets": [
+                        {"target_key": "vlc.exe", "display_name": "VLC", "enabled": True, "force_terminate": False}
+                    ]
+                },
+            )
+            assert r1.status_code == 200
+            v1_hash = r1.json()["target_hash"]
+            assert r1.json()["target_version"] == 1
+            assert r1.json()["changed"] is True
+
+            # 1. Add disabled target -> persisted (changed=True), snapshot/version unchanged.
+            r_add = client.put(
+                f"/api/v1/devices/{device_id}/targets",
+                headers=BROWSER_MUT_HEADERS,
+                json={
+                    "targets": [
+                        {"target_key": "vlc.exe", "display_name": "VLC", "enabled": True, "force_terminate": False},
+                        {"target_key": "unused.exe", "display_name": "Unused", "enabled": False, "force_terminate": False},
+                    ]
+                },
+            )
+            assert r_add.status_code == 200
+            assert r_add.json()["changed"] is True
+            assert r_add.json()["target_version"] == 1
+            assert r_add.json()["target_hash"] == v1_hash
+            by_key = {t["target_key"]: t for t in r_add.json()["targets"]}
+            assert by_key["unused.exe"]["display_name"] == "Unused"
+            assert by_key["unused.exe"]["enabled"] is False
+            assert by_key["unused.exe"]["force_terminate"] is False
+
+            # 2. Update disabled target metadata (display_name + force_terminate) -> persisted, version/hash unchanged.
+            r_upd = client.put(
+                f"/api/v1/devices/{device_id}/targets",
+                headers=BROWSER_MUT_HEADERS,
+                json={
+                    "targets": [
+                        {"target_key": "vlc.exe", "display_name": "VLC", "enabled": True, "force_terminate": False},
+                        {"target_key": "unused.exe", "display_name": "Unused App", "enabled": False, "force_terminate": True},
+                    ]
+                },
+            )
+            assert r_upd.status_code == 200
+            assert r_upd.json()["changed"] is True
+            assert r_upd.json()["target_version"] == 1
+            assert r_upd.json()["target_hash"] == v1_hash
+
+            # Confirm GET reflects persisted disabled-target metadata.
+            r_get = client.get(f"/api/v1/devices/{device_id}/targets", headers=BROWSER_GET_HEADERS)
+            assert r_get.status_code == 200
+            got_by_key = {t["target_key"]: t for t in r_get.json()["targets"]}
+            assert got_by_key["unused.exe"]["display_name"] == "Unused App"
+            assert got_by_key["unused.exe"]["force_terminate"] is True
+
+            # 3. Identical full config -> strict zero-write no-op (changed=False).
+            r_same = client.put(
+                f"/api/v1/devices/{device_id}/targets",
+                headers=BROWSER_MUT_HEADERS,
+                json={
+                    "targets": [
+                        {"target_key": "unused.exe", "display_name": "Unused App", "enabled": False, "force_terminate": True},
+                        {"target_key": "vlc.exe", "display_name": "VLC", "enabled": True, "force_terminate": False},
+                    ]
+                },
+            )
+            assert r_same.status_code == 200
+            assert r_same.json()["changed"] is False
+            assert r_same.json()["target_version"] == 1
+            assert r_same.json()["target_hash"] == v1_hash
+
+            # 4. Remove disabled target -> persisted (changed=True), snapshot/version unchanged.
+            r_rm = client.put(
+                f"/api/v1/devices/{device_id}/targets",
+                headers=BROWSER_MUT_HEADERS,
+                json={
+                    "targets": [
+                        {"target_key": "vlc.exe", "display_name": "VLC", "enabled": True, "force_terminate": False}
+                    ]
+                },
+            )
+            assert r_rm.status_code == 200
+            assert r_rm.json()["changed"] is True
+            assert r_rm.json()["target_version"] == 1
+            assert r_rm.json()["target_hash"] == v1_hash
+            assert [t["target_key"] for t in r_rm.json()["targets"]] == ["vlc.exe"]
+
+            # Confirm still exactly 1 immutable snapshot row throughout all disabled-only edits.
+            with Session(engine) as sess:
+                snaps = sess.execute(
+                    select(EnforcementTargetSnapshot).where(
+                        EnforcementTargetSnapshot.device_id == device_id
+                    )
+                ).scalars().all()
+                assert len(snaps) == 1
+                assert snaps[0].version == 1
+                assert snaps[0].hash == v1_hash

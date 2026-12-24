@@ -582,3 +582,74 @@ class TestEntertainmentSessionResumeD1:
             )
             assert r_ext_ok.status_code == 200
             assert r_ext_ok.json()["status"] == "active"
+
+    def test_current_session_selection_with_historical_multiple_open_rows(
+        self, tmp_path: Path
+    ) -> None:
+        from sqlalchemy.exc import IntegrityError
+
+        client, _ = _setup_app(tmp_path)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            dev = _seed_device(engine)
+            t_older = utc_now() - timedelta(hours=1)
+            t_newer = utc_now() - timedelta(minutes=5)
+            older_id = uuid4()
+            newer_id = uuid4()
+
+            with immediate_transaction(engine) as s:
+                s.add(
+                    EntertainmentSession(
+                        id=older_id,
+                        device_id=dev,
+                        activity_label="Older Open",
+                        status="paused",
+                        started_at=t_older,
+                        paused_at=t_older + timedelta(minutes=1),
+                        total_active_seconds=0,
+                        credits_deducted_seconds=0,
+                        overdraft_seconds=0,
+                    )
+                )
+
+            # Single-open partial unique index prevents normal insertion of a second open row.
+            with pytest.raises(IntegrityError):
+                with immediate_transaction(engine) as s:
+                    s.add(
+                        EntertainmentSession(
+                            id=newer_id,
+                            device_id=dev,
+                            activity_label="Newer Open",
+                            status="active",
+                            started_at=t_newer,
+                            total_active_seconds=0,
+                            credits_deducted_seconds=0,
+                            overdraft_seconds=0,
+                        )
+                    )
+
+            # Simulate historical/corrupted multi-open state on an isolated test DB and confirm
+            # GET /current deterministically returns the newest open row (started_at DESC, id DESC).
+            with engine.begin() as conn:
+                conn.exec_driver_sql("DROP INDEX uq_entertainment_sessions_single_open")
+            with immediate_transaction(engine) as s:
+                s.add(
+                    EntertainmentSession(
+                        id=newer_id,
+                        device_id=dev,
+                        activity_label="Newer Open",
+                        status="active",
+                        started_at=t_newer,
+                        total_active_seconds=0,
+                        credits_deducted_seconds=0,
+                        overdraft_seconds=0,
+                    )
+                )
+            before = _snapshot_counts(engine)
+            cur = client.get(
+                "/api/v1/entertainment-sessions/current",
+                headers=BROWSER_GET_HEADERS,
+            )
+            assert cur.status_code == 200
+            assert cur.json()["session"]["id"] == str(newer_id)
+            assert _snapshot_counts(engine) == before

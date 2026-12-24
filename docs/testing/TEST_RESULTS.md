@@ -532,7 +532,7 @@
   ```
 - **Outcome:**
   - `python -m pip check` → `No broken requirements found.` (`exit 0`).
-  - Single-process `pytest -q` → **`390 passed, 0 failed`** (`532 warnings`, `109.82s`, `exit 0`). Includes `14` new target/snapshot tests (`test_targets.py`) and `5` new entertainment session/D1 resume tests (`test_entertainment_sessions.py`).
+  - Single-process `pytest -q` → **`392 passed, 0 failed`** (`536 warnings`, `109.67s`, `exit 0`). Includes `15` target/snapshot tests (`test_targets.py`, incl. disabled-only add/update/remove preserving version/hash/snapshot while identical full configs remain zero-write no-ops) and `6` entertainment session/D1 resume tests (`test_entertainment_sessions.py`, incl. single-open DB index rejection and deterministic `/current` selection on historical multi-open rows).
   - Alembic lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + FK/pragma script exited `0` (`ALEMBIC_EXITS=0,0,0,0,0,FK=0`), `No new upgrade operations detected.`, `PRAGMA foreign_key_check == []`, `foreign_keys=1`, `journal_mode=wal`, `busy_timeout=5000`.
 - **Route boundary update:** Updated `test_debt_api.py` route-boundary assertion to allow the exact PR C + PR D routes while still asserting zero `entertainment-policy`, `/pause`, `/stop`, `/recovery/waive`, or other `/agent/*` routes exist.
 - **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.

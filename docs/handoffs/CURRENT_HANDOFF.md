@@ -30,7 +30,7 @@
 ## 2. PR D T4 Verification Snapshot (`2026-12-24`, Local)
 
 - **Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
-- **Backend regression:** Single-process `pytest -q` passed **`390 passed, 0 failed`** (`532 warnings`, `109.82s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #22.
+- **Backend regression:** Single-process `pytest -q` passed **`392 passed, 0 failed`** (`536 warnings`, `109.67s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #22.
 - **Migration & dependencies:** No new migration (reuses Migration `0007` verbatim). Alembic `upgrade head -> check -> downgrade -1 -> upgrade head -> check` exited `0` (`No new upgrade operations detected.`), `PRAGMA foreign_key_check == []`, `python -m pip check` clean (`exit 0`).
 
 ### Previous PR C T2 + T3 Verification Snapshot (`2026-12-24`, Local)

@@ -181,9 +181,20 @@ def replace_device_targets(
                 message="Targets cannot be modified for a revoked device.",
             )
 
-        # Unchanged-current-hash PUT is a strict zero-write no-op.
-        if new_hash == device.target_hash:
-            existing_rows = enforcement_repository.list_targets_for_device(session, parsed_id)
+        existing_rows = enforcement_repository.list_targets_for_device(session, parsed_id)
+        existing_signature = {
+            row.target_key: (row.display_name, bool(row.enabled), bool(row.force_terminate))
+            for row in existing_rows
+        }
+        desired_signature = {
+            item.target_key: (item.display_name, item.enabled, item.force_terminate)
+            for item in validated
+        }
+        config_changed = desired_signature != existing_signature
+        snapshot_changed = new_hash != device.target_hash
+
+        # Strict zero-write no-op only when BOTH full mutable config AND enabled snapshot hash match.
+        if not config_changed and not snapshot_changed:
             return DeviceTargetsView(
                 device_id=device.id,
                 target_version=device.target_version,
@@ -192,67 +203,68 @@ def replace_device_targets(
                 changed=False,
             )
 
-        existing_rows = enforcement_repository.list_targets_for_device(session, parsed_id)
         existing_by_key = {row.target_key: row for row in existing_rows}
         desired_keys = {item.target_key for item in validated}
 
-        # Remove dropped mutable config entries (historical snapshots remain immutable forever).
-        for row in existing_rows:
-            if row.target_key not in desired_keys:
-                enforcement_repository.delete_target(session, row)
+        # Sync mutable enforcement_targets config (historical snapshots remain immutable forever).
+        if config_changed:
+            for row in existing_rows:
+                if row.target_key not in desired_keys:
+                    enforcement_repository.delete_target(session, row)
 
-        # Insert or update desired entries.
-        for item in validated:
-            current = existing_by_key.get(item.target_key)
-            if current is None:
-                enforcement_repository.create_target(
-                    session,
-                    EnforcementTarget(
-                        id=new_uuid(),
-                        device_id=device.id,
-                        target_key=item.target_key,
-                        display_name=item.display_name,
-                        enabled=item.enabled,
-                        force_terminate=item.force_terminate,
-                        created_at=resolved_now,
-                        updated_at=resolved_now,
-                    ),
-                )
-            else:
-                if (
-                    current.display_name != item.display_name
-                    or bool(current.enabled) != item.enabled
-                    or bool(current.force_terminate) != item.force_terminate
-                ):
-                    current.display_name = item.display_name
-                    current.enabled = item.enabled
-                    current.force_terminate = item.force_terminate
-                    current.updated_at = resolved_now
+            for item in validated:
+                current = existing_by_key.get(item.target_key)
+                if current is None:
+                    enforcement_repository.create_target(
+                        session,
+                        EnforcementTarget(
+                            id=new_uuid(),
+                            device_id=device.id,
+                            target_key=item.target_key,
+                            display_name=item.display_name,
+                            enabled=item.enabled,
+                            force_terminate=item.force_terminate,
+                            created_at=resolved_now,
+                            updated_at=resolved_now,
+                        ),
+                    )
+                else:
+                    if (
+                        current.display_name != item.display_name
+                        or bool(current.enabled) != item.enabled
+                        or bool(current.force_terminate) != item.force_terminate
+                    ):
+                        current.display_name = item.display_name
+                        current.enabled = item.enabled
+                        current.force_terminate = item.force_terminate
+                        current.updated_at = resolved_now
 
-        session.flush()
+            session.flush()
 
-        new_version = device.target_version + 1
-        device.target_version = new_version
-        device.target_hash = new_hash
-        session.flush()
+        # Advance target_version and append immutable snapshot ONLY when enabled canonical hash changes.
+        if snapshot_changed:
+            new_version = device.target_version + 1
+            device.target_version = new_version
+            device.target_hash = new_hash
+            session.flush()
 
-        enforcement_repository.create_target_snapshot(
-            session,
-            EnforcementTargetSnapshot(
-                id=new_uuid(),
-                device_id=device.id,
-                version=new_version,
-                hash=new_hash,
-                canonical_json=canonical_bytes.decode("utf-8"),
-                created_at=resolved_now,
-            ),
-        )
+            enforcement_repository.create_target_snapshot(
+                session,
+                EnforcementTargetSnapshot(
+                    id=new_uuid(),
+                    device_id=device.id,
+                    version=new_version,
+                    hash=new_hash,
+                    canonical_json=canonical_bytes.decode("utf-8"),
+                    created_at=resolved_now,
+                ),
+            )
 
         final_rows = enforcement_repository.list_targets_for_device(session, parsed_id)
         return DeviceTargetsView(
             device_id=device.id,
-            target_version=new_version,
-            target_hash=new_hash,
+            target_version=device.target_version,
+            target_hash=device.target_hash,
             targets=[_to_target_view(r) for r in final_rows],
             changed=True,
         )
