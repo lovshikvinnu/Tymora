@@ -1127,3 +1127,85 @@ class TestRevocationAndConcurrency:
                     assert results["renew"] == 409
                     assert len(leases) == 0
                     assert stop_cmd.lease_id is None
+
+    @pytest.mark.parametrize("revoke_reason", ["decommission", "compromise"])
+    def test_owner_cannot_create_new_commands_for_revoked_device_but_replay_preserved(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revoke_reason: str
+    ) -> None:
+        client, clock = _setup_env(tmp_path, monkeypatch)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            dev_id, secret = _enroll_device(client, clock, f"Revoked-{revoke_reason}")
+            _seed_credits(engine, clock, 60)
+            sess = _start_session(client, dev_id)
+            _issue_lease(client, dev_id, secret, clock)
+
+            # Create ONE pre-revocation Pause command while device is still active.
+            pre_pause_key = str(uuid4())
+            pre_res = client.post(
+                f"/api/v1/entertainment-sessions/{sess['id']}/pause",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": pre_pause_key},
+            )
+            assert pre_res.status_code == 202, pre_res.text
+            pre_cmd_id = pre_res.json()["command_id"]
+
+            # Revoke the device (decommission OR compromise).
+            clock.advance(2)
+            rev_res = client.post(
+                f"/api/v1/devices/{dev_id}/revoke",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+                json={"reason": revoke_reason},
+            )
+            assert rev_res.status_code == 200, rev_res.text
+
+            def _db_snapshot() -> tuple[list[tuple[str, str]], list[str], str]:
+                with Session(engine) as s:
+                    cmds = [
+                        (str(c.id), c.status)
+                        for c in s.execute(
+                            select(SessionCommand).order_by(SessionCommand.sequence_number.asc())
+                        ).scalars().all()
+                    ]
+                    events = [
+                        e.event_type
+                        for e in s.execute(
+                            select(SessionCommandEvent).order_by(SessionCommandEvent.event_sequence.asc())
+                        ).scalars().all()
+                    ]
+                    ent = s.get(EntertainmentSession, UUID(sess["id"]))
+                    assert ent is not None
+                    return cmds, events, ent.status
+
+            before = _db_snapshot()
+
+            # Valid same-key retry of the EXISTING pre-revocation command MUST still replay cleanly.
+            replay = client.post(
+                f"/api/v1/entertainment-sessions/{sess['id']}/pause",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": pre_pause_key},
+            )
+            assert replay.status_code == 202, replay.text
+            assert replay.json()["command_id"] == pre_cmd_id
+            assert replay.json()["command_status"] == "pending"
+            assert replay.json()["replayed"] is True
+
+            # NEW Pause command with distinct key MUST be rejected with 403 DEVICE_REVOKED.
+            new_pause = client.post(
+                f"/api/v1/entertainment-sessions/{sess['id']}/pause",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+            )
+            assert new_pause.status_code == 403, new_pause.text
+            assert new_pause.json()["error"]["code"] == "DEVICE_REVOKED"
+            assert new_pause.json()["error"]["details"]["revoke_reason"] == revoke_reason
+
+            # NEW Stop command (even attempting Pause-to-Stop supersession) MUST be rejected with 403 DEVICE_REVOKED.
+            new_stop = client.post(
+                f"/api/v1/entertainment-sessions/{sess['id']}/stop",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+            )
+            assert new_stop.status_code == 403, new_stop.text
+            assert new_stop.json()["error"]["code"] == "DEVICE_REVOKED"
+            assert new_stop.json()["error"]["details"]["revoke_reason"] == revoke_reason
+
+            # Confirm ZERO unwanted DB mutations (existing command NOT superseded, no new command/event, session still active).
+            assert _db_snapshot() == before
+

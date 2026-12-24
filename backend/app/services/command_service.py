@@ -375,6 +375,15 @@ def request_session_command(
                 code="DEVICE_NOT_FOUND",
                 message="Bound enforcement device was not found.",
             )
+        if device.status != "active":
+            raise ForbiddenError(
+                code="DEVICE_REVOKED",
+                message="Cannot create a new Pause or Stop command for a revoked device.",
+                details={
+                    "device_id": str(device.id),
+                    "revoke_reason": device.revoke_reason,
+                },
+            )
 
         unsettled_lease = wallet_repository.get_unsettled_lease_for_session(
             tx, ent_session.id
