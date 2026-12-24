@@ -348,3 +348,178 @@ def test_0007_rejects_offline_upgrade_and_downgrade(tmp_path: Path, monkeypatch)
     command.upgrade(cfg, "head")
     with pytest.raises(RuntimeError, match="online-only"):
         command.downgrade(cfg, f"{REV_0007}:{REV_0006}", sql=True)
+
+
+@pytest.mark.parametrize(
+    "bad_hash",
+    [
+        "g" * 64,
+        "A" * 64,
+        "a" * 63,
+        "a" * 65,
+        ("a" * 63) + "\n",
+    ],
+)
+def test_0007_rejects_non_hex_sha256_values(tmp_path: Path, monkeypatch, bad_hash: str) -> None:
+    cfg, url = _cfg(tmp_path / f"hex_{abs(hash(bad_hash))}.db")
+    monkeypatch.setenv("TYMORA_DATABASE_URL", url)
+    command.upgrade(cfg, "head")
+    engine = build_engine(url)
+    with engine.begin() as conn:
+        device_id, session_id, lease_id = _seed_device_session_lease(conn)
+
+        # 1. enforcement_devices.target_hash
+        with conn.begin_nested(), pytest.raises(IntegrityError):
+            conn.execute(
+                text(
+                    "INSERT INTO enforcement_devices "
+                    "(id, display_name, status, credential_ciphertext, credential_key_id, credential_version, "
+                    "created_at, target_version, target_hash) "
+                    "VALUES (:id, 'Bad Hash Device', 'active', :cipher, 'master-v1', 1, :ts, 0, :hash)"
+                ),
+                {"id": uuid4().hex, "cipher": b"ciphertext", "ts": TS, "hash": bad_hash},
+            )
+
+        # 2. enforcement_enrollment_tokens.token_verifier
+        with conn.begin_nested(), pytest.raises(IntegrityError):
+            conn.execute(
+                text(
+                    "INSERT INTO enforcement_enrollment_tokens "
+                    "(id, token_verifier, created_at, expires_at, created_by) "
+                    "VALUES (:id, :verifier, :ts, :expires, 'owner')"
+                ),
+                {
+                    "id": uuid4().hex,
+                    "verifier": bad_hash,
+                    "ts": TS,
+                    "expires": (NOW + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"),
+                },
+            )
+
+        # 3. enforcement_target_snapshots.hash
+        with conn.begin_nested(), pytest.raises(IntegrityError):
+            conn.execute(
+                text(
+                    "INSERT INTO enforcement_target_snapshots "
+                    "(id, device_id, version, hash, canonical_json, created_at) "
+                    "VALUES (:id, :device, 1, :hash, '[]', :ts)"
+                ),
+                {"id": uuid4().hex, "device": device_id, "hash": bad_hash, "ts": TS},
+            )
+
+        # 4. session_commands.request_hash
+        with conn.begin_nested(), pytest.raises(IntegrityError):
+            conn.execute(
+                text(
+                    "INSERT INTO session_commands "
+                    "(id, entertainment_session_id, device_id, lease_id, sequence_number, command_type, status, "
+                    "idempotency_key, request_hash, created_at) "
+                    "VALUES (:id, :session, :device, :lease, 1, 'pause', 'pending', 'cmd-hex', :hash, :ts)"
+                ),
+                {
+                    "id": uuid4().hex,
+                    "session": session_id,
+                    "device": device_id,
+                    "lease": lease_id,
+                    "hash": bad_hash,
+                    "ts": TS,
+                },
+            )
+
+        # 5. entertainment_session_leases.target_snapshot_hash (non-NULL rejected; NULL and lowercase hex allowed)
+        with conn.begin_nested(), pytest.raises(IntegrityError):
+            conn.execute(
+                text("UPDATE entertainment_session_leases SET target_snapshot_hash = :hash WHERE id = :id"),
+                {"hash": bad_hash, "id": lease_id},
+            )
+
+        # Confirm NULL and valid lowercase 64-char hex remain accepted.
+        valid_hex = "0123456789abcdef" * 4
+        conn.execute(
+            text("UPDATE entertainment_session_leases SET target_snapshot_hash = NULL WHERE id = :id"),
+            {"id": lease_id},
+        )
+        conn.execute(
+            text("UPDATE entertainment_session_leases SET target_snapshot_hash = :hash WHERE id = :id"),
+            {"hash": valid_hex, "id": lease_id},
+        )
+        assert (
+            conn.execute(
+                text("SELECT target_snapshot_hash FROM entertainment_session_leases WHERE id = :id"),
+                {"id": lease_id},
+            ).scalar_one()
+            == valid_hex
+        )
+    engine.dispose()
+
+
+def test_0007_entity_existence_fks_on_commands_and_recovery_audits(tmp_path: Path, monkeypatch) -> None:
+    """Verify T1 entity-existence FKs on session_commands and lease_recovery_audits.
+
+    Cross-row agreement across (entertainment_session_id, device_id, lease_id, command_id)
+    is intentionally deferred to T4–T7 transactional checks (BEGIN IMMEDIATE) and T7's
+    fail-closed startup integrity scan to preserve nullable historical bindings and
+    avoid rebuilding pre-existing Stage 3.1/3.2 partial/expression indexes.
+    """
+    cfg, url = _cfg(tmp_path / "entity_fks.db")
+    monkeypatch.setenv("TYMORA_DATABASE_URL", url)
+    command.upgrade(cfg, "head")
+    engine = build_engine(url)
+    missing = uuid4().hex
+    valid_hex = "b" * 64
+    with engine.begin() as conn:
+        device_id, session_id, lease_id = _seed_device_session_lease(conn)
+
+        # session_commands rejects nonexistent session, device, or lease IDs.
+        for bad_session, bad_device, bad_lease in (
+            (missing, device_id, lease_id),
+            (session_id, missing, lease_id),
+            (session_id, device_id, missing),
+        ):
+            with conn.begin_nested(), pytest.raises(IntegrityError):
+                conn.execute(
+                    text(
+                        "INSERT INTO session_commands "
+                        "(id, entertainment_session_id, device_id, lease_id, sequence_number, command_type, "
+                        "status, idempotency_key, request_hash, created_at) "
+                        "VALUES (:id, :session, :device, :lease, 1, 'pause', 'pending', :key, :hash, :ts)"
+                    ),
+                    {
+                        "id": uuid4().hex,
+                        "session": bad_session,
+                        "device": bad_device,
+                        "lease": bad_lease,
+                        "key": f"cmd-{uuid4().hex[:8]}",
+                        "hash": valid_hex,
+                        "ts": TS,
+                    },
+                )
+
+        # lease_recovery_audits rejects nonexistent session, lease, device, or command IDs.
+        for bad_session, bad_lease, bad_device, bad_cmd in (
+            (missing, lease_id, device_id, None),
+            (session_id, missing, device_id, None),
+            (session_id, lease_id, missing, None),
+            (session_id, lease_id, device_id, missing),
+        ):
+            with conn.begin_nested(), pytest.raises(IntegrityError):
+                conn.execute(
+                    text(
+                        "INSERT INTO lease_recovery_audits "
+                        "(id, entertainment_session_id, lease_id, device_id, command_id, action, target_action, "
+                        "entitlement_type, previous_lease_status, final_lease_status, review_note, "
+                        "actor_reference, idempotency_key, resolved_at, created_at) "
+                        "VALUES (:id, :session, :lease, :device, :cmd, 'owner_waiver', 'stop', 'wallet', "
+                        "'active', 'cancelled', 'reviewed', 'owner', :key, :ts, :ts)"
+                    ),
+                    {
+                        "id": uuid4().hex,
+                        "session": bad_session,
+                        "lease": bad_lease,
+                        "device": bad_device,
+                        "cmd": bad_cmd,
+                        "key": f"aud-{uuid4().hex[:8]}",
+                        "ts": TS,
+                    },
+                )
+    engine.dispose()

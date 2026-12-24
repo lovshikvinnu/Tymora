@@ -24,7 +24,7 @@ class EnforcementDevice(Base):
         CheckConstraint("(status = 'active' AND revoked_at IS NULL AND revoke_reason IS NULL) OR (status = 'revoked' AND revoked_at IS NOT NULL AND revoke_reason IN ('decommission', 'compromise'))", name="ck_enforcement_devices_revocation_consistency"),
         CheckConstraint("revoke_reason IS NULL OR revoke_reason IN ('decommission', 'compromise')", name="ck_enforcement_devices_revoke_reason"),
         CheckConstraint("target_version >= 0", name="ck_enforcement_devices_target_version"),
-        CheckConstraint("length(target_hash) = 64", name="ck_enforcement_devices_target_hash"),
+        CheckConstraint("length(target_hash) = 64 AND target_hash NOT GLOB '*[^0-9a-f]*'", name="ck_enforcement_devices_target_hash"),
     )
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
     display_name: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -46,7 +46,7 @@ class EnforcementEnrollmentToken(Base):
     __table_args__ = (
         CheckConstraint("expires_at > created_at", name="ck_enrollment_tokens_expiry"),
         CheckConstraint("(redeemed_at IS NULL AND redeemed_device_id IS NULL) OR (redeemed_at IS NOT NULL AND redeemed_device_id IS NOT NULL)", name="ck_enrollment_tokens_redemption_pair"),
-        CheckConstraint("length(token_verifier) = 64", name="ck_enrollment_tokens_verifier_length"),
+        CheckConstraint("length(token_verifier) = 64 AND token_verifier NOT GLOB '*[^0-9a-f]*'", name="ck_enrollment_tokens_verifier_hex"),
         CheckConstraint("length(trim(created_by)) >= 1", name="ck_enrollment_tokens_created_by"),
     )
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
@@ -104,7 +104,7 @@ class EnforcementTargetSnapshot(Base):
     __table_args__ = (
         UniqueConstraint("device_id", "version", name="uq_target_snapshots_device_version"),
         CheckConstraint("version >= 1", name="ck_target_snapshots_version"),
-        CheckConstraint("length(hash) = 64", name="ck_target_snapshots_hash"),
+        CheckConstraint("length(hash) = 64 AND hash NOT GLOB '*[^0-9a-f]*'", name="ck_target_snapshots_hash"),
         Index("ix_target_snapshots_device_hash", "device_id", "hash"),
     )
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
@@ -116,13 +116,24 @@ class EnforcementTargetSnapshot(Base):
 
 
 class SessionCommand(Base):
+    """Durable owner Pause/Stop command.
+
+    T1 enforces entity-existence FKs only (ON DELETE NO ACTION) to preserve
+    nullable historical session/lease bindings and existing Stage 3.1/3.2
+    partial/expression indexes without table rebuilds. Cross-row agreement
+    (session.device_id == command.device_id == lease.device_id and
+    lease.entertainment_session_id == command.entertainment_session_id) MUST
+    be enforced transactionally in T4–T7 inside BEGIN IMMEDIATE and verified by
+    T7's fail-closed startup integrity scan.
+    """
+
     __tablename__ = "session_commands"
     __table_args__ = (
         CheckConstraint("sequence_number BETWEEN 1 AND 2147483647", name="ck_session_commands_sequence"),
         CheckConstraint("command_type IN ('pause', 'stop')", name="ck_session_commands_type"),
         CheckConstraint("status IN ('pending', 'acknowledged', 'recovery_required', 'completed', 'waived', 'superseded')", name="ck_session_commands_status"),
         CheckConstraint("length(trim(idempotency_key)) BETWEEN 1 AND 64", name="ck_session_commands_idempotency_key"),
-        CheckConstraint("length(request_hash) = 64", name="ck_session_commands_request_hash"),
+        CheckConstraint("length(request_hash) = 64 AND request_hash NOT GLOB '*[^0-9a-f]*'", name="ck_session_commands_request_hash"),
         CheckConstraint("status NOT IN ('acknowledged', 'completed') OR acknowledged_at IS NOT NULL", name="ck_session_commands_acknowledged_at"),
         CheckConstraint("(status = 'completed' AND completed_at IS NOT NULL) OR (status != 'completed' AND completed_at IS NULL)", name="ck_session_commands_completed_at"),
         CheckConstraint("(status IN ('pending', 'acknowledged', 'recovery_required') AND resolved_at IS NULL) OR (status IN ('completed', 'waived', 'superseded') AND resolved_at IS NOT NULL)", name="ck_session_commands_resolved_at"),
@@ -166,6 +177,15 @@ class SessionCommandEvent(Base):
 
 
 class LeaseRecoveryAudit(Base):
+    """Append-only recovery/waiver audit record.
+
+    T1 enforces entity-existence FKs only (ON DELETE NO ACTION); see
+    SessionCommand docstring for the rationale. Cross-row agreement across
+    entertainment_session_id, lease_id, device_id, and optional command_id
+    MUST be enforced transactionally in T7 inside BEGIN IMMEDIATE and verified
+    by T7's fail-closed startup integrity scan.
+    """
+
     __tablename__ = "lease_recovery_audits"
     __table_args__ = (
         CheckConstraint("action IN ('evidence_reconciled', 'owner_waiver')", name="ck_lease_recovery_audits_action"),

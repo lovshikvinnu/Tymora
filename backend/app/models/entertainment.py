@@ -153,6 +153,10 @@ class EntertainmentSessionLease(Base):
             "status IN ('active', 'unsettled_missing', 'settled', 'cancelled')",
             name="ck_entertainment_leases_status",
         ),
+        CheckConstraint(
+            "target_snapshot_hash IS NULL OR (length(target_snapshot_hash) = 64 AND target_snapshot_hash NOT GLOB '*[^0-9a-f]*')",
+            name="ck_entertainment_leases_target_snapshot_hash",
+        ),
         UniqueConstraint(
             "entertainment_session_id",
             "sequence_number",

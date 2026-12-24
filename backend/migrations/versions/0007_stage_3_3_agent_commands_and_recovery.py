@@ -142,7 +142,7 @@ def upgrade() -> None:
         sa.CheckConstraint("(status = 'active' AND revoked_at IS NULL AND revoke_reason IS NULL) OR (status = 'revoked' AND revoked_at IS NOT NULL AND revoke_reason IN ('decommission', 'compromise'))", name="ck_enforcement_devices_revocation_consistency"),
         sa.CheckConstraint("revoke_reason IS NULL OR revoke_reason IN ('decommission', 'compromise')", name="ck_enforcement_devices_revoke_reason"),
         sa.CheckConstraint("target_version >= 0", name="ck_enforcement_devices_target_version"),
-        sa.CheckConstraint("length(target_hash) = 64", name="ck_enforcement_devices_target_hash"),
+        sa.CheckConstraint("length(target_hash) = 64 AND target_hash NOT GLOB '*[^0-9a-f]*'", name="ck_enforcement_devices_target_hash"),
         sa.ForeignKeyConstraint(["replaced_device_id"], ["enforcement_devices.id"]),
         sa.PrimaryKeyConstraint("id"),
     )
@@ -159,7 +159,7 @@ def upgrade() -> None:
         sa.Column("created_by", sa.String(120), nullable=False),
         sa.CheckConstraint("expires_at > created_at", name="ck_enrollment_tokens_expiry"),
         sa.CheckConstraint("(redeemed_at IS NULL AND redeemed_device_id IS NULL) OR (redeemed_at IS NOT NULL AND redeemed_device_id IS NOT NULL)", name="ck_enrollment_tokens_redemption_pair"),
-        sa.CheckConstraint("length(token_verifier) = 64", name="ck_enrollment_tokens_verifier_length"),
+        sa.CheckConstraint("length(token_verifier) = 64 AND token_verifier NOT GLOB '*[^0-9a-f]*'", name="ck_enrollment_tokens_verifier_hex"),
         sa.CheckConstraint("length(trim(created_by)) >= 1", name="ck_enrollment_tokens_created_by"),
         sa.ForeignKeyConstraint(["replaces_device_id"], ["enforcement_devices.id"]),
         sa.ForeignKeyConstraint(["redeemed_device_id"], ["enforcement_devices.id"]),
@@ -217,7 +217,7 @@ def upgrade() -> None:
         sa.Column("canonical_json", sa.Text(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint("version >= 1", name="ck_target_snapshots_version"),
-        sa.CheckConstraint("length(hash) = 64", name="ck_target_snapshots_hash"),
+        sa.CheckConstraint("length(hash) = 64 AND hash NOT GLOB '*[^0-9a-f]*'", name="ck_target_snapshots_hash"),
         sa.ForeignKeyConstraint(["device_id"], ["enforcement_devices.id"]),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("device_id", "version", name="uq_target_snapshots_device_version"),
@@ -239,7 +239,11 @@ def upgrade() -> None:
         "ALTER TABLE entertainment_session_leases ADD COLUMN target_snapshot_id CHAR(32) "
         "REFERENCES enforcement_target_snapshots (id)"
     )
-    op.add_column("entertainment_session_leases", sa.Column("target_snapshot_hash", sa.String(64), nullable=True))
+    bind.exec_driver_sql(
+        "ALTER TABLE entertainment_session_leases ADD COLUMN target_snapshot_hash VARCHAR(64) "
+        "CONSTRAINT ck_entertainment_leases_target_snapshot_hash "
+        "CHECK (target_snapshot_hash IS NULL OR (length(target_snapshot_hash) = 64 AND target_snapshot_hash NOT GLOB '*[^0-9a-f]*'))"
+    )
     op.add_column("entertainment_session_leases", sa.Column("signing_key_id", sa.String(64), nullable=True))
     op.add_column("entertainment_session_leases", sa.Column("contract_version", sa.Integer(), nullable=True))
 
@@ -263,7 +267,7 @@ def upgrade() -> None:
         sa.CheckConstraint("command_type IN ('pause', 'stop')", name="ck_session_commands_type"),
         sa.CheckConstraint("status IN ('pending', 'acknowledged', 'recovery_required', 'completed', 'waived', 'superseded')", name="ck_session_commands_status"),
         sa.CheckConstraint("length(trim(idempotency_key)) BETWEEN 1 AND 64", name="ck_session_commands_idempotency_key"),
-        sa.CheckConstraint("length(request_hash) = 64", name="ck_session_commands_request_hash"),
+        sa.CheckConstraint("length(request_hash) = 64 AND request_hash NOT GLOB '*[^0-9a-f]*'", name="ck_session_commands_request_hash"),
         sa.CheckConstraint("status NOT IN ('acknowledged', 'completed') OR acknowledged_at IS NOT NULL", name="ck_session_commands_acknowledged_at"),
         sa.CheckConstraint("(status = 'completed' AND completed_at IS NOT NULL) OR (status != 'completed' AND completed_at IS NULL)", name="ck_session_commands_completed_at"),
         sa.CheckConstraint("(status IN ('pending', 'acknowledged', 'recovery_required') AND resolved_at IS NULL) OR (status IN ('completed', 'waived', 'superseded') AND resolved_at IS NOT NULL)", name="ck_session_commands_resolved_at"),

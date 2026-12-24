@@ -30,8 +30,8 @@
 ## 2. PR B T1 Verification Snapshot (`2026-12-24`, Local)
 
 - **Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
-- **Backend regression:** Single-process `pytest -q` passed **`330 passed, 0 failed`** (`460 warnings`, `264.67s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #20, for exact commands and details.
-- **Migration:** Fresh online lifecycle `upgrade head -> check -> downgrade -1 -> upgrade head -> check -> downgrade base -> upgrade head -> check` exited `0`; `alembic check` reported `No new upgrade operations detected.` `PRAGMA foreign_key_check == []`, `29` tables, all checked Stage 3.3 FKs use `NO ACTION`. New tests cover data/index preservation, preflight rejection, FK integrity, command/nonce/target/audit constraints, safe downgrade refusal, and the D3 NULL guard.
+- **Backend regression:** Single-process `pytest -q` passed **`336 passed, 0 failed`** (`472 warnings`, `128.77s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #20, for exact commands and details.
+- **Migration:** Fresh online lifecycle `upgrade head -> check -> downgrade -1 -> upgrade head -> check` exited `0`; `alembic check` reported `No new upgrade operations detected.` `PRAGMA foreign_key_check == []`, `29` tables, all checked Stage 3.3 FKs use `NO ACTION`. Lowercase 64-char hex CHECK constraints enforced on all 5 SHA-256 hex columns (including nullable `entertainment_session_leases.target_snapshot_hash`); entity-existence FK boundary explicitly documented on `session_commands` and `lease_recovery_audits` (cross-row consistency deferred to T4–T7 transactional checks + T7 startup integrity scan).
 - **Dependency integrity:** `python -m pip check` reported `No broken requirements found.` (`exit 0`). PR B adds no dependencies.
 
 ### Previous Stage 3.2 Verification Snapshot (`2026-12-22`, Local)
