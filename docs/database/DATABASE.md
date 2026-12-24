@@ -518,23 +518,23 @@ Keep extension/lease limits separate from the existing focus reward policy (inte
 
 Policy changes are versioned; each extension request and authorization retains the policy version used to validate it.
 
-### 5.3 Device and target configuration *(Deferred to Stages 3.3–3.4 — Not Implemented)*
+### 5.3 Device and target configuration *(Contract Frozen for Stages 3.3–3.4 — Not Implemented)*
 
 **`enforcement_enrollment_tokens`** stores one-time enrollment-token verifiers:
 
-- `id`; unique `token_verifier`; `created_at`; `expires_at`; nullable `redeemed_at`; nullable `redeemed_device_id` FK.
-- A trusted owner-controlled local administrative bootstrap command generates the random token and displays it once; only its verifier is persisted. The token is single-use and short-lived.
-- Redemption and device creation occur in one atomic transaction; expired/redeemed tokens cannot enroll another device.
+- `id` (`token_id`); unique 64-char hex SHA-256 `token_verifier`; nullable `replaces_device_id` FK (**D4**); `created_at`; `expires_at`; nullable `redeemed_at`; nullable `redeemed_device_id` FK; `created_by`.
+- A trusted owner-controlled local administrative bootstrap command generates the random token and displays it once; only its SHA-256 verifier is persisted. The token is single-use and short-lived.
+- Redemption and device creation occur atomically in one `BEGIN IMMEDIATE` transaction (**D7**; no mandatory `Idempotency-Key`, never cached in `idempotency_records`); expired/redeemed tokens cannot enroll another device.
 
 **`enforcement_devices`** stores one enrolled local agent per device:
 
-- `id` UUID primary key; `device_label`; `credential_verifier` (hash/verifier only, never reusable plaintext); `status` (`active` / `revoked`); `created_at`; `last_seen_at`; nullable `revoked_at`.
-- Credentials are individually revocable and rotatable. The client stores the reusable secret in Windows-protected local storage.
+- `id` UUID primary key; `display_name` (`VARCHAR(120)`, trimmed 1–120 chars); `credential_ciphertext` (`BLOB`, AES-256-GCM encrypted with an OS-protected master key outside SQLite per [ADR-018](../adr/ADR-018-device-hmac-and-ed25519-lease-signing.md)); `credential_key_id` (`VARCHAR(64)`); `credential_version`; nullable `replaced_device_id` FK (**D4**); `status` (`active` / `revoked`); `created_at`; `last_seen_at`; nullable `revoked_at`; nullable `revoke_reason` (`decommission` / `compromise`); `target_version`; `target_hash`.
+- Revoked device rows are never reactivated; every re-enrollment creates a new `device_id` (**D4**). Owner-facing APIs and CLI recovery never expose plaintext secrets, `credential_ciphertext`, or `credential_key_id` (**D7**). The client stores the secret in Windows DPAPI.
 - A revoked device cannot obtain or renew a lease.
 
-**`enforcement_targets`** stores the user's explicit Windows application allowlist:
+**`enforcement_targets`** stores the user's explicit Windows application allowlist (paired with immutable `enforcement_target_snapshots`):
 
-- `id`; `device_id` FK; stable executable/process identity; user-visible label; enabled flag; force-termination opt-in; created/updated UTC timestamps.
+- `id`; `device_id` FK; `target_key` (executable/process identity); `display_name`; `enabled` flag; `force_terminate` opt-in; created/updated UTC timestamps.
 - No window titles, browser URLs, document content, screenshots, keystrokes, messages, or other content fields are stored.
 - Websites and browser content are outside Milestone 3.
 
@@ -626,6 +626,6 @@ The current v0.1 schema has a unique partial index `uq_wallet_tx_entertainment_s
 See [ADR Index](../adr/README.md) (`ADR-002`, `ADR-003`, `ADR-004`, `ADR-006`, `ADR-008`, `ADR-010`, `ADR-011`, `ADR-012`, `ADR-013`).
 
 
-## Stage 3.3 Future Schema Addendum (Proposed; Not Implemented)
+## Stage 3.3 Future Schema Addendum (Contract Frozen; Not Implemented)
 
-The proposed Migration 0007 schema, command/event/recovery constraints, device enrollment and target snapshot tables, historical-row compatibility, and waiver accounting invariants are specified in [STAGE_3_3_DATABASE_ADDENDUM.md](STAGE_3_3_DATABASE_ADDENDUM.md). It supplements the accepted 0001–0006 schema and does not authorize migration implementation.
+The frozen Migration `0007_stage_3_3_agent_commands_and_recovery` schema, command/event/recovery constraints (`ck_lease_recovery_audits_action`, `ck_lease_recovery_audits_target_action`, `ck_lease_recovery_audits_action_target_consistency`), device enrollment and provenance (`replaces_device_id` / `replaced_device_id`), target snapshot tables, historical-row compatibility, and waiver accounting invariants are specified in [STAGE_3_3_DATABASE_ADDENDUM.md](STAGE_3_3_DATABASE_ADDENDUM.md). It supplements the accepted 0001–0006 schema and does not authorize migration implementation (PR B).

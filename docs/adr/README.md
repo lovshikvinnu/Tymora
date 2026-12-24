@@ -33,8 +33,8 @@ This directory contains immutable records of significant architectural decisions
 | [ADR-011](ADR-011-server-authoritative-entertainment-entitlements.md) | Server-Authoritative Entertainment Entitlements and Automatic Cutoff | 2026-12-20 | Accepted |
 | [ADR-012](ADR-012-explicit-extension-debt-accounting.md) | Explicit Entertainment Extensions and Separate Debt Accounting | 2026-12-20 | Accepted |
 | [ADR-013](ADR-013-windows-enforcement-agent.md) | Windows Enforcement Agent, Device Authentication, and Failure Boundaries | 2026-12-20 | Accepted |
-| [ADR-014](ADR-014-dashboard-controlled-session-transitions.md) | Dashboard-Controlled Entertainment Session Transitions | 2026-12-23 | Proposed (owner direction approved; protocol documented; awaiting independent review) |
-| [ADR-015](ADR-015-durable-command-delivery-and-idempotency.md) | Durable Agent Command Delivery and Idempotency | 2026-12-23 | Proposed |
-| [ADR-016](ADR-016-agent-request-authentication-and-replay-protection.md) | Agent Request Authentication and Replay Protection | 2026-12-23 | Proposed |
-| [ADR-017](ADR-017-unresolved-lease-and-command-recovery.md) | Unresolved Lease and Command Recovery | 2026-12-23 | Proposed |
-| [ADR-018](ADR-018-device-hmac-and-ed25519-lease-signing.md) | Device HMAC Credentials and Ed25519 Lease Signing | 2026-12-23 | Proposed |
+| [ADR-014](ADR-014-dashboard-controlled-session-transitions.md) | Dashboard-Controlled Entertainment Session Transitions | 2026-12-23 | Accepted (Stage 3.3 contract frozen; unimplemented) |
+| [ADR-015](ADR-015-durable-command-delivery-and-idempotency.md) | Durable Agent Command Delivery and Idempotency | 2026-12-23 | Accepted (Stage 3.3 contract frozen; unimplemented) |
+| [ADR-016](ADR-016-agent-request-authentication-and-replay-protection.md) | Agent Request Authentication and Replay Protection | 2026-12-23 | Accepted (Stage 3.3 contract frozen; unimplemented) |
+| [ADR-017](ADR-017-unresolved-lease-and-command-recovery.md) | Unresolved Lease and Command Recovery | 2026-12-23 | Accepted (Stage 3.3 contract frozen; unimplemented) |
+| [ADR-018](ADR-018-device-hmac-and-ed25519-lease-signing.md) | Device HMAC Credentials and Ed25519 Lease Signing | 2026-12-23 | Accepted (Stage 3.3 contract frozen; unimplemented) |

@@ -1,23 +1,26 @@
-# Database Design Addendum — Stage 3.3 Migration 0007 (Proposed)
+# Database Design Addendum — Stage 3.3 Migration 0007 (Contract Frozen; Not Implemented)
 
-This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not alter the accepted 0001–0006 migrations or existing wallet/debt invariants. Proposed migration name: `0007_stage_3_3_agent_commands_and_recovery`. Online-only SQLite migration; preflight historical rows, preserve data, verify critical indexes and run `PRAGMA foreign_key_check` before commit.
+This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not alter the accepted 0001–0006 migrations or existing wallet/debt invariants. Migration name: `0007_stage_3_3_agent_commands_and_recovery` (scheduled for PR B; not yet implemented). Online-only SQLite migration; preflight historical rows, preserve data, verify critical indexes and run `PRAGMA foreign_key_check` before commit.
 
 ## 1. Enrollment and device tables
 
 ### enforcement_enrollment_tokens
 - `id` UUID PK.
 - `token_verifier` CHAR(64) NOT NULL UNIQUE (SHA-256 verifier of a high-entropy one-time token).
-- `created_at`, `expires_at` NOT NULL; nullable `redeemed_at`, `redeemed_device_id` FK to enforcement_devices; `created_by` non-empty owner actor reference.
+- `replaces_device_id` UUID NULL FK to `enforcement_devices(id)` (**D4** provenance for re-enrollment; RESTRICT/NO ACTION).
+- `created_at`, `expires_at` NOT NULL; nullable `redeemed_at`, `redeemed_device_id` FK to `enforcement_devices`; `created_by` non-empty owner actor reference.
 - CHECK `expires_at > created_at`; redemption fields are both NULL or both non-NULL; a token is valid only while unexpired and not redeemed.
-- Redemption is rate-limited and consumed under BEGIN IMMEDIATE. Token plaintext is never persisted.
+- Redemption is rate-limited and consumed atomically under `BEGIN IMMEDIATE` (**D7**; no mandatory `Idempotency-Key`, never cached in `idempotency_records`). Token plaintext is never persisted.
+- Local read-only owner CLI token-status inspection reads `id` (`token_id`) and non-secret metadata including `redeemed_device_id` for lost-response recovery (**D7**); this is not a new HTTP endpoint.
 
 ### enforcement_devices
-- `id` UUID PK; `display_name` VARCHAR(120); `status` CHECK active/revoked.
-- `credential_ciphertext` BLOB NOT NULL; `credential_key_id` VARCHAR(64) NOT NULL; `credential_version` INTEGER CHECK >= 1.
+- `id` UUID PK; `display_name` VARCHAR(120) NOT NULL (trimmed 1–120 chars at enrollment); `status` CHECK active/revoked.
+- `credential_ciphertext` BLOB NOT NULL (AES-256-GCM); `credential_key_id` VARCHAR(64) NOT NULL; `credential_version` INTEGER CHECK >= 1.
+- `replaced_device_id` UUID NULL FK to `enforcement_devices(id)` (**D4**; `CHECK (replaced_device_id IS NULL OR replaced_device_id != id)`).
 - `created_at`, nullable `revoked_at`, nullable `last_seen_at`; nullable `revoke_reason` CHECK in (`decommission`, `compromise`); CHECK active implies revoked_at/revoke_reason NULL and revoked implies both NOT NULL.
 - `target_version` INTEGER NOT NULL CHECK >= 0; `target_hash` CHAR(64) NOT NULL for the current canonical target set.
-- Credential ciphertext is decryptable only through an OS-protected master key held outside SQLite. Never persist plaintext or a one-way verifier for an HMAC key that the backend must use to verify HMACs.
-- Credential replacement is owner-triggered revoke-and-re-enroll only. No `previous_credential_*` columns or overlap window exist. Revocation/re-enrollment is audited in append-only `device_credential_audits` (UUID PK, device FK, action enrollment/re-enrollment/revocation, credential_version, actor_reference, review_note where applicable, idempotency_key UNIQUE, created_at); one-time enrollment tokens are the only secret-delivery mechanism.
+- Credential ciphertext is encrypted with AES-256-GCM using an OS-protected master key held outside SQLite; the backend decrypts it internally in memory solely to verify authenticated agent HMAC requests. Never persist plaintext or a one-way verifier for an HMAC key that the backend must use to verify HMACs. Owner-facing APIs and CLI recovery operations never expose plaintext secrets, `credential_ciphertext`, or `credential_key_id` (**D7**).
+- Credential replacement is owner-triggered revoke-and-re-enroll only (**D4**): revoked device rows are never reactivated, and every re-enrollment creates a new `device_id`. No prior-credential grace columns or overlap window exist. Revocation/re-enrollment is audited in append-only `device_credential_audits` (UUID PK, device FK, nullable `replaced_device_id` FK preserving provenance, action enrollment/re-enrollment/revocation, `credential_version`, `actor_reference`, `review_note` where applicable, nullable `idempotency_key` UNIQUE — populated on owner revocation and `NULL` on initial enrollment per **D7**, `created_at`); one-time enrollment tokens are the only secret-delivery mechanism.
 
 ### enforcement_targets
 - `id` UUID PK; `device_id` FK; `target_key` VARCHAR(255); `display_name` VARCHAR(120); `enabled` BOOLEAN; `force_terminate` BOOLEAN NOT NULL DEFAULT 0; `created_at`, `updated_at`.
@@ -28,7 +31,7 @@ This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not
 
 - Add nullable `device_id` FK to `entertainment_sessions` and `entertainment_session_leases`. Add nullable `signing_key_id` VARCHAR(64) and `contract_version` INTEGER to `entertainment_session_leases`; new leases require both and historical rows may remain NULL. NULL device is retained for historical rows. New Stage 3.3 sessions require an active device; every new lease device must equal the session device.
 - Keep existing unique indexes `uq_entertainment_sessions_single_open`, `uq_entertainment_lease_single_unsettled`, lease sequence uniqueness, reservation/report checks, and wallet transaction invariants unchanged.
-- Historical paused sessions with NULL device remain readable but cannot resume until owner-authorized rebind. Active legacy sessions with NULL device fail startup integrity validation and require owner recovery. A revoked but correctly bound device is not a startup integrity error; a decommissioned device may submit only its exact pre-revocation final report, while a compromised device is hard-blocked and requires owner waiver for unresolved leases. No automatic device assignment.
+- Historical paused sessions with NULL device remain readable and require an explicit `device_id` when resumed via `POST /api/v1/entertainment-sessions/{session_id}/resume` (**D1**; binding and resume execute atomically inside `BEGIN IMMEDIATE`). Active legacy sessions with NULL device fail startup integrity validation and require owner recovery. A revoked but correctly bound device is not a startup integrity error; a decommissioned device may submit only its exact pre-revocation final report, while a compromised device is hard-blocked and requires owner waiver for unresolved leases. No automatic device assignment.
 
 ## 3. session_commands
 
@@ -57,7 +60,11 @@ Constraints/indexes:
 - UNIQUE `(command_id, event_sequence)`; index `(command_id, occurred_at)`. No update/delete APIs; no cascade.
 
 ### lease_recovery_audits
-- `id` UUID PK; session, lease, device FKs NOT NULL; nullable command FK; `action` CHECK evidence_reconciled/owner_waiver; `entitlement_type`; `previous_lease_status`; `final_lease_status`; `review_note` VARCHAR(1000) NOT NULL CHECK trimmed length 1..1000; `actor_reference` NOT NULL; `idempotency_key` VARCHAR(64) NOT NULL UNIQUE; `resolved_at`, `created_at`.
+- `id` UUID PK; session, lease, device FKs NOT NULL; nullable command FK; `action` NOT NULL; nullable `target_action`; `entitlement_type`; `previous_lease_status`; `final_lease_status`; `review_note` VARCHAR(1000) NOT NULL CHECK trimmed length 1..1000; `actor_reference` NOT NULL; `idempotency_key` VARCHAR(64) NOT NULL UNIQUE; `resolved_at`, `created_at`.
+- Required **D3** CHECK constraints:
+  - `ck_lease_recovery_audits_action`: `action IN ('evidence_reconciled', 'owner_waiver')`.
+  - `ck_lease_recovery_audits_target_action`: `target_action IS NULL OR target_action IN ('pause', 'stop')`.
+  - `ck_lease_recovery_audits_action_target_consistency`: `(action = 'owner_waiver' AND target_action IN ('pause', 'stop')) OR (action = 'evidence_reconciled' AND target_action IS NULL)`.
 - Append-only; no cascade; indexes by lease and session. One successful waiver/reconciliation per lease.
 
 ### device_request_nonces
