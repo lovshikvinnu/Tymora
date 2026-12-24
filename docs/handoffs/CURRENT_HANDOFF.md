@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-24  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.3 PR C (T2 + T3 — Enrollment and Cryptographic Security)**  
-**Latest Merged `main` Commit:** `a230614c2a5f0b641a83a3c10d50889c1db126a8a7b774f28e96adbb04088252` (`PR #22` Stage 3.3 T1 database foundation & Migration `0007` merge; prior `PR #21` contract freeze at `e7026ddd`)  
-**Active Implementation Branch:** `feat/m3-stage-3-3-pr-c-enrollment-crypto-security` — Stage 3.3 PR C (T2 + T3: enrollment, CLI, `GET /api/v1/devices`, device revoke, RFC 8785 JCS, AES-256-GCM, Ed25519/certs/revocations, DPAPI/POSIX key custody, HMAC-SHA256 auth + pre-handler nonce commit, route-class isolation).  
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), PR A (`PR #21`), and PR B (`PR #22`) are merged into `main`. **PR C (T2 + T3) is authorized and implemented pending review/merge. PR D–H, Stage 3.4 (Windows Enforcement Agent), and Stage 3.5 (Dashboard) remain gated and are not authorized.** No GitHub Actions CI is configured; all reported tests ran locally.
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.3 PR D (T4 — Targets and Session Lifecycle)**  
+**Latest Merged `main` Commit:** `b0cb31d95f589deb58776f8899638e90cc6ffa9074727239a14eeb5275756945` (`PR #23` Stage 3.3 T2/T3 enrollment and cryptographic security merge; prior `PR #22` T1 database foundation at `a230614`)  
+**Active Implementation Branch:** `feat/m3-stage-3-3-pr-d-targets-session-lifecycle` — Stage 3.3 PR D (T4: `GET/PUT /api/v1/devices/{device_id}/targets`, canonical RFC 8785 JCS target snapshots, `POST /api/v1/entertainment-sessions`, read-only list/current/detail, and D1 `POST /api/v1/entertainment-sessions/{session_id}/resume`).  
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), PR A (`PR #21`), PR B (`PR #22`), and PR C (`PR #23`) are merged into `main`. **PR D (T4) is authorized and implemented pending review/merge. PR E–H, Stage 3.4 (Windows Enforcement Agent), and Stage 3.5 (Dashboard) remain gated and are not authorized.** No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
@@ -27,7 +27,13 @@
 
 ---
 
-## 2. PR C T2 + T3 Verification Snapshot (`2026-12-24`, Local)
+## 2. PR D T4 Verification Snapshot (`2026-12-24`, Local)
+
+- **Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
+- **Backend regression:** Single-process `pytest -q` passed **`390 passed, 0 failed`** (`532 warnings`, `109.82s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #22.
+- **Migration & dependencies:** No new migration (reuses Migration `0007` verbatim). Alembic `upgrade head -> check -> downgrade -1 -> upgrade head -> check` exited `0` (`No new upgrade operations detected.`), `PRAGMA foreign_key_check == []`, `python -m pip check` clean (`exit 0`).
+
+### Previous PR C T2 + T3 Verification Snapshot (`2026-12-24`, Local)
 
 - **Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
 - **Backend regression:** Single-process `pytest -q` passed **`371 passed, 0 failed`** (`494 warnings`, `98.28s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #21, for exact commands and details.
@@ -64,13 +70,12 @@
 
 ## 4. Current Authorized Gate
 
-1. **Completed:** Stage 3.2 T6 closeout (`PR #19`), Stage 3.3 architecture baseline (`PR #20`), PR A contract freeze (`PR #21`, `e7026ddd`), and PR B T1 database foundation (`PR #22`, `a230614`).
-2. **Active (PR C):** T2 + T3 — Enrollment and cryptographic security (`POST /api/v1/agent/enrollments`, `GET /api/v1/devices`, `POST /api/v1/devices/{device_id}/revoke`, local owner CLI, RFC 8785 JCS, AES-256-GCM, Ed25519 certs/revocations, DPAPI/POSIX key custody, HMAC-SHA256 auth + pre-handler nonce commit, route-class isolation).
+1. **Completed:** Stage 3.2 T6 closeout (`PR #19`), Stage 3.3 architecture baseline (`PR #20`), PR A (`PR #21`, `e7026ddd`), PR B (`PR #22`, `a230614`), and PR C (`PR #23`, `b0cb31d`).
+2. **Active (PR D):** T4 — Enforcement targets, canonical RFC 8785 JCS snapshots, entertainment session creation, read-only list/current/detail, and D1 session resume.
 3. **Planned Delivery Sequence (separately gated; not authorized yet):**
-   - **PR D:** T4 — Targets and session lifecycle
    - **PR E:** T5 — Sequential lease engine
    - **PR F:** T6 — Durable Pause/Stop commands
    - **PR G:** T7 — Recovery and reconciler
    - **PR H:** T8 — Integration and release gate
-4. **Authorization:** PR C (T2 + T3) is authorized. This does **not** authorize PR D–H or any later Stage 3.3/3.4/3.5 work.
+4. **Authorization:** PR D (T4) is authorized. This does **not** authorize PR E–H or any later Stage 3.3/3.4/3.5 work.
 5. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.

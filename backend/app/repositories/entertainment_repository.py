@@ -1,0 +1,159 @@
+"""Repository operations for entertainment sessions, segments, leases, and command summaries.
+
+All functions flush only; services own BEGIN IMMEDIATE transaction boundaries.
+"""
+
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.models.enforcement import SessionCommand
+from app.models.entertainment import (
+    EntertainmentSession,
+    EntertainmentSessionLease,
+    EntertainmentSessionSegment,
+)
+
+OPEN_ENTERTAINMENT_STATUSES = ("active", "paused")
+UNRESOLVED_COMMAND_STATUSES = ("pending", "acknowledged", "recovery_required")
+
+
+def get_session_by_id(
+    session: Session, entertainment_session_id: UUID
+) -> EntertainmentSession | None:
+    return session.get(EntertainmentSession, entertainment_session_id)
+
+
+def get_session_detail_by_id(
+    session: Session, entertainment_session_id: UUID
+) -> EntertainmentSession | None:
+    stmt = (
+        select(EntertainmentSession)
+        .where(EntertainmentSession.id == entertainment_session_id)
+        .options(
+            selectinload(EntertainmentSession.segments),
+            selectinload(EntertainmentSession.leases),
+        )
+        .execution_options(populate_existing=True)
+    )
+    return session.execute(stmt).scalars().one_or_none()
+
+
+def get_current_open_session(session: Session) -> EntertainmentSession | None:
+    stmt = (
+        select(EntertainmentSession)
+        .where(EntertainmentSession.status.in_(OPEN_ENTERTAINMENT_STATUSES))
+        .options(
+            selectinload(EntertainmentSession.segments),
+            selectinload(EntertainmentSession.leases),
+        )
+        .order_by(EntertainmentSession.started_at.desc(), EntertainmentSession.id.desc())
+        .limit(1)
+    )
+    return session.execute(stmt).scalars().one_or_none()
+
+
+def list_sessions(
+    session: Session,
+    *,
+    status: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> list[EntertainmentSession]:
+    """List entertainment sessions ordered newest first with deterministic ID tie-break."""
+    stmt = select(EntertainmentSession)
+    if status is not None:
+        stmt = stmt.where(EntertainmentSession.status == status)
+    stmt = (
+        stmt.order_by(EntertainmentSession.started_at.desc(), EntertainmentSession.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return list(session.execute(stmt).scalars().all())
+
+
+def count_sessions(
+    session: Session,
+    *,
+    status: str | None = None,
+) -> int:
+    stmt = select(func.count(EntertainmentSession.id))
+    if status is not None:
+        stmt = stmt.where(EntertainmentSession.status == status)
+    return int(session.execute(stmt).scalar_one())
+
+
+def create_session(
+    session: Session, entertainment_session: EntertainmentSession
+) -> EntertainmentSession:
+    session.add(entertainment_session)
+    session.flush()
+    return entertainment_session
+
+
+def create_segment(
+    session: Session, segment: EntertainmentSessionSegment
+) -> EntertainmentSessionSegment:
+    session.add(segment)
+    session.flush()
+    return segment
+
+
+def list_open_segments(
+    session: Session, entertainment_session_id: UUID
+) -> list[EntertainmentSessionSegment]:
+    stmt = (
+        select(EntertainmentSessionSegment)
+        .where(
+            EntertainmentSessionSegment.entertainment_session_id == entertainment_session_id,
+            EntertainmentSessionSegment.ended_at.is_(None),
+        )
+        .order_by(EntertainmentSessionSegment.segment_index.asc())
+    )
+    return list(session.execute(stmt).scalars().all())
+
+
+def get_max_segment_index(session: Session, entertainment_session_id: UUID) -> int:
+    stmt = select(func.max(EntertainmentSessionSegment.segment_index)).where(
+        EntertainmentSessionSegment.entertainment_session_id == entertainment_session_id
+    )
+    val = session.execute(stmt).scalar_one_or_none()
+    return int(val) if val is not None else 0
+
+
+def get_unresolved_command_for_session(
+    session: Session, entertainment_session_id: UUID
+) -> SessionCommand | None:
+    stmt = (
+        select(SessionCommand)
+        .where(
+            SessionCommand.entertainment_session_id == entertainment_session_id,
+            SessionCommand.status.in_(UNRESOLVED_COMMAND_STATUSES),
+        )
+        .order_by(SessionCommand.sequence_number.desc())
+        .limit(1)
+    )
+    return session.execute(stmt).scalars().one_or_none()
+
+
+def list_commands_for_session(
+    session: Session, entertainment_session_id: UUID
+) -> list[SessionCommand]:
+    stmt = (
+        select(SessionCommand)
+        .where(SessionCommand.entertainment_session_id == entertainment_session_id)
+        .order_by(SessionCommand.sequence_number.asc())
+    )
+    return list(session.execute(stmt).scalars().all())
+
+
+def list_leases_for_session(
+    session: Session, entertainment_session_id: UUID
+) -> list[EntertainmentSessionLease]:
+    stmt = (
+        select(EntertainmentSessionLease)
+        .where(EntertainmentSessionLease.entertainment_session_id == entertainment_session_id)
+        .order_by(EntertainmentSessionLease.sequence_number.asc())
+    )
+    return list(session.execute(stmt).scalars().all())

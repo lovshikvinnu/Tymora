@@ -14,6 +14,8 @@ from app.models.enforcement import (
     DeviceRequestNonce,
     EnforcementDevice,
     EnforcementEnrollmentToken,
+    EnforcementTarget,
+    EnforcementTargetSnapshot,
 )
 
 
@@ -78,3 +80,43 @@ def prune_expired_nonces(session: Session, *, now_utc: datetime) -> int:
         delete(DeviceRequestNonce).where(DeviceRequestNonce.expires_at <= now_utc)
     )
     return int(result.rowcount or 0)
+
+
+def list_targets_for_device(session: Session, device_id: UUID) -> list[EnforcementTarget]:
+    """Return all configured targets for a device ordered deterministically by target_key ASC."""
+    stmt = (
+        select(EnforcementTarget)
+        .where(EnforcementTarget.device_id == device_id)
+        .order_by(EnforcementTarget.target_key.asc(), EnforcementTarget.id.asc())
+    )
+    return list(session.execute(stmt).scalars().all())
+
+
+def create_target(session: Session, target: EnforcementTarget) -> EnforcementTarget:
+    session.add(target)
+    session.flush()
+    return target
+
+
+def delete_target(session: Session, target: EnforcementTarget) -> None:
+    session.delete(target)
+    session.flush()
+
+
+def create_target_snapshot(
+    session: Session, snapshot: EnforcementTargetSnapshot
+) -> EnforcementTargetSnapshot:
+    session.add(snapshot)
+    session.flush()
+    return snapshot
+
+
+def list_target_snapshots_for_device(
+    session: Session, device_id: UUID
+) -> list[EnforcementTargetSnapshot]:
+    stmt = (
+        select(EnforcementTargetSnapshot)
+        .where(EnforcementTargetSnapshot.device_id == device_id)
+        .order_by(EnforcementTargetSnapshot.version.asc())
+    )
+    return list(session.execute(stmt).scalars().all())

@@ -514,3 +514,25 @@
   - Alembic lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) exited `0` (`ALEMBIC_EXITS=0,0,0,0,0`); every `alembic check` reported `No new upgrade operations detected.`
 - **Legacy test fixes:** Fixed `test_focus_debt_settlement.py` (`app_env="test"` → `env="test"`) and `test_wallet_fifo_reservations.py` (added missing `env="test"`) after D6 fail-closed startup caught both silently defaulting to `env="development"`. Updated `test_debt_api.py` route-boundary check to permit `/api/v1/agent/enrollments` only (still rejecting all PR D–H routes).
 - **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.
+
+## Run #22 — Milestone 3 Stage 3.3 PR D T4 Targets & Session Lifecycle (`2026-12-24`, Local)
+
+- **Branch:** `feat/m3-stage-3-3-pr-d-targets-session-lifecycle` (based on post-PR-C `main` commit `b0cb31d95f589deb58776f8899638e90cc6ffa9074727239a14eeb5275756945`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). No new migration or dependency added. No GitHub Actions CI is configured.
+- **Commands Executed (from `backend/`):**
+  ```powershell
+  ..\.venv\Scripts\python.exe -m pip check
+  ..\.venv\Scripts\pytest.exe -q
+  $env:TYMORA_DATABASE_URL = "sqlite:///.../pr_d_migration_check.db"
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe downgrade -1
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ```
+- **Outcome:**
+  - `python -m pip check` → `No broken requirements found.` (`exit 0`).
+  - Single-process `pytest -q` → **`390 passed, 0 failed`** (`532 warnings`, `109.82s`, `exit 0`). Includes `14` new target/snapshot tests (`test_targets.py`) and `5` new entertainment session/D1 resume tests (`test_entertainment_sessions.py`).
+  - Alembic lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + FK/pragma script exited `0` (`ALEMBIC_EXITS=0,0,0,0,0,FK=0`), `No new upgrade operations detected.`, `PRAGMA foreign_key_check == []`, `foreign_keys=1`, `journal_mode=wal`, `busy_timeout=5000`.
+- **Route boundary update:** Updated `test_debt_api.py` route-boundary assertion to allow the exact PR C + PR D routes while still asserting zero `entertainment-policy`, `/pause`, `/stop`, `/recovery/waive`, or other `/agent/*` routes exist.
+- **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.
