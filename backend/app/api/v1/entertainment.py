@@ -1,17 +1,17 @@
-"""Owner/browser entertainment session lifecycle endpoints (Stage 3.3 PR D — T4).
+"""Owner/browser entertainment session lifecycle endpoints (Stage 3.3 PR D + PR F).
 
-Implements start, list, current, detail, and resume (D1) only.
-Pause/Stop command endpoints belong to PR F (T6); lease engine belongs to PR E (T5);
-recovery waiver belongs to PR G (T7).
+Implements start, list, current, detail, resume (D1), and durable Pause/Stop commands.
+Recovery waiver belongs to PR G (T7).
 """
 
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, Header, Query, status
+from fastapi import APIRouter, Body, Depends, Header, Query, Response, status
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database.dependencies import get_db_engine, get_session_factory
+from app.schemas.commands import OwnerCommandResponse
 from app.schemas.entertainment import (
     CurrentEntertainmentSessionResponse,
     EntertainmentSessionDetailResponse,
@@ -19,7 +19,7 @@ from app.schemas.entertainment import (
     EntertainmentSessionResumeRequest,
     EntertainmentSessionStartRequest,
 )
-from app.services import entertainment_service
+from app.services import command_service, entertainment_service, idempotency_service
 
 router = APIRouter(prefix="/entertainment-sessions", tags=["entertainment"])
 
@@ -94,3 +94,55 @@ def resume_entertainment_session(
         session_id=session_id,
         device_id=device_id,
     )
+
+
+@router.post(
+    "/{session_id}/pause",
+    response_model=OwnerCommandResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def pause_entertainment_session(
+    session_id: str,
+    response: Response,
+    engine: Annotated[Engine, Depends(get_db_engine)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> OwnerCommandResponse:
+    """Request a durable Pause command (HTTP 202 pending agent completion)."""
+    if idempotency_key is None:
+        raise idempotency_service.InvalidIdempotencyKeyError(
+            "Idempotency-Key header is required."
+        )
+    result, http_status = command_service.request_session_command(
+        engine,
+        session_id=session_id,
+        command_type="pause",
+        idempotency_key=idempotency_key,
+    )
+    response.status_code = http_status
+    return result
+
+
+@router.post(
+    "/{session_id}/stop",
+    response_model=OwnerCommandResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def stop_entertainment_session(
+    session_id: str,
+    response: Response,
+    engine: Annotated[Engine, Depends(get_db_engine)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> OwnerCommandResponse:
+    """Request a durable Stop command (HTTP 202 active; HTTP 200 clean already-paused)."""
+    if idempotency_key is None:
+        raise idempotency_service.InvalidIdempotencyKeyError(
+            "Idempotency-Key header is required."
+        )
+    result, http_status = command_service.request_session_command(
+        engine,
+        session_id=session_id,
+        command_type="stop",
+        idempotency_key=idempotency_key,
+    )
+    response.status_code = http_status
+    return result

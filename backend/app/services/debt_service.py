@@ -29,7 +29,7 @@ from app.models.debt import (
     ExtensionAuthorization,
 )
 from app.models.entertainment import EntertainmentLeaseReport, EntertainmentSessionLease
-from app.repositories import debt_repository, wallet_repository
+from app.repositories import debt_repository, entertainment_repository, wallet_repository
 from app.services import (
     entertainment_policy_service,
     idempotency_service,
@@ -827,6 +827,20 @@ def confirm_extension_request_in_tx(
             details={
                 "entertainment_session_id": str(ent_session.id),
                 "status": ent_session.status,
+            },
+        )
+
+    unresolved_cmd = entertainment_repository.get_unresolved_command_for_session(
+        session, ent_session.id
+    )
+    if unresolved_cmd is not None and unresolved_cmd.command_type == "stop":
+        raise ConflictError(
+            code="INVALID_STATE_TRANSITION",
+            message="Cannot confirm extension while a Stop command is unresolved.",
+            details={
+                "entertainment_session_id": str(ent_session.id),
+                "command_id": str(unresolved_cmd.id),
+                "command_status": unresolved_cmd.status,
             },
         )
 

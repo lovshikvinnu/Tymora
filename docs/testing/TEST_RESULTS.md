@@ -558,3 +558,25 @@
   - Alembic lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + FK/pragma script exited `0` (`ALEMBIC_EXITS=0,0,0,0,0,FK=0`), `No new upgrade operations detected.`, `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `fk_check=[]`, `table_count=29`.
 - **Route boundary update:** Updated `test_debt_api.py` route-boundary assertion to allow the exact PR C + PR D + PR E routes (`/api/v1/agent/enrollments`, `/api/v1/agent/state`, `/api/v1/agent/leases/renew`, `/api/v1/agent/leases/{lease_id}/report`) while still asserting zero PR F–H routes exist.
 - **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.
+
+## Run #24 — Milestone 3 Stage 3.3 PR F T6 Durable Pause/Stop Commands (`2026-12-24`, Local)
+
+- **Branch:** `feat/m3-stage-3-3-pr-f-durable-pause-stop` (based on post-PR-E `main` commit `09c2c85e6663892d79cf349fbf7b9dceafdcc1ecd9998c4007f11355739286df`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). No new migration or dependency added. No GitHub Actions CI is configured.
+- **Commands Executed (from `backend/`):**
+  ```powershell
+  ..\.venv\Scripts\python.exe -m pip check
+  ..\.venv\Scripts\pytest.exe -q
+  $env:TYMORA_DATABASE_URL = "sqlite:///.../pr_f_migration_check.db"
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe downgrade -1
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ```
+- **Outcome (updated after PR #26 revoked-device command-creation fix):**
+  - `python -m pip check` → `No broken requirements found.` (`exit 0`).
+  - Single-process `pytest -q` → **`424 passed, 0 failed`** (`598 warnings`, `139.16s`, `exit 0`). Includes `9` T6 command tests in `test_session_commands.py` (original `7` plus `2` parametrized `decommission`/`compromise` tests verifying new Pause/Stop commands and supersession attempts on revoked devices return `403 DEVICE_REVOKED` with zero DB mutations while valid same-key retries of existing pre-revocation commands continue to replay cleanly).
+  - Alembic lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + FK/pragma script exited `0` (`ALEMBIC_EXITS=0,0,0,0,0,FK=0`), `No new upgrade operations detected.`, `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `fk_check=[]`, `table_count=29`.
+- **Route boundary updates:** Updated `test_debt_api.py` to allow the exact PR C–F routes and `test_entertainment_sessions.py` to verify `/pause` and `/stop` return `422` without `Idempotency-Key` while PR G's `/recovery/waive` remains `404`.
+- **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.

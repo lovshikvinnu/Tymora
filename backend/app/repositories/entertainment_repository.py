@@ -8,7 +8,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models.enforcement import SessionCommand
+from app.models.enforcement import SessionCommand, SessionCommandEvent
 from app.models.entertainment import (
     EntertainmentSession,
     EntertainmentSessionLease,
@@ -182,3 +182,94 @@ def get_unresolved_command_for_lease(
         .limit(1)
     )
     return session.execute(stmt).scalars().one_or_none()
+
+
+def create_command(session: Session, command: SessionCommand) -> SessionCommand:
+    session.add(command)
+    session.flush()
+    return command
+
+
+def get_command_by_id(session: Session, command_id: UUID) -> SessionCommand | None:
+    return session.get(SessionCommand, command_id)
+
+
+def get_command_by_session_and_idempotency_key(
+    session: Session, entertainment_session_id: UUID, idempotency_key: str
+) -> SessionCommand | None:
+    stmt = select(SessionCommand).where(
+        SessionCommand.entertainment_session_id == entertainment_session_id,
+        SessionCommand.idempotency_key == idempotency_key,
+    )
+    return session.execute(stmt).scalars().one_or_none()
+
+
+def get_max_command_sequence_number(
+    session: Session, entertainment_session_id: UUID
+) -> int:
+    stmt = select(func.max(SessionCommand.sequence_number)).where(
+        SessionCommand.entertainment_session_id == entertainment_session_id
+    )
+    val = session.execute(stmt).scalar_one_or_none()
+    return int(val) if val is not None else 0
+
+
+def get_next_unresolved_command_for_device(
+    session: Session, device_id: UUID
+) -> SessionCommand | None:
+    """Return the oldest eligible unresolved command bound to device_id (read-only)."""
+    stmt = (
+        select(SessionCommand)
+        .where(
+            SessionCommand.device_id == device_id,
+            SessionCommand.status.in_(UNRESOLVED_COMMAND_STATUSES),
+        )
+        .order_by(
+            SessionCommand.created_at.asc(),
+            SessionCommand.sequence_number.asc(),
+            SessionCommand.id.asc(),
+        )
+        .limit(1)
+    )
+    return session.execute(stmt).scalars().one_or_none()
+
+
+def create_command_event(
+    session: Session, event: SessionCommandEvent
+) -> SessionCommandEvent:
+    session.add(event)
+    session.flush()
+    return event
+
+
+def get_max_command_event_sequence(session: Session, command_id: UUID) -> int:
+    stmt = select(func.max(SessionCommandEvent.event_sequence)).where(
+        SessionCommandEvent.command_id == command_id
+    )
+    val = session.execute(stmt).scalar_one_or_none()
+    return int(val) if val is not None else 0
+
+
+def list_command_events(
+    session: Session, command_id: UUID
+) -> list[SessionCommandEvent]:
+    stmt = (
+        select(SessionCommandEvent)
+        .where(SessionCommandEvent.command_id == command_id)
+        .order_by(SessionCommandEvent.event_sequence.asc())
+    )
+    return list(session.execute(stmt).scalars().all())
+
+
+def list_closed_segments(
+    session: Session, entertainment_session_id: UUID
+) -> list[EntertainmentSessionSegment]:
+    stmt = (
+        select(EntertainmentSessionSegment)
+        .where(
+            EntertainmentSessionSegment.entertainment_session_id == entertainment_session_id,
+            EntertainmentSessionSegment.ended_at.is_not(None),
+        )
+        .order_by(EntertainmentSessionSegment.segment_index.asc())
+    )
+    return list(session.execute(stmt).scalars().all())

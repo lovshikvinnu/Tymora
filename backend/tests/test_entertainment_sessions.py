@@ -292,17 +292,25 @@ class TestEntertainmentSessionCreationAndReads:
             assert dup.status_code == 409
             assert dup.json()["error"]["code"] == "ACTIVE_ENTERTAINMENT_SESSION_EXISTS"
 
-            # Pause/Stop command routes MUST NOT exist in PR D
+            # Pause/Stop command routes exist as of PR F and require Idempotency-Key (422 when missing).
             assert (
                 client.post(
                     f"/api/v1/entertainment-sessions/{ent_id}/pause",
                     headers=BROWSER_MUT_HEADERS,
                 ).status_code
-                == 404
+                == 422
             )
             assert (
                 client.post(
                     f"/api/v1/entertainment-sessions/{ent_id}/stop",
+                    headers=BROWSER_MUT_HEADERS,
+                ).status_code
+                == 422
+            )
+            # PR G recovery waiver route MUST NOT exist yet.
+            assert (
+                client.post(
+                    f"/api/v1/entertainment-sessions/{ent_id}/recovery/waive",
                     headers=BROWSER_MUT_HEADERS,
                 ).status_code
                 == 404

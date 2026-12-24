@@ -4,6 +4,26 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 3 Stage 3.3 PR F (T6) — Durable Pause/Stop Commands (2026-12-24)
+
+- **Branch / Baseline:** `feat/m3-stage-3-3-pr-f-durable-pause-stop` (from merged `main` at `09c2c85e6663892d79cf349fbf7b9dceafdcc1ecd9998c4007f11355739286df`, `PR #25` T5 sequential lease engine merge).
+- **What Was Implemented (T6 Only, Zero New Migrations/Dependencies):**
+  - `backend/app/schemas/commands.py`: Strict Pydantic v2 schemas (`extra="forbid"`, `StrictInt` rejecting booleans, literal `enforcement_stopped: true`).
+  - `backend/app/services/command_service.py`: Owner Pause/Stop command creation (`HTTP 202`, session stays `active` preserving ADR-010, permanent per-session idempotency + `superseded` replay, Pause-to-Stop escalation, Stop cannot be superseded, clean already-paused synchronous Stop `HTTP 200`), read-only at-least-once agent polling (`10s` ack / `30s` completion deadlines, `0.5/1/2/4/5s` retry backoff constants), idempotent acknowledgement, single-transaction atomic completion (implicit ack when unacknowledged, authoritative wallet/debt settlement, open-segment closure using accepted usage only, Pause preserves extension auth / Stop releases via `debt_service.release_extension_authorization_in_tx()`, append-only `session_command_events`, decommission pre-revocation final-report checks).
+  - `backend/app/core/agent_auth.py`: Added `require_authenticated_device_for_final_report` (`allow_decommissioned_final_report=True`) used exclusively by `POST /api/v1/agent/commands/{command_id}/complete` while keeping `compromise` hard-blocked.
+  - `backend/app/api/v1/agent_commands.py`, `backend/app/api/v1/entertainment.py`, `backend/app/api/v1/router.py`: Registered `POST /api/v1/entertainment-sessions/{session_id}/pause`, `POST /api/v1/entertainment-sessions/{session_id}/stop`, `GET /api/v1/agent/commands/next`, `POST /api/v1/agent/commands/{command_id}/ack`, and `POST /api/v1/agent/commands/{command_id}/complete`.
+  - `backend/app/repositories/entertainment_repository.py`: Added command sequence, idempotency-key, device-poll, event sequence, and closed-segment helpers.
+  - `backend/app/services/debt_service.py`: Rejects extension confirmation while an unresolved `stop` command exists.
+  - `backend/tests/test_session_commands.py` (`7` tests): Owner commands, idempotency, supersession, ADR-010 exclusion, clean paused Stop `200`, read-only polling, device isolation, nonce replay, idempotent/stale ack, zero-lease/wallet-zero/extension completion, Pause preserve vs Stop release, rollback on post-settlement failure, decommission vs compromise revocation, and concurrent Pause/Stop + Stop-vs-renewal serialization.
+  - Updated `test_debt_api.py` and `test_entertainment_sessions.py` route-boundary assertions (PR G `/recovery/waive` remains `404`).
+- **Tests & Checks Executed (Local, Python `3.12.13`, no GitHub Actions CI):**
+  - `pytest -q` → **`422 passed, 0 failed`** (`594 warnings`, `137.98s`, `exit 0`).
+  - `pip check` → `No broken requirements found.` (`exit 0`).
+  - Temp-DB Alembic lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + SQLite checks → `ALEMBIC_EXITS=0,0,0,0,0,FK=0`, `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `fk_check=[]`, `table_count=29`.
+- **Deferred / Not Implemented:** PR G (recovery waiver API & periodic background deadline reconciler), PR H (integration/release gate), Stage 3.4 (Windows enforcement agent), and Stage 3.5 (dashboard).
+
+---
+
 ## Milestone 3 Stage 3.2 — Debt Accounting, Explicit Extensions & Focus Reward Settlement (`T1`–`T6`) (2026-12-22)
 
 - **Delivered PR History (`T1`–`T5` Merged into `main` up to `7b3a471`):**
