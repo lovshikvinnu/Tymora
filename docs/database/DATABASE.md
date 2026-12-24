@@ -626,6 +626,6 @@ The current v0.1 schema has a unique partial index `uq_wallet_tx_entertainment_s
 See [ADR Index](../adr/README.md) (`ADR-002`, `ADR-003`, `ADR-004`, `ADR-006`, `ADR-008`, `ADR-010`, `ADR-011`, `ADR-012`, `ADR-013`).
 
 
-## Stage 3.3 Future Schema Addendum (Contract Frozen; Not Implemented)
+## Stage 3.3 Schema Addendum (Migration 0007 Implemented in PR B, Pending Merge; Runtime Unimplemented)
 
-The frozen Migration `0007_stage_3_3_agent_commands_and_recovery` schema, command/event/recovery constraints (`ck_lease_recovery_audits_action`, `ck_lease_recovery_audits_target_action`, `ck_lease_recovery_audits_action_target_consistency`), device enrollment and provenance (`replaces_device_id` / `replaced_device_id`), target snapshot tables, historical-row compatibility, and waiver accounting invariants are specified in [STAGE_3_3_DATABASE_ADDENDUM.md](STAGE_3_3_DATABASE_ADDENDUM.md). It supplements the accepted 0001–0006 schema and does not authorize migration implementation (PR B).
+The Migration `0007_stage_3_3_agent_commands_and_recovery` schema, command/event/recovery constraints (`ck_lease_recovery_audits_action`, `ck_lease_recovery_audits_target_action`, `ck_lease_recovery_audits_action_target_consistency`), lowercase 64-char hex SHA-256 CHECK constraints, device enrollment and provenance (`replaces_device_id` / `replaced_device_id`), target snapshot tables, historical-row compatibility, entity-existence FK boundary, and waiver accounting invariants are specified in [STAGE_3_3_DATABASE_ADDENDUM.md](STAGE_3_3_DATABASE_ADDENDUM.md). PR B (T1) implements the database foundation and ORM models (pending merge); runtime services, APIs, and enforcement stages (PR C–H) remain unimplemented and separately gated.

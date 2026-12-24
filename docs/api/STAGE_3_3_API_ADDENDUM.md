@@ -1,6 +1,6 @@
-# API Specification Addendum — Stage 3.3 (Contract Frozen; Not Implemented)
+# API Specification Addendum — Stage 3.3 (Contract Frozen; API Routes Not Implemented)
 
-This document is the Stage 3.3 future-route addendum to [API_SPEC.md](API_SPEC.md). It does not change implemented Stage 3.1/3.2 endpoints. It reconciles the Stage 3.3 contract with the existing canonical route names in API_SPEC §5 and incorporates approved owner decisions **D1–D7**. Documentation contract freeze only (PR A); PR B–H are unimplemented and separately gated.
+This document is the Stage 3.3 future-route addendum to [API_SPEC.md](API_SPEC.md). It does not change implemented Stage 3.1/3.2 endpoints. It reconciles the Stage 3.3 contract with the existing canonical route names in API_SPEC §5 and incorporates approved owner decisions **D1–D7**. The T1 database foundation (`Migration 0007` and ORM models) is implemented in **PR B** (pending merge); **all Stage 3.3 API routes and runtime services (PR C–H) remain unimplemented and separately gated**.
 
 ## Authorization classes
 

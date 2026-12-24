@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-24  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.3 PR A (T0 — Documentation Contract Freeze)**  
-**Latest Merged `main` Commit:** `11798bcb86a41d01ef74d6aa660f93eba13e86b64ae5f6ac51da51a563c291a5` (`PR #20` Stage 3.3 architecture baseline merge; prior `PR #19` Stage 3.2 T6 closeout at `be07da535c1bbc86fed33269e0a13da887d94818367cc078676145546a7170ff`)  
-**Active Documentation Branch:** `docs/m3-stage-3-3-pr-a-contract-freeze` — Stage 3.3 PR A documentation-only contract freeze (**D1–D7**, `GET /api/v1/devices`, exact LF-terminated domain separators, accepted `ADR-014`–`ADR-018`).  
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Milestone 3 Stage 0 (`PR #11`), Milestone 3 Stage 3.1 (`PR #12`), Milestone 3 Stage 3.2 (`PRs #14`–`#19`), and Stage 3.3 architecture baseline (`PR #20` @ `11798bc`) are merged into `main`. **PR A authorizes documentation contract freeze only.** **PR B–H** (Stage 3.3 implementation), **Stage 3.4 (Windows Enforcement Agent)**, and **Stage 3.5 (Dashboard)** remain **unimplemented** and are **not authorized**. No GitHub Actions CI is configured; all reported tests ran locally.
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.3 PR B (T1 — Database Foundation + Migration 0007)**
+**Latest Merged `main` Commit:** `e7026ddd73737387709840d71d0e27d47fa356dc125ca0c7ccba49c8bd25a91e` (`PR #21` Stage 3.3 PR A contract freeze merge; prior `PR #20` architecture baseline)
+**Active Implementation Branch:** `feat/m3-stage-3-3-pr-b-database-foundation` — Stage 3.3 PR B T1 database foundation and Migration 0007.
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Milestone 3 Stage 0 (`PR #11`), Milestone 3 Stage 3.1 (`PR #12`), Milestone 3 Stage 3.2 (`PRs #14`–`#19`), and Stage 3.3 architecture baseline (`PR #20` @ `11798bc`) are merged into `main`. **PR A is merged. PR B T1 (database foundation) is separately authorized and being implemented. PR C–H, Stage 3.4 (Windows Enforcement Agent), and Stage 3.5 (Dashboard) remain gated and are not authorized. No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
@@ -27,7 +27,14 @@
 
 ---
 
-## 2. Latest Verification Snapshot (`2026-12-22`, Local)
+## 2. PR B T1 Verification Snapshot (`2026-12-24`, Local)
+
+- **Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
+- **Backend regression:** Single-process `pytest -q` passed **`336 passed, 0 failed`** (`472 warnings`, `128.77s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #20, for exact commands and details.
+- **Migration:** Fresh online lifecycle `upgrade head -> check -> downgrade -1 -> upgrade head -> check` exited `0`; `alembic check` reported `No new upgrade operations detected.` `PRAGMA foreign_key_check == []`, `29` tables, all checked Stage 3.3 FKs use `NO ACTION`. Lowercase 64-char hex CHECK constraints enforced on all 5 SHA-256 hex columns (including nullable `entertainment_session_leases.target_snapshot_hash`); entity-existence FK boundary explicitly documented on `session_commands` and `lease_recovery_audits` (cross-row consistency deferred to T4–T7 transactional checks + T7 startup integrity scan).
+- **Dependency integrity:** `python -m pip check` reported `No broken requirements found.` (`exit 0`). PR B adds no dependencies.
+
+### Previous Stage 3.2 Verification Snapshot (`2026-12-22`, Local)
 
 - **Python / SQLite Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
 - **Focused Stage 3.2 Suite (`62` tests):** **62 passed, 0 failed** in `23.40s` (`test_migration_0006`: 19, `test_entertainment_policy`: 10, `test_debt_extensions`: 16, `test_focus_debt_settlement`: 12, `test_debt_api`: 5).
@@ -49,11 +56,11 @@
 
 ---
 
-## 4. Next Authorized Gate
+## 4. Current Authorized Gate
 
-1. **Completed:** Stage 3.2 T6 closeout (`PR #19` @ `be07da5`) and Stage 3.3 architecture baseline (`PR #20` @ `11798bc`) merged into `main`.
-2. **Active (PR A):** T0 — Documentation contract freeze (`docs(m3): freeze Stage 3.3 implementation contracts`) locking **D1–D7**, `GET /api/v1/devices`, exact LF-terminated domain separators (`16`/`22`/`24` bytes), and accepted `ADR-014`–`ADR-018`. Strictly 24 existing Markdown files; zero code, migration, dependency, test-code, or new-file changes.
-3. **Planned Delivery Sequence (Not Authorized):**
+1. **Completed:** Stage 3.2 T6 closeout (`PR #19`), Stage 3.3 architecture baseline (`PR #20`), and PR A contract freeze (`PR #21`, merge `e7026ddd`).
+2. **Active (PR B):** T1 — Database foundation and Migration 0007. The implementation adds device/enrollment/target/snapshot/command/event/recovery/nonce tables, nullable historical device/signing metadata, and ORM models.
+3. **Planned Delivery Sequence (separately gated; not authorized yet):**
    - **PR B:** T1 — Database foundation and migration 0007
    - **PR C:** T2 + T3 — Enrollment and cryptographic security
    - **PR D:** T4 — Targets and session lifecycle
@@ -61,5 +68,5 @@
    - **PR F:** T6 — Durable Pause/Stop commands
    - **PR G:** T7 — Recovery and reconciler
    - **PR H:** T8 — Integration and release gate
-4. **Authorization:** Approval to implement PR A does **not** authorize PR B or any subsequent implementation stage.
+4. **Authorization:** PR B T1 is authorized. This does **not** authorize PR C–H or any later Stage 3.3/3.4/3.5 work.
 5. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.

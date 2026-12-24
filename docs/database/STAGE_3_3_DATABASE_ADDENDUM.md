@@ -1,6 +1,6 @@
-# Database Design Addendum — Stage 3.3 Migration 0007 (Contract Frozen; Not Implemented)
+# Database Design Addendum — Stage 3.3 Migration 0007 (T1 Implemented in PR B, Pending Merge)
 
-This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not alter the accepted 0001–0006 migrations or existing wallet/debt invariants. Migration name: `0007_stage_3_3_agent_commands_and_recovery` (scheduled for PR B; not yet implemented). Online-only SQLite migration; preflight historical rows, preserve data, verify critical indexes and run `PRAGMA foreign_key_check` before commit.
+This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not alter the accepted 0001–0006 migrations or existing wallet/debt invariants. Migration `0007_stage_3_3_agent_commands_and_recovery` is implemented in PR B (T1, pending merge); runtime services, routes, and enforcement logic remain unimplemented (PR C–H). Online-only SQLite migration; preflight historical rows, preserve data, verify critical indexes and run `PRAGMA foreign_key_check` before commit. Downgrade is also online-only and refuses to run once Stage 3.3 records or non-NULL session/lease bindings exist, preventing destructive loss of device, command, nonce, or recovery history.
 
 ## 1. Enrollment and device tables
 
@@ -29,7 +29,7 @@ This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not
 
 ## 2. Existing table evolution
 
-- Add nullable `device_id` FK to `entertainment_sessions` and `entertainment_session_leases`. Add nullable `signing_key_id` VARCHAR(64) and `contract_version` INTEGER to `entertainment_session_leases`; new leases require both and historical rows may remain NULL. NULL device is retained for historical rows. New Stage 3.3 sessions require an active device; every new lease device must equal the session device.
+- Add nullable `device_id` FK to `entertainment_sessions` and `entertainment_session_leases`. Add nullable `target_snapshot_id` FK, nullable `target_snapshot_hash` (`VARCHAR(64)` with `ck_entertainment_leases_target_snapshot_hash` requiring lowercase 64-char hex when non-NULL), nullable `signing_key_id` `VARCHAR(64)`, and nullable `contract_version` `INTEGER` to `entertainment_session_leases`; new leases require these fields and historical rows may remain NULL. NULL device is retained for historical rows. New Stage 3.3 sessions require an active device; every new lease device must equal the session device.
 - Keep existing unique indexes `uq_entertainment_sessions_single_open`, `uq_entertainment_lease_single_unsettled`, lease sequence uniqueness, reservation/report checks, and wallet transaction invariants unchanged.
 - Historical paused sessions with NULL device remain readable and require an explicit `device_id` when resumed via `POST /api/v1/entertainment-sessions/{session_id}/resume` (**D1**; binding and resume execute atomically inside `BEGIN IMMEDIATE`). Active legacy sessions with NULL device fail startup integrity validation and require owner recovery. A revoked but correctly bound device is not a startup integrity error; a decommissioned device may submit only its exact pre-revocation final report, while a compromised device is hard-blocked and requires owner waiver for unresolved leases. No automatic device assignment.
 
@@ -52,6 +52,8 @@ Constraints/indexes:
 - CHECK positive sequence, valid command/status enum, non-empty idempotency key, and timestamp/status consistency: acknowledged_at required for acknowledged/completed (a valid completion received before a separate ack sets it implicitly in the completion transaction); completed_at is NOT NULL iff status is completed; resolved_at is NULL for pending/acknowledged/recovery_required and NOT NULL for every terminal state completed/waived/superseded.
 - Partial unique `uq_session_commands_single_unresolved` on `entertainment_session_id` WHERE status IN ('pending','acknowledged','recovery_required').
 - All FKs RESTRICT/NO ACTION; no ON DELETE CASCADE.
+- **SHA-256 hex representation CHECKs:** All SHA-256 hex columns (`enforcement_enrollment_tokens.token_verifier`, `enforcement_devices.target_hash`, `enforcement_target_snapshots.hash`, `session_commands.request_hash`, and non-NULL `entertainment_session_leases.target_snapshot_hash`) enforce lowercase 64-character hexadecimal strings via `length(col) = 64 AND col NOT GLOB '*[^0-9a-f]*'` (case-sensitive SQLite `GLOB`).
+- **Referential consistency boundary (T1 vs T4–T7):** In T1, `session_commands` and `lease_recovery_audits` enforce **entity-existence FKs only** (`ON DELETE NO ACTION`). Cross-row binding agreement (`session.device_id == command.device_id == lease.device_id`, `lease.entertainment_session_id == command.entertainment_session_id`, and matching recovery audit `session`/`lease`/`device`/`command` references) is intentionally not modeled via composite FKs in T1 because `entertainment_sessions.device_id` and `entertainment_session_leases.device_id` are nullable for historical compatibility (under SQLite `MATCH SIMPLE`, nullable parent columns bypass composite FK checks) and rebuilding those tables would risk altering pre-existing Stage 3.1/3.2 partial/expression indexes. **T4/T5/T6/T7** MUST enforce cross-row consistency transactionally inside `BEGIN IMMEDIATE`, and **T7's startup read-only integrity scan** MUST verify cross-row agreement and fail closed with `EntertainmentRecoveryIntegrityError`.
 
 ## 4. Append-only event and recovery records
 
@@ -64,7 +66,7 @@ Constraints/indexes:
 - Required **D3** CHECK constraints:
   - `ck_lease_recovery_audits_action`: `action IN ('evidence_reconciled', 'owner_waiver')`.
   - `ck_lease_recovery_audits_target_action`: `target_action IS NULL OR target_action IN ('pause', 'stop')`.
-  - `ck_lease_recovery_audits_action_target_consistency`: `(action = 'owner_waiver' AND target_action IN ('pause', 'stop')) OR (action = 'evidence_reconciled' AND target_action IS NULL)`.
+  - `ck_lease_recovery_audits_action_target_consistency`: `(action = 'owner_waiver' AND target_action IS NOT NULL AND target_action IN ('pause', 'stop')) OR (action = 'evidence_reconciled' AND target_action IS NULL)`. The explicit `IS NOT NULL` guard is required because SQLite treats a NULL-valued CHECK expression as passing.
 - Append-only; no cascade; indexes by lease and session. One successful waiver/reconciliation per lease.
 
 ### device_request_nonces

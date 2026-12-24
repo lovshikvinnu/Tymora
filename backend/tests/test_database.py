@@ -49,6 +49,32 @@ def _run_migrations(db_path: Path, target_revision: str = "head") -> str:
     return db_url
 
 
+def _insert_historical_entertainment_session(
+    session, *, id, activity_label: str, status: str,
+    total_active_seconds: int = 0, credits_deducted_seconds: int | None = None,
+    overdraft_seconds: int | None = None,
+) -> None:
+    """Seed a pre-0007 entertainment row without using the current ORM mapping."""
+    now = utc_now()
+    session.execute(
+        text(
+            "INSERT INTO entertainment_sessions "
+            "(id, activity_label, notes, status, started_at, paused_at, ended_at, "
+            "total_active_seconds, credits_deducted_seconds, overdraft_seconds, created_at, updated_at) "
+            "VALUES (:id, :label, NULL, :status, :now, NULL, NULL, :active, :deducted, :overdraft, :now, :now)"
+        ),
+        {
+            "id": id.hex,
+            "label": activity_label,
+            "status": status,
+            "now": now,
+            "active": total_active_seconds,
+            "deducted": credits_deducted_seconds,
+            "overdraft": overdraft_seconds,
+        },
+    )
+
+
 class TestDatabaseInfrastructureAndMigrations:
     def test_alembic_migration_creates_all_tables_and_indexes_and_matches_models(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -82,6 +108,15 @@ class TestDatabaseInfrastructureAndMigrations:
             "credit_lots",
             "wallet_allocations",
             "idempotency_records",
+            "enforcement_devices",
+            "enforcement_enrollment_tokens",
+            "device_credential_audits",
+            "enforcement_targets",
+            "enforcement_target_snapshots",
+            "session_commands",
+            "session_command_events",
+            "lease_recovery_audits",
+            "device_request_nonces",
         }
         assert expected_tables.issubset(tables)
 
@@ -112,6 +147,15 @@ class TestDatabaseInfrastructureAndMigrations:
             "ix_wallet_transactions_created_at",
             "ix_wallet_transactions_entertainment_session",
             "ix_credit_lots_fifo",
+            "ix_device_credential_audits_device_created",
+            "ix_enforcement_targets_device_enabled",
+            "ix_target_snapshots_device_hash",
+            "uq_session_commands_single_unresolved",
+            "ix_session_commands_device_status",
+            "ix_session_command_events_command_occurred",
+            "ix_lease_recovery_audits_lease",
+            "ix_lease_recovery_audits_session",
+            "ix_device_request_nonces_expires_at",
             "ix_wallet_allocations_lot",
         }
         assert expected_indexes.issubset(index_names)
@@ -511,15 +555,9 @@ class TestDatabaseInfrastructureAndMigrations:
                     reward_seconds_granted=1200,
                 )
             )
-            session.add(
-                EntertainmentSession(
-                    id=ent_id,
-                    activity_label="Podcast",
-                    status="completed",
-                    total_active_seconds=300,
-                    credits_deducted_seconds=300,
-                    overdraft_seconds=0,
-                )
+            _insert_historical_entertainment_session(
+                session, id=ent_id, activity_label="Podcast", status="completed",
+                total_active_seconds=300, credits_deducted_seconds=300, overdraft_seconds=0,
             )
             session.flush()
             session.execute(
@@ -1539,25 +1577,13 @@ class TestDatabaseInfrastructureAndMigrations:
                     reward_seconds_granted=2400,
                 )
             )
-            session.add(
-                EntertainmentSession(
-                    id=ent1_id,
-                    activity_label="Legacy Movie",
-                    status="completed",
-                    total_active_seconds=300,
-                    credits_deducted_seconds=300,
-                    overdraft_seconds=0,
-                )
+            _insert_historical_entertainment_session(
+                session, id=ent1_id, activity_label="Legacy Movie", status="completed",
+                total_active_seconds=300, credits_deducted_seconds=300, overdraft_seconds=0,
             )
-            session.add(
-                EntertainmentSession(
-                    id=ent2_id,
-                    activity_label="Multi-Lease Video",
-                    status="completed",
-                    total_active_seconds=60,
-                    credits_deducted_seconds=60,
-                    overdraft_seconds=0,
-                )
+            _insert_historical_entertainment_session(
+                session, id=ent2_id, activity_label="Multi-Lease Video", status="completed",
+                total_active_seconds=60, credits_deducted_seconds=60, overdraft_seconds=0,
             )
             session.flush()
             session.execute(
@@ -1903,15 +1929,9 @@ class TestDatabaseInfrastructureAndMigrations:
                     reward_seconds_granted=120,
                 )
             )
-            session.add(
-                EntertainmentSession(
-                    id=ent_id,
-                    activity_label="Gaming",
-                    status="completed",
-                    total_active_seconds=20,
-                    credits_deducted_seconds=20,
-                    overdraft_seconds=0,
-                )
+            _insert_historical_entertainment_session(
+                session, id=ent_id, activity_label="Gaming", status="completed",
+                total_active_seconds=20, credits_deducted_seconds=20, overdraft_seconds=0,
             )
             session.flush()
             session.add(
@@ -2010,12 +2030,9 @@ class TestDatabaseInfrastructureAndMigrations:
         engine_b = build_engine(url_b)
         ent_b_id = uuid4()
         with immediate_transaction(engine_b) as session:
-            session.add(
-                EntertainmentSession(
-                    id=ent_b_id,
-                    activity_label="Multi-spend without lease rows",
-                    status="completed",
-                )
+            _insert_historical_entertainment_session(
+                session, id=ent_b_id,
+                activity_label="Multi-spend without lease rows", status="completed",
             )
             session.flush()
             session.add(

@@ -34,6 +34,7 @@ from app.models import (
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 REV_0005 = "0005_wallet_fifo_and_lease_reservations"
 REV_0006 = "0006_debt_accounting_and_extensions"
+REV_0007 = "0007_stage_3_3_agent_commands_and_recovery"
 
 
 def _make_alembic_config(db_path: Path) -> tuple[Config, str]:
@@ -224,7 +225,7 @@ class TestMigration0006SchemaAndLifecycle:
         assert "extension_authorization_id" in lease_cols
 
         with engine.connect() as conn:
-            assert MigrationContext.configure(conn).get_current_revision() == REV_0006
+            assert MigrationContext.configure(conn).get_current_revision() == REV_0007
             index_names = set(
                 conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'index'"))
                 .scalars()
@@ -250,7 +251,7 @@ class TestMigration0006SchemaAndLifecycle:
         command.downgrade(alembic_cfg, "-1")
         engine_down = build_engine(db_url)
         with engine_down.connect() as conn:
-            assert MigrationContext.configure(conn).get_current_revision() == REV_0005
+            assert MigrationContext.configure(conn).get_current_revision() == REV_0006
             assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
         engine_down.dispose()
 
@@ -364,7 +365,7 @@ class TestMigration0006SchemaAndLifecycle:
         check_engine.dispose()
 
         # Zero Stage 3.2 artifacts exist, so downgrade -1 succeeds and preserves Stage 3.1 rows.
-        command.downgrade(alembic_cfg, "-1")
+        command.downgrade(alembic_cfg, REV_0005)
         post_down = build_engine(db_url)
         with post_down.connect() as conn:
             assert MigrationContext.configure(conn).get_current_revision() == REV_0005
@@ -1019,13 +1020,13 @@ class TestMigration0006DowngradeRefusals:
             RuntimeError,
             match="Cannot downgrade 0006_debt_accounting_and_extensions",
         ) as exc_info:
-            command.downgrade(alembic_cfg, "-1")
+            command.downgrade(alembic_cfg, REV_0005)
         if category == "extension_report_zero":
             assert "extension_reports=1" in str(exc_info.value)
             assert "debt_lots=0" in str(exc_info.value)
 
         check_engine = build_engine(db_url)
         with check_engine.connect() as conn:
-            assert MigrationContext.configure(conn).get_current_revision() == REV_0006
+            assert MigrationContext.configure(conn).get_current_revision() == REV_0007
             assert conn.execute(text("PRAGMA foreign_keys;")).scalar_one() == 1
         check_engine.dispose()
