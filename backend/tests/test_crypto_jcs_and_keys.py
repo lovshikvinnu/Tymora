@@ -106,6 +106,18 @@ def _write_temp_key_fixture(
         json.dumps({"certificate": cert, "root_signature": sig}),
         encoding="utf-8",
     )
+    rev_list, rev_sig = create_key_revocation_list(
+        root_private_key=root_priv,
+        list_version=1,
+        issued_at=NOW - timedelta(hours=1),
+        expires_at=NOW + timedelta(days=30),
+        revoked_kids=[],
+    )
+    rev_path = tmp_path / "key_revocation_list.json"
+    rev_path.write_text(
+        json.dumps({"revocation_list": rev_list, "root_signature": rev_sig}),
+        encoding="utf-8",
+    )
 
     db_url = _migrate_db(tmp_path / f"{env}.db")
     settings = Settings(
@@ -118,6 +130,7 @@ def _write_temp_key_fixture(
         signing_private_key_file=str(sign_path),
         signing_certificate_file=str(cert_path),
         root_public_key_file=str(root_pub_path),
+        key_revocation_list_file=str(rev_path),
     )
     return settings, root_priv, online_priv
 
@@ -484,6 +497,42 @@ class TestKeyCustodyAndStartupFailClosed:
         )
         with pytest.raises(CryptoKeyConfigurationError, match="not currently valid"):
             load_and_validate_crypto_context(s3, now_utc=NOW)
+
+        # Revoked active signing key ID fails closed at startup
+        sub4 = tmp_path / "revoked_kid"
+        sub4.mkdir()
+        s4, root_priv4, _ = _write_temp_key_fixture(sub4, kid="kid-revoked")
+        bad_rev, bad_rev_sig = create_key_revocation_list(
+            root_private_key=root_priv4,
+            list_version=2,
+            issued_at=NOW - timedelta(minutes=5),
+            expires_at=NOW + timedelta(days=1),
+            revoked_kids=["kid-revoked"],
+        )
+        Path(s4.key_revocation_list_file).write_text(  # type: ignore[arg-type]
+            json.dumps({"revocation_list": bad_rev, "root_signature": bad_rev_sig}),
+            encoding="utf-8",
+        )
+        with pytest.raises(CryptoKeyConfigurationError, match="is revoked"):
+            load_and_validate_crypto_context(s4, now_utc=NOW)
+
+        # Expired revocation list fails closed at startup
+        sub5 = tmp_path / "expired_rev"
+        sub5.mkdir()
+        s5, root_priv5, _ = _write_temp_key_fixture(sub5)
+        exp_rev, exp_rev_sig = create_key_revocation_list(
+            root_private_key=root_priv5,
+            list_version=1,
+            issued_at=NOW - timedelta(days=10),
+            expires_at=NOW - timedelta(days=1),
+            revoked_kids=[],
+        )
+        Path(s5.key_revocation_list_file).write_text(  # type: ignore[arg-type]
+            json.dumps({"revocation_list": exp_rev, "root_signature": exp_rev_sig}),
+            encoding="utf-8",
+        )
+        with pytest.raises(CryptoKeyConfigurationError, match="revocation list validation failed"):
+            load_and_validate_crypto_context(s5, now_utc=NOW)
 
         # Base64url strict decoding rejects padding
         with pytest.raises(CryptoOperationError):

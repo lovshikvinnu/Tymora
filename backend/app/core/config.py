@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     signing_private_key_dpapi_file: str | None = None
     signing_certificate_file: str | None = None
     root_public_key_file: str | None = None
+    key_revocation_list_file: str | None = None
 
     @field_validator("host")
     @classmethod

@@ -1,6 +1,6 @@
-# Security Architecture Addendum — Stage 3.3 Agent and Owner Planes (T2/T3 Implemented in PR C, Pending Merge)
+# Security Architecture Addendum — Stage 3.3 Agent and Owner Planes (T2/T3 Merged in PR C; T5 Revocation List Custody Added in PR E)
 
-This addendum refines [SECURITY.md](SECURITY.md) for Stage 3.3 and incorporates approved owner decisions **D4–D7**. It does not weaken accepted ADR-006 browser CSRF protections or ADR-013 least-privilege agent boundaries. PR B (T1 database foundation) is merged (`a230614`); PR C (T2 + T3 enrollment and cryptographic security primitives) is implemented pending review/merge. **PR D–H remain unimplemented and separately gated.**
+This addendum refines [SECURITY.md](SECURITY.md) for Stage 3.3 and incorporates approved owner decisions **D4–D7**. It does not weaken accepted ADR-006 browser CSRF protections or ADR-013 least-privilege agent boundaries. PR B (T1 database foundation, `a230614`), PR C (T2 + T3 enrollment and cryptographic security primitives, `b0cb31d`), and PR D (T4 targets and session lifecycle, `0e96818`) are merged; PR E (T5 sequential lease engine and `TYMORA_KEY_REVOCATION_LIST_FILE` fail-closed validation/delivery) is implemented pending review/merge. **PR F–H remain unimplemented and separately gated.**
 
 ## 1. Route-class isolation
 

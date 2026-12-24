@@ -32,6 +32,7 @@ from app.core.crypto import (
     AES_GCM_KEY_LENGTH_BYTES,
     CryptoOperationError,
     CryptoVerificationError,
+    verify_key_revocation_list,
     verify_signing_certificate,
 )
 from app.core.time import utc_now
@@ -205,6 +206,8 @@ class CryptoRuntimeContext:
     signing_certificate: dict[str, Any]
     signing_certificate_signature: str
     root_public_key: Ed25519PublicKey = field(repr=False)
+    key_revocation_list: dict[str, Any]
+    key_revocation_list_signature: str
 
 
 def _has_any_crypto_setting(settings: Settings) -> bool:
@@ -218,6 +221,7 @@ def _has_any_crypto_setting(settings: Settings) -> bool:
             settings.signing_private_key_dpapi_file,
             settings.signing_certificate_file,
             settings.root_public_key_file,
+            settings.key_revocation_list_file,
         ]
     )
 
@@ -256,6 +260,8 @@ def load_and_validate_crypto_context(
         raise CryptoKeyConfigurationError("TYMORA_SIGNING_CERTIFICATE_FILE is required.")
     if not settings.root_public_key_file:
         raise CryptoKeyConfigurationError("TYMORA_ROOT_PUBLIC_KEY_FILE is required.")
+    if not settings.key_revocation_list_file:
+        raise CryptoKeyConfigurationError("TYMORA_KEY_REVOCATION_LIST_FILE is required.")
 
     hmac_master_key = _read_secret_file(
         settings.hmac_master_key_dpapi_file or settings.hmac_master_key_file or "",
@@ -304,12 +310,50 @@ def load_and_validate_crypto_context(
             "Active Ed25519 signing private key does not match its root-signed certificate public key."
         )
 
+    rev_raw = _read_public_file(
+        settings.key_revocation_list_file, label="key revocation list"
+    )
+    try:
+        rev_bundle = json.loads(rev_raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CryptoKeyConfigurationError(
+            "Key revocation list file is not valid UTF-8 JSON."
+        ) from exc
+    if not isinstance(rev_bundle, dict) or set(rev_bundle.keys()) != {
+        "revocation_list",
+        "root_signature",
+    }:
+        raise CryptoKeyConfigurationError(
+            "Key revocation list file must contain exactly 'revocation_list' and 'root_signature'."
+        )
+    revocation_list = rev_bundle["revocation_list"]
+    rev_signature = rev_bundle["root_signature"]
+    try:
+        verified_rev_list = verify_key_revocation_list(
+            root_public_key=root_public_key,
+            revocation_list=revocation_list,
+            root_signature=rev_signature,
+            now_utc=resolved_now,
+        )
+    except (CryptoOperationError, CryptoVerificationError) as exc:
+        raise CryptoKeyConfigurationError(
+            f"Key revocation list validation failed: {exc}"
+        ) from exc
+
+    active_kid = settings.signing_key_id.strip()
+    if active_kid in verified_rev_list["revoked_kids"]:
+        raise CryptoKeyConfigurationError(
+            f"Active signing key ID {active_kid!r} is revoked in the configured key revocation list."
+        )
+
     return CryptoRuntimeContext(
         hmac_master_key_id=settings.hmac_master_key_id.strip(),
         hmac_master_key=hmac_master_key,
-        signing_key_id=settings.signing_key_id.strip(),
+        signing_key_id=active_kid,
         signing_private_key=signing_private_key,
         signing_certificate=dict(certificate),
         signing_certificate_signature=root_signature,
         root_public_key=root_public_key,
+        key_revocation_list=verified_rev_list,
+        key_revocation_list_signature=rev_signature,
     )

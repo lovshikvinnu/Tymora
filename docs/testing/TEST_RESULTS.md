@@ -536,3 +536,25 @@
   - Alembic lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + FK/pragma script exited `0` (`ALEMBIC_EXITS=0,0,0,0,0,FK=0`), `No new upgrade operations detected.`, `PRAGMA foreign_key_check == []`, `foreign_keys=1`, `journal_mode=wal`, `busy_timeout=5000`.
 - **Route boundary update:** Updated `test_debt_api.py` route-boundary assertion to allow the exact PR C + PR D routes while still asserting zero `entertainment-policy`, `/pause`, `/stop`, `/recovery/waive`, or other `/agent/*` routes exist.
 - **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.
+
+## Run #23 — Milestone 3 Stage 3.3 PR E T5 Sequential Lease Engine (`2026-12-24`, Local)
+
+- **Branch:** `feat/m3-stage-3-3-pr-e-sequential-lease-engine` (based on post-PR-D `main` commit `0e96818c52b0fb3a67daff73db5e193bb6a696e5e733cc27b9400cec870f643c`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). No new migration or dependency added. No GitHub Actions CI is configured.
+- **Commands Executed (from `backend/`):**
+  ```powershell
+  ..\.venv\Scripts\python.exe -m pip check
+  ..\.venv\Scripts\pytest.exe -q
+  $env:TYMORA_DATABASE_URL = "sqlite:///.../pr_e_rev1_migration_check.db"
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe downgrade -1
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ```
+- **Outcome (updated after PR #25 independent review corrections):**
+  - `python -m pip check` → `No broken requirements found.` (`exit 0`).
+  - Single-process `pytest -q` → **`415 passed, 0 failed`** (`580 warnings`, `234.93s`, `exit 0`). Includes `22` T5 lease engine tests in `test_agent_leases.py` (`12` initial T5 tests plus `10` review-correction tests covering: forbidden caller-supplied timestamp params on `reserve_credits_for_lease_in_tx`, `reserve_bounded_credits_for_lease_in_tx`, and `issue_extension_lease_in_tx`; single trusted clock read under a ticking `wallet_service.utc_now` matching persisted DB timestamps and signed Ed25519 contract timestamps; credit-lot expiry `29s`/`30s`/`31s` boundaries plus sub-second `<1s` and exact `now == lot.expires_at` fail-closed behavior with clean `409` rollback and subsequent materialization; extension lease blocking `release`/`revoke` while `active` or `unsettled_missing` with `409 LEASE_UNRECONCILED` and zero debt, accepted settlement + idempotent duplicate replay without double-counting, post-settlement `release`/`revoke` returning `409 EXTENSION_NOT_AVAILABLE` on renewal with zero extra debt, fail-closed `409 INVALID_STATE_TRANSITION` against pre-existing non-active `released`/`revoked` authorization state, and `0s` extension report + partial release) plus `2` revocation-list startup fail-closed assertions in `test_crypto_jcs_and_keys.py`.
+  - Alembic lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + FK/pragma script exited `0` (`ALEMBIC_EXITS=0,0,0,0,0,FK=0`), `No new upgrade operations detected.`, `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `fk_check=[]`, `table_count=29`.
+- **Route boundary update:** Updated `test_debt_api.py` route-boundary assertion to allow the exact PR C + PR D + PR E routes (`/api/v1/agent/enrollments`, `/api/v1/agent/state`, `/api/v1/agent/leases/renew`, `/api/v1/agent/leases/{lease_id}/report`) while still asserting zero PR F–H routes exist.
+- **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.
