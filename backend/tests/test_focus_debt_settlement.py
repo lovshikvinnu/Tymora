@@ -1151,7 +1151,8 @@ class TestT6FocusDebtConcurrencyAndIntegration:
         monkeypatch.setattr(wallet_service, "utc_now", lambda: current_time[0])
 
         settings = Settings(
-            app_env="test",
+            _env_file=None,
+            env="test",
             database_url=db_url,
             host="127.0.0.1",
             port=8000,

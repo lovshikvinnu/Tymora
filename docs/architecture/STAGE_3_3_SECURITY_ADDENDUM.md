@@ -1,6 +1,6 @@
-# Security Architecture Addendum — Stage 3.3 Agent and Owner Planes (Contract Frozen; Not Implemented)
+# Security Architecture Addendum — Stage 3.3 Agent and Owner Planes (T2/T3 Implemented in PR C, Pending Merge)
 
-This addendum refines [SECURITY.md](SECURITY.md) for Stage 3.3 and incorporates approved owner decisions **D4–D7**. It does not weaken accepted ADR-006 browser CSRF protections or ADR-013 least-privilege agent boundaries. Documentation contract freeze only (PR A); PR B–H are unimplemented and separately gated.
+This addendum refines [SECURITY.md](SECURITY.md) for Stage 3.3 and incorporates approved owner decisions **D4–D7**. It does not weaken accepted ADR-006 browser CSRF protections or ADR-013 least-privilege agent boundaries. PR B (T1 database foundation) is merged (`a230614`); PR C (T2 + T3 enrollment and cryptographic security primitives) is implemented pending review/merge. **PR D–H remain unimplemented and separately gated.**
 
 ## 1. Route-class isolation
 

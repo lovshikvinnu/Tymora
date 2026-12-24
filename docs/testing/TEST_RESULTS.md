@@ -492,3 +492,25 @@
   - SQLite pragma & FK verification against fresh head (`0007_stage_3_3_agent_commands_and_recovery`): `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `PRAGMA foreign_key_check == []`, `29` tables (excluding `alembic_version`), and every FK on the 11 entertainment/Stage 3.3 tables uses `ON DELETE NO ACTION`.
   - Migration `0007` tests verify historical row/index preservation, online-only upgrade/downgrade, sequence overflow rejection without schema mutation, lowercase 64-char hex SHA-256 CHECK constraints (including nullable `entertainment_session_leases.target_snapshot_hash`), entity-existence FKs, the D3 non-NULL `target_action` guard, safe empty-schema downgrade, and refusal to downgrade when Stage 3.3 data exists.
 - **Warnings:** SQLAlchemy warns that SQLite cannot reflect the two existing expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`) during metadata comparison; those indexes are explicitly checked for exact preservation by the Migration `0007` regression test. Also observed `StarletteDeprecationWarning` (`httpx`/`starlette.testclient`) and 15 legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.
+
+## Run #21 — Milestone 3 Stage 3.3 PR C T2 + T3 Enrollment & Cryptographic Security (`2026-12-24`, Local)
+
+- **Branch:** `feat/m3-stage-3-3-pr-c-enrollment-crypto-security` (based on post-PR-B `main` commit `a230614c2a5f0b641a83a3c10d50889c1db126a8a7b774f28e96adbb04088252`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). Added pinned `cryptography==51.0.1` to `backend/requirements.txt` (no separate JCS dependency per **D5**). No GitHub Actions CI is configured.
+- **Commands Executed (from `backend/`):**
+  ```powershell
+  ..\.venv\Scripts\python.exe -m pip check
+  ..\.venv\Scripts\pytest.exe -q
+  $env:TYMORA_DATABASE_URL = "sqlite:///.../pr_c_migration_check.db"
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe downgrade -1
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ```
+- **Outcome:**
+  - `python -m pip check` → `No broken requirements found.` (`exit 0`).
+  - Single-process `pytest -q` → **`367 passed, 0 failed`** (`490 warnings`, `191.09s`, `exit 0`). Includes `25` new T3 tests (`test_crypto_jcs_and_keys.py`) and `6` new T2/T3 integration tests (`test_enrollment_and_agent_auth.py`), covering exact LF-terminated domain separators (`16`/`22`/`24` bytes), deterministic RFC 8785 JCS vectors (UTF-16 ordering, raw UTF-8, unescaped `/`, canonical escaping, unpaired surrogates, safe int bounds `-(2^53 - 1)`..`+(2^53 - 1)`, float/`Decimal`/`NaN`/±Inf rejection), AES-256-GCM auth/AAD/key failures, Ed25519 certs & revocation lists, Windows DPAPI round-trip/corruption, fail-closed `development`/`production` startup, one-time D4/D7 enrollment (no mandatory `Idempotency-Key`, no HMAC, no caching, `threading.Barrier(4)`, CLI lost-response recovery, log secrecy), exact `GET /api/v1/devices` schema/ordering, revocation idempotency/conflict, route-class isolation blocking `TYMORA_ALLOW_TRUSTED_LOCAL_SERVICES` bypass, HMAC canonical bytes/skew/replay/pre-handler nonce commit, and hard-blocked compromised devices.
+  - Alembic lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) exited `0` (`ALEMBIC_EXITS=0,0,0,0,0`); every `alembic check` reported `No new upgrade operations detected.`
+- **Legacy test fixes:** Fixed `test_focus_debt_settlement.py` (`app_env="test"` → `env="test"`) and `test_wallet_fifo_reservations.py` (added missing `env="test"`) after D6 fail-closed startup caught both silently defaulting to `env="development"`. Updated `test_debt_api.py` route-boundary check to permit `/api/v1/agent/enrollments` only (still rejecting all PR D–H routes).
+- **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.

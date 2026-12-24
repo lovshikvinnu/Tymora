@@ -17,6 +17,32 @@ _ALLOWED_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _SUPPORTED_METHODS = _SAFE_METHODS | _ALLOWED_MUTATING_METHODS
 _ALLOWED_SEC_FETCH_SITES = frozenset({"same-origin", "same-site"})
 REQUIRED_CUSTOM_HEADER = "X-Tymora-Request"
+AGENT_HMAC_HEADERS = (
+    "x-tymora-device-id",
+    "x-tymora-timestamp",
+    "x-tymora-nonce",
+    "x-tymora-signature",
+)
+
+_OWNER_ROUTE_PREFIXES = (
+    "/api/v1/devices",
+    "/api/v1/sessions",
+    "/api/v1/policy",
+    "/api/v1/wallet",
+    "/api/v1/debt",
+    "/api/v1/extension-requests",
+    "/api/v1/entertainment-sessions",
+)
+_ENROLLMENT_PATH = "/api/v1/agent/enrollments"
+_AGENT_PREFIX = "/api/v1/agent/"
+
+
+def _is_owner_route(path: str) -> bool:
+    return any(path == prefix or path.startswith(f"{prefix}/") for prefix in _OWNER_ROUTE_PREFIXES)
+
+
+def _is_agent_route(path: str) -> bool:
+    return path == "/api/v1/agent" or path.startswith(_AGENT_PREFIX)
 
 
 def classify_request_origin(request: Request) -> Literal["browser", "non_browser"]:
@@ -82,6 +108,42 @@ class LocalhostSecurityMiddleware(BaseHTTPMiddleware):
             )
 
         method = request.method.upper()
+        path = request.url.path
+
+        # Route-class isolation (Stage 3.3 Security Addendum) MUST run before
+        # generic safe-method or trusted-local-service shortcuts.
+        if _is_agent_route(path):
+            if method == "OPTIONS":
+                origin = request.headers.get("origin", "").strip().lower()
+                if origin and origin in self._allowed_origins:
+                    return await call_next(request)
+                return _forbidden(
+                    "ORIGIN_NOT_ALLOWED",
+                    "CORS preflight origin is not allowed for agent routes.",
+                )
+            if path == _ENROLLMENT_PATH:
+                if method == "POST":
+                    if classify_request_origin(request) == "browser":
+                        return _forbidden(
+                            "ORIGIN_NOT_ALLOWED",
+                            "Browser requests are not permitted on agent enrollment.",
+                        )
+                    return await call_next(request)
+                return _method_not_allowed(method)
+            # Every other /api/v1/agent/* request (including GET) requires HMAC auth headers
+            # and never inherits trusted-local-service bypass.
+            if not all(request.headers.get(h, "").strip() for h in AGENT_HMAC_HEADERS):
+                return JSONResponse(
+                    status_code=401,
+                    content=error_envelope(
+                        code="AGENT_AUTH_FAILED",
+                        message="Agent request authentication failed.",
+                    ),
+                )
+            if method not in _SUPPORTED_METHODS:
+                return _method_not_allowed(method)
+            return await call_next(request)
+
         if method in _SAFE_METHODS:
             return await call_next(request)
 
@@ -111,10 +173,12 @@ class LocalhostSecurityMiddleware(BaseHTTPMiddleware):
                     f"Missing required {REQUIRED_CUSTOM_HEADER} header.",
                 )
         else:
-            if not self._allow_trusted_local_services:
+            # Owner/browser routes ALWAYS reject non-browser callers, even when
+            # TYMORA_ALLOW_TRUSTED_LOCAL_SERVICES=true (Stage 3.3 Security Addendum).
+            if _is_owner_route(path) or not self._allow_trusted_local_services:
                 return _forbidden(
                     "LOCAL_SERVICE_NOT_ENABLED",
-                    "Non-browser state-changing service requests are disabled in v0.1.",
+                    "Non-browser state-changing service requests are disabled on this route.",
                 )
             custom_header = request.headers.get(REQUIRED_CUSTOM_HEADER, "").strip()
             if not custom_header:
@@ -136,6 +200,14 @@ def configure_security(app: FastAPI, settings: Settings) -> None:
         allow_origins=settings.cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", REQUIRED_CUSTOM_HEADER, "Idempotency-Key"],
+        allow_headers=[
+            "Content-Type",
+            REQUIRED_CUSTOM_HEADER,
+            "Idempotency-Key",
+            "X-Tymora-Device-Id",
+            "X-Tymora-Timestamp",
+            "X-Tymora-Nonce",
+            "X-Tymora-Signature",
+        ],
     )
     app.add_middleware(LocalhostSecurityMiddleware, settings=settings)
