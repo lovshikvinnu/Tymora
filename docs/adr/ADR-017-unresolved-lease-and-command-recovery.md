@@ -36,6 +36,8 @@ These questions were open in the original proposal and are now resolved by the a
 - Recovery requires durable audit records and careful transactional design.
 
 
-The preceding proposal and open-question list are retained as historical context only; they are not current requirements. The accepted binding documents cited above are normative.\n\n## Stage 3.3 Binding Resolution
+The preceding proposal and open-question list are retained as historical context only; they are not current requirements. The accepted binding documents cited above are normative.
+
+## Stage 3.3 Binding Resolution
 
 Owner waiver requires explicit confirmation and a mandatory trimmed review note (1–1000 characters). A command-less waiver requires explicit `target_action: "pause" | "stop"` (no inference; contradiction with an active command returns `409`; enforced by `ck_lease_recovery_audits_action`, `ck_lease_recovery_audits_target_action`, and `ck_lease_recovery_audits_action_target_consistency`, **D3**). Wallet waiver releases active reservations, calls `wallet_service.materialize_expired_lots()` in the same transaction, and creates no report/spend. Extension waiver creates no DebtLot and does not increase consumed seconds; Pause retains unused authorization, Stop releases it via `debt_service.release_extension_authorization_in_tx()`. Waived leases reject late reports. Revoked-device handling distinguishes reason: `decommission` permits only the exact pre-revocation final report/completion with same-key idempotent replay, while `compromise` hard-blocks all post-revocation requests and requires owner waiver. Startup recovery is read-only and never auto-settles or finalizes. See the [resolution addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md).
