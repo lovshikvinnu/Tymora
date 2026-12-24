@@ -35,6 +35,8 @@ These questions were open when this ADR was first drafted. They are now resolved
 - Requires a precise cryptographic protocol and security tests before implementation.
 
 
-The preceding proposal and open-question list are retained as historical context only; they are not current requirements. The accepted binding documents cited above are normative.\n\n## Stage 3.3 Binding Resolution
+The preceding proposal and open-question list are retained as historical context only; they are not current requirements. The accepted binding documents cited above are normative.
+
+## Stage 3.3 Binding Resolution
 
 Accepted protocol: per-device random 256-bit HMAC-SHA256 secret; canonical signed method, raw path/query, timestamp, base64url nonce, and lowercase hex SHA-256 body hash joined with single LF (`0x0A`) bytes; ±60-second timestamp skew; SQLite nonce retention 10 minutes (constant-time HMAC verified before nonce insertion; nonce commits before domain dispatch). All agent GET and POST routes (except initial enrollment redemption `POST /api/v1/agent/enrollments`, **D7**) require device authentication. Ed25519 signs lease contracts with `kid`, root-signed online signing-key certificates, and an offline root public key pinned by the agent. Key custody, AES-256-GCM storage (narrow supersession of ADR-013's verifier-only device credential storage sentence; enrollment tokens remain SHA-256 verifier-only), RFC 8785 JCS, exact LF-terminated domain separators (16/22/24 bytes), and fail-closed provisioning (**D5**, **D6**) are recorded in accepted [ADR-018](ADR-018-device-hmac-and-ed25519-lease-signing.md) and the [security addendum](../architecture/STAGE_3_3_SECURITY_ADDENDUM.md).
