@@ -156,7 +156,7 @@ The exact contract must prevent a device from reporting for another device's lea
 
 ## 11. Device Security and Recovery
 
-ADR-013 already accepts per-device credentials, one-time short-lived enrollment tokens generated through trusted local administrative bootstrap, verifier-only storage, credential protection on Windows, revocation/rotation, and the distinction between CSRF and agent authentication.
+ADR-013 established per-device credentials, one-time short-lived enrollment tokens generated through trusted local administrative bootstrap, credential protection on Windows, revocation/rotation, and the distinction between CSRF and agent authentication. Its earlier verifier-only device-credential storage statement is narrowly superseded by accepted ADR-018 because backend HMAC verification requires the device secret; enrollment-token verifiers remain one-way SHA-256.
 
 Stage 3.3 must refine, not weaken, those boundaries:
 - Device authentication is separate from browser CSRF protection.
