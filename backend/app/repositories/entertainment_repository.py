@@ -157,3 +157,28 @@ def list_leases_for_session(
         .order_by(EntertainmentSessionLease.sequence_number.asc())
     )
     return list(session.execute(stmt).scalars().all())
+
+
+def get_max_lease_sequence_number(
+    session: Session, entertainment_session_id: UUID
+) -> int:
+    stmt = select(func.max(EntertainmentSessionLease.sequence_number)).where(
+        EntertainmentSessionLease.entertainment_session_id == entertainment_session_id
+    )
+    val = session.execute(stmt).scalar_one_or_none()
+    return int(val) if val is not None else 0
+
+
+def get_unresolved_command_for_lease(
+    session: Session, lease_id: UUID
+) -> SessionCommand | None:
+    stmt = (
+        select(SessionCommand)
+        .where(
+            SessionCommand.lease_id == lease_id,
+            SessionCommand.status.in_(UNRESOLVED_COMMAND_STATUSES),
+        )
+        .order_by(SessionCommand.sequence_number.desc())
+        .limit(1)
+    )
+    return session.execute(stmt).scalars().one_or_none()

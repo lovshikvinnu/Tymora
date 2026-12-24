@@ -120,3 +120,19 @@ def list_target_snapshots_for_device(
         .order_by(EnforcementTargetSnapshot.version.asc())
     )
     return list(session.execute(stmt).scalars().all())
+
+
+def get_target_snapshot_by_id(
+    session: Session, snapshot_id: UUID
+) -> EnforcementTargetSnapshot | None:
+    return session.get(EnforcementTargetSnapshot, snapshot_id)
+
+
+def get_target_snapshot_by_device_and_version(
+    session: Session, device_id: UUID, version: int
+) -> EnforcementTargetSnapshot | None:
+    stmt = select(EnforcementTargetSnapshot).where(
+        EnforcementTargetSnapshot.device_id == device_id,
+        EnforcementTargetSnapshot.version == version,
+    )
+    return session.execute(stmt).scalars().one_or_none()

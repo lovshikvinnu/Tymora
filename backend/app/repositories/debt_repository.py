@@ -93,6 +93,17 @@ def get_active_extension_authorization_for_session(
     return session.execute(stmt).scalars().one_or_none()
 
 
+def has_any_extension_authorization_for_session(
+    session: Session, entertainment_session_id: UUID
+) -> bool:
+    """Return True if any ExtensionAuthorization row (any status) exists for a session."""
+    stmt = (
+        select(func.count(ExtensionAuthorization.id))
+        .where(ExtensionAuthorization.entertainment_session_id == entertainment_session_id)
+    )
+    return int(session.execute(stmt).scalar_one()) > 0
+
+
 def list_extension_authorizations_for_session(
     session: Session,
     entertainment_session_id: UUID,

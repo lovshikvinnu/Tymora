@@ -536,3 +536,25 @@
   - Alembic lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + FK/pragma script exited `0` (`ALEMBIC_EXITS=0,0,0,0,0,FK=0`), `No new upgrade operations detected.`, `PRAGMA foreign_key_check == []`, `foreign_keys=1`, `journal_mode=wal`, `busy_timeout=5000`.
 - **Route boundary update:** Updated `test_debt_api.py` route-boundary assertion to allow the exact PR C + PR D routes while still asserting zero `entertainment-policy`, `/pause`, `/stop`, `/recovery/waive`, or other `/agent/*` routes exist.
 - **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.
+
+## Run #23 — Milestone 3 Stage 3.3 PR E T5 Sequential Lease Engine (`2026-12-24`, Local)
+
+- **Branch:** `feat/m3-stage-3-3-pr-e-sequential-lease-engine` (based on post-PR-D `main` commit `0e96818c52b0fb3a67daff73db5e193bb6a696e5e733cc27b9400cec870f643c`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). No new migration or dependency added. No GitHub Actions CI is configured.
+- **Commands Executed (from `backend/`):**
+  ```powershell
+  ..\.venv\Scripts\python.exe -m pip check
+  ..\.venv\Scripts\pytest.exe -q
+  $env:TYMORA_DATABASE_URL = "sqlite:///.../pr_e_migration_check.db"
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe downgrade -1
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ```
+- **Outcome:**
+  - `python -m pip check` → `No broken requirements found.` (`exit 0`).
+  - Single-process `pytest -q` → **`404 passed, 0 failed`** (`560 warnings`, `179.50s`, `exit 0`). Includes `12` new T5 lease engine tests (`test_agent_leases.py`: read-only HMAC `GET /api/v1/agent/state` + revocation list + no secret leak, Ed25519/JCS signed lease contracts with `Tymora-Lease-v1\n` 16-byte domain separator + embedded root-signed cert + explicit `max_lease_seconds`, credit-lot expiry clamping, D2 HTTP `200` cutoff on wallet and extension exhaustion with committed prior settlement + idempotent replay, released extension `EXTENSION_NOT_AVAILABLE`, zero/partial usage, unresolved command blocking before settlement, cancelled-lease `409 LEASE_ALREADY_RESOLVED`, strict int/boolean rejection, multi-lot FIFO expiry materialization, ADR-010 exclusion, expired revocation list fail-closed `503`, concurrent initial renewals, and concurrent same-key/distinct-key standalone reports) plus `2` new revocation-list startup fail-closed assertions in `test_crypto_jcs_and_keys.py`.
+  - Alembic lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + FK/pragma script exited `0` (`ALEMBIC_EXITS=0,0,0,0,0,FK=0`), `No new upgrade operations detected.`, `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `fk_check=[]`, `table_count=29`.
+- **Route boundary update:** Updated `test_debt_api.py` route-boundary assertion to allow the exact PR C + PR D + PR E routes (`/api/v1/agent/enrollments`, `/api/v1/agent/state`, `/api/v1/agent/leases/renew`, `/api/v1/agent/leases/{lease_id}/report`) while still asserting zero PR F–H routes exist.
+- **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.

@@ -32,6 +32,7 @@ from app.core.crypto import (
     b64url_encode,
     build_canonical_hmac_message,
     compute_hmac_signature,
+    create_key_revocation_list,
     create_signing_certificate,
     decode_device_secret,
 )
@@ -98,6 +99,18 @@ def _setup_app(
     )
     cert_path = tmp_path / "cert.json"
     cert_path.write_text(json.dumps({"certificate": cert, "root_signature": sig}), encoding="utf-8")
+    rev_list, rev_sig = create_key_revocation_list(
+        root_private_key=root_priv,
+        list_version=1,
+        issued_at=now - timedelta(hours=1),
+        expires_at=now + timedelta(days=30),
+        revoked_kids=[],
+    )
+    rev_path = tmp_path / "revocation_list.json"
+    rev_path.write_text(
+        json.dumps({"revocation_list": rev_list, "root_signature": rev_sig}),
+        encoding="utf-8",
+    )
 
     settings = Settings(
         _env_file=None,
@@ -110,6 +123,7 @@ def _setup_app(
         signing_private_key_file=str(sign_path),
         signing_certificate_file=str(cert_path),
         root_public_key_file=str(root_path),
+        key_revocation_list_file=str(rev_path),
     )
     app = create_app(settings)
 
