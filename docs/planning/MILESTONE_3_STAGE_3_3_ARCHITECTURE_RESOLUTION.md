@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-24
 - **Baseline:** `main` at `11798bcb86a41d01ef74d6aa660f93eba13e86b64ae5f6ac51da51a563c291a5` (PR #20 merged); PR A (`docs(m3): freeze Stage 3.3 implementation contracts`)
-- **Status:** Accepted architecture and frozen implementation contracts (D1–D7 approved). PR B–H are unimplemented and remain gated on separate owner authorization.
-- **Scope:** Documentation only. This addendum does not authorize PR B, migrations, runtime code, or Stage 3.4/3.5 work.
+- **Status:** Accepted architecture and frozen implementation contracts (D1–D7 approved). PR A is merged; PR B (T1 database foundation) is separately authorized and under implementation. PR C–H remain gated on separate owner authorization.
+- **Scope:** This document records the architecture contract. The separately authorized PR B implements only the T1 database foundation; it does not authorize later Stage 3.3 tasks or Stage 3.4/3.5 work.
 
 This addendum is normative for Stage 3.3 wherever the original proposal leaves a question open or conflicts with it. It supersedes the provisional portions of the original architecture proposal §§5–12 and §14. ADR-011–ADR-013 remain accepted; the credential-storage refinement is recorded in accepted ADR-018 (narrow supersession of ADR-013's verifier-only device credential storage sentence; enrollment-token verifiers remain one-way SHA-256).
 
@@ -156,7 +156,7 @@ A lease cancelled by waiver cannot be revived. Late agent report or completion r
 
 ## 6. Database and Migration 0007 contract
 
-Migration `0007_stage_3_3_agent_commands_and_recovery` is a frozen online-only migration contract (not yet implemented; scheduled for PR B). It must preflight historical data, preserve all existing Stage 3.1/3.2 indexes and rows, run `PRAGMA foreign_key_check`, and contain no cascade deletes on command, event, credential, nonce, or recovery-audit records.
+Migration `0007_stage_3_3_agent_commands_and_recovery` is a frozen online-only migration contract implemented in PR B. It must preflight historical data, preserve all existing Stage 3.1/3.2 indexes and rows, run `PRAGMA foreign_key_check`, and contain no cascade deletes on command, event, credential, nonce, or recovery-audit records.
 
 ### 6.1 Enrollment and devices
 
@@ -258,8 +258,8 @@ All agent GET and POST routes require HMAC + freshness + device authorization. O
 
 | PR | Scope | Status |
 | --- | --- | --- |
-| **PR A** | T0 — Documentation contract freeze | Active (this PR) |
-| **PR B** | T1 — Database foundation and migration 0007 | Not started (not authorized) |
+| **PR A** | T0 — Documentation contract freeze | Merged (`PR #21`, `e7026ddd`) |
+| **PR B** | T1 — Database foundation and migration 0007 | In progress (authorized; branch `feat/m3-stage-3-3-pr-b-database-foundation`) |
 | **PR C** | T2 + T3 — Enrollment and cryptographic security | Not started (not authorized) |
 | **PR D** | T4 — Targets and session lifecycle | Not started (not authorized) |
 | **PR E** | T5 — Sequential lease engine | Not started (not authorized) |
@@ -267,4 +267,4 @@ All agent GET and POST routes require HMAC + freshness + device authorization. O
 | **PR G** | T7 — Recovery and reconciler | Not started (not authorized) |
 | **PR H** | T8 — Integration and release gate | Not started (not authorized) |
 
-Architecture baseline (`PR #20`) is merged at `11798bcb86a41d01ef74d6aa660f93eba13e86b64ae5f6ac51da51a563c291a5`, and **D1–D7** are approved and frozen in PR A. **PR A authorizes documentation contract freeze only.** PR B and all subsequent implementation stages remain blocked until the owner separately authorizes each stage.
+Architecture baseline (`PR #20`) is merged at `11798bcb86a41d01ef74d6aa660f93eba13e86b64ae5f6ac51da51a563c291a5`; PR A (`#21`, merge `e7026ddd`) froze **D1–D7**. The owner separately authorized PR B T1 only. PR C–H, Stage 3.4, and Stage 3.5 remain blocked until separately authorized.

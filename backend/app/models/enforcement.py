@@ -1,0 +1,212 @@
+"""Stage 3.3 device enrollment, enforcement targets, commands, and recovery records."""
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import (
+    CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, String,
+    Text, UniqueConstraint, Uuid, text,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.ids import new_uuid
+from app.core.time import utc_now
+from app.models.base import Base
+
+
+class EnforcementDevice(Base):
+    __tablename__ = "enforcement_devices"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'revoked')", name="ck_enforcement_devices_status"),
+        CheckConstraint("credential_version >= 1", name="ck_enforcement_devices_credential_version"),
+        CheckConstraint("replaced_device_id IS NULL OR replaced_device_id != id", name="ck_enforcement_devices_not_self_replaced"),
+        CheckConstraint("length(trim(display_name)) BETWEEN 1 AND 120", name="ck_enforcement_devices_display_name"),
+        CheckConstraint("(status = 'active' AND revoked_at IS NULL AND revoke_reason IS NULL) OR (status = 'revoked' AND revoked_at IS NOT NULL AND revoke_reason IN ('decommission', 'compromise'))", name="ck_enforcement_devices_revocation_consistency"),
+        CheckConstraint("revoke_reason IS NULL OR revoke_reason IN ('decommission', 'compromise')", name="ck_enforcement_devices_revoke_reason"),
+        CheckConstraint("target_version >= 0", name="ck_enforcement_devices_target_version"),
+        CheckConstraint("length(target_hash) = 64", name="ck_enforcement_devices_target_hash"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    credential_ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    credential_key_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    credential_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    replaced_device_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoke_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    target_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    target_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945")
+
+
+class EnforcementEnrollmentToken(Base):
+    __tablename__ = "enforcement_enrollment_tokens"
+    __table_args__ = (
+        CheckConstraint("expires_at > created_at", name="ck_enrollment_tokens_expiry"),
+        CheckConstraint("(redeemed_at IS NULL AND redeemed_device_id IS NULL) OR (redeemed_at IS NOT NULL AND redeemed_device_id IS NOT NULL)", name="ck_enrollment_tokens_redemption_pair"),
+        CheckConstraint("length(token_verifier) = 64", name="ck_enrollment_tokens_verifier_length"),
+        CheckConstraint("length(trim(created_by)) >= 1", name="ck_enrollment_tokens_created_by"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    token_verifier: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    replaces_device_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    redeemed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    redeemed_device_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(120), nullable=False)
+
+
+class DeviceCredentialAudit(Base):
+    __tablename__ = "device_credential_audits"
+    __table_args__ = (
+        CheckConstraint("action IN ('enrollment', 're-enrollment', 'revocation')", name="ck_device_credential_audits_action"),
+        CheckConstraint("credential_version >= 1", name="ck_device_credential_audits_version"),
+        CheckConstraint("length(trim(actor_reference)) >= 1", name="ck_device_credential_audits_actor"),
+        UniqueConstraint("idempotency_key", name="uq_device_credential_audits_idempotency"),
+        Index("ix_device_credential_audits_device_created", "device_id", "created_at"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    device_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=False)
+    replaced_device_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=True)
+    action: Mapped[str] = mapped_column(String(20), nullable=False)
+    credential_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    actor_reference: Mapped[str] = mapped_column(String(120), nullable=False)
+    review_note: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class EnforcementTarget(Base):
+    __tablename__ = "enforcement_targets"
+    __table_args__ = (
+        UniqueConstraint("device_id", "target_key", name="uq_enforcement_targets_device_key"),
+        CheckConstraint("length(trim(target_key)) BETWEEN 1 AND 255", name="ck_enforcement_targets_key"),
+        CheckConstraint("length(trim(display_name)) BETWEEN 1 AND 120", name="ck_enforcement_targets_display_name"),
+        CheckConstraint("enabled IN (0, 1)", name="ck_enforcement_targets_enabled"),
+        CheckConstraint("force_terminate IN (0, 1)", name="ck_enforcement_targets_force_terminate"),
+        Index("ix_enforcement_targets_device_enabled", "device_id", "enabled"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    device_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=False)
+    target_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    enabled: Mapped[bool] = mapped_column(nullable=False, default=True)
+    force_terminate: Mapped[bool] = mapped_column(nullable=False, default=False, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
+class EnforcementTargetSnapshot(Base):
+    __tablename__ = "enforcement_target_snapshots"
+    __table_args__ = (
+        UniqueConstraint("device_id", "version", name="uq_target_snapshots_device_version"),
+        CheckConstraint("version >= 1", name="ck_target_snapshots_version"),
+        CheckConstraint("length(hash) = 64", name="ck_target_snapshots_hash"),
+        Index("ix_target_snapshots_device_hash", "device_id", "hash"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    device_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    canonical_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class SessionCommand(Base):
+    __tablename__ = "session_commands"
+    __table_args__ = (
+        CheckConstraint("sequence_number BETWEEN 1 AND 2147483647", name="ck_session_commands_sequence"),
+        CheckConstraint("command_type IN ('pause', 'stop')", name="ck_session_commands_type"),
+        CheckConstraint("status IN ('pending', 'acknowledged', 'recovery_required', 'completed', 'waived', 'superseded')", name="ck_session_commands_status"),
+        CheckConstraint("length(trim(idempotency_key)) BETWEEN 1 AND 64", name="ck_session_commands_idempotency_key"),
+        CheckConstraint("length(request_hash) = 64", name="ck_session_commands_request_hash"),
+        CheckConstraint("status NOT IN ('acknowledged', 'completed') OR acknowledged_at IS NOT NULL", name="ck_session_commands_acknowledged_at"),
+        CheckConstraint("(status = 'completed' AND completed_at IS NOT NULL) OR (status != 'completed' AND completed_at IS NULL)", name="ck_session_commands_completed_at"),
+        CheckConstraint("(status IN ('pending', 'acknowledged', 'recovery_required') AND resolved_at IS NULL) OR (status IN ('completed', 'waived', 'superseded') AND resolved_at IS NOT NULL)", name="ck_session_commands_resolved_at"),
+        UniqueConstraint("entertainment_session_id", "sequence_number", name="uq_session_commands_session_sequence"),
+        UniqueConstraint("entertainment_session_id", "idempotency_key", name="uq_session_commands_session_idempotency"),
+        Index("uq_session_commands_single_unresolved", "entertainment_session_id", unique=True, sqlite_where=text("status IN ('pending', 'acknowledged', 'recovery_required')")),
+        Index("ix_session_commands_device_status", "device_id", "status"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    entertainment_session_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("entertainment_sessions.id"), nullable=False)
+    device_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=False)
+    lease_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("entertainment_session_leases.id"), nullable=True)
+    sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    command_type: Mapped[str] = mapped_column(String(8), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
+    idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failure_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class SessionCommandEvent(Base):
+    __tablename__ = "session_command_events"
+    __table_args__ = (
+        CheckConstraint("event_sequence BETWEEN 1 AND 2147483647", name="ck_session_command_events_sequence"),
+        CheckConstraint("event_type IN ('created', 'delivered', 'acknowledged', 'retry', 'deadline_elapsed', 'completion_received', 'failed', 'superseded', 'waived')", name="ck_session_command_events_type"),
+        CheckConstraint("length(trim(actor_class)) BETWEEN 1 AND 64", name="ck_session_command_events_actor"),
+        UniqueConstraint("command_id", "event_sequence", name="uq_session_command_events_command_sequence"),
+        Index("ix_session_command_events_command_occurred", "command_id", "occurred_at"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    command_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("session_commands.id"), nullable=False)
+    event_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    actor_class: Mapped[str] = mapped_column(String(64), nullable=False)
+    details: Mapped[dict | list | None] = mapped_column(JSON, nullable=True)
+
+
+class LeaseRecoveryAudit(Base):
+    __tablename__ = "lease_recovery_audits"
+    __table_args__ = (
+        CheckConstraint("action IN ('evidence_reconciled', 'owner_waiver')", name="ck_lease_recovery_audits_action"),
+        CheckConstraint("target_action IS NULL OR target_action IN ('pause', 'stop')", name="ck_lease_recovery_audits_target_action"),
+        CheckConstraint("(action = 'owner_waiver' AND target_action IS NOT NULL AND target_action IN ('pause', 'stop')) OR (action = 'evidence_reconciled' AND target_action IS NULL)", name="ck_lease_recovery_audits_action_target_consistency"),
+        CheckConstraint("entitlement_type IN ('wallet', 'extension')", name="ck_lease_recovery_audits_entitlement_type"),
+        CheckConstraint("length(trim(review_note)) BETWEEN 1 AND 1000", name="ck_lease_recovery_audits_review_note"),
+        CheckConstraint("length(trim(actor_reference)) BETWEEN 1 AND 120", name="ck_lease_recovery_audits_actor"),
+        UniqueConstraint("idempotency_key", name="uq_lease_recovery_audits_idempotency"),
+        UniqueConstraint("lease_id", name="uq_lease_recovery_audits_lease"),
+        Index("ix_lease_recovery_audits_lease", "lease_id", "created_at"),
+        Index("ix_lease_recovery_audits_session", "entertainment_session_id", "created_at"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    entertainment_session_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("entertainment_sessions.id"), nullable=False)
+    lease_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("entertainment_session_leases.id"), nullable=False)
+    device_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=False)
+    command_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("session_commands.id"), nullable=True)
+    action: Mapped[str] = mapped_column(String(24), nullable=False)
+    target_action: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    entitlement_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    previous_lease_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    final_lease_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    review_note: Mapped[str] = mapped_column(String(1000), nullable=False)
+    actor_reference: Mapped[str] = mapped_column(String(120), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    resolved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class DeviceRequestNonce(Base):
+    __tablename__ = "device_request_nonces"
+    __table_args__ = (
+        UniqueConstraint("device_id", "nonce", name="uq_device_request_nonces_device_nonce"),
+        CheckConstraint("length(trim(nonce)) BETWEEN 1 AND 64", name="ck_device_request_nonces_nonce"),
+        CheckConstraint("expires_at > created_at", name="ck_device_request_nonces_expiry"),
+        Index("ix_device_request_nonces_expires_at", "expires_at"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    device_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=False)
+    nonce: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

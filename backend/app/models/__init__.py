@@ -1,6 +1,11 @@
 """SQLAlchemy ORM models package."""
 
 from app.models.base import Base
+from app.models.enforcement import (
+    DeviceCredentialAudit, DeviceRequestNonce, EnforcementDevice,
+    EnforcementEnrollmentToken, EnforcementTarget, EnforcementTargetSnapshot,
+    LeaseRecoveryAudit, SessionCommand, SessionCommandEvent,
+)
 from app.models.debt import (
     DebtLot,
     DebtRepaymentAllocation,
@@ -34,6 +39,12 @@ __all__ = [
     "CreditLot",
     "CreditLotReservation",
     "DebtLot",
+    "DeviceCredentialAudit",
+    "DeviceRequestNonce",
+    "EnforcementDevice",
+    "EnforcementEnrollmentToken",
+    "EnforcementTarget",
+    "EnforcementTargetSnapshot",
     "DebtRepaymentAllocation",
     "EntertainmentExtensionRequest",
     "EntertainmentLeaseReport",
@@ -48,6 +59,9 @@ __all__ = [
     "FocusSessionReviewAudit",
     "FocusSessionSegment",
     "IdempotencyRecord",
+    "LeaseRecoveryAudit",
+    "SessionCommand",
+    "SessionCommandEvent",
     "RewardPolicy",
     "WalletAllocation",
     "WalletTransaction",

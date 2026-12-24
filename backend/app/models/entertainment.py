@@ -56,6 +56,7 @@ class EntertainmentSession(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    device_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=True)
     activity_label: Mapped[str] = mapped_column(String(80), nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
@@ -176,6 +177,11 @@ class EntertainmentSessionLease(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    device_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=True)
+    target_snapshot_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_target_snapshots.id"), nullable=True)
+    target_snapshot_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    signing_key_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    contract_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     entertainment_session_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("entertainment_sessions.id"), nullable=False
     )

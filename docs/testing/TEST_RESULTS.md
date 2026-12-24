@@ -466,3 +466,29 @@
 ## Run #1 — Initial Milestone 1 Suite (`2026-12-19`)
 
 - `pytest -v` → **38 passed, 0 failed** (5 warnings) in `3.64s`.
+
+## Run #20 — Milestone 3 Stage 3.3 PR B T1 Database Foundation (`2026-12-24`, Local)
+
+- **Branch:** `feat/m3-stage-3-3-pr-b-database-foundation` (based on post-PR-A `main` commit `e7026ddd73737387709840d71d0e27d47fa356dc125ca0c7ccba49c8bd25a91e`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). No runtime or development dependency was changed. No GitHub Actions CI is configured.
+- **Commands Executed (from `backend/`):**
+  ```powershell
+  ..\.venv\Scripts\python.exe -m pip check
+  ..\.venv\Scripts\pytest.exe -q
+  $env:TYMORA_DATABASE_URL = "sqlite:///.../pr_b_migration_check.db"
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe downgrade -1
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ..\.venv\Scripts\alembic.exe downgrade base
+  ..\.venv\Scripts\alembic.exe upgrade head
+  ..\.venv\Scripts\alembic.exe check
+  ```
+- **Outcome:**
+  - Single-process `pytest -q` → **`330 passed, 0 failed`** (`460 warnings`) in `264.67s` (`exit 0`). Includes `24` database tests, `19` Migration `0006` tests, and `6` new Migration `0007` tests.
+  - `python -m pip check` → `No broken requirements found.` (`exit 0`).
+  - Full Alembic lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check -> downgrade base -> upgrade head -> check`) exited `0`; every `alembic check` reported `No new upgrade operations detected.`
+  - SQLite pragma & FK verification against fresh head (`0007_stage_3_3_agent_commands_and_recovery`): `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `PRAGMA foreign_key_check == []`, `29` tables (excluding `alembic_version`), and every FK on the 11 entertainment/Stage 3.3 tables uses `ON DELETE NO ACTION`.
+  - Migration `0007` tests verify historical row/index preservation, online-only upgrade/downgrade, sequence overflow rejection without schema mutation, new FKs and key constraints, the D3 non-NULL `target_action` guard, safe empty-schema downgrade, and refusal to downgrade when Stage 3.3 data exists.
+- **Warnings:** SQLAlchemy warns that SQLite cannot reflect the two existing expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`) during metadata comparison; those indexes are explicitly checked for exact preservation by the Migration `0007` regression test. Also observed `StarletteDeprecationWarning` (`httpx`/`starlette.testclient`) and 15 legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.

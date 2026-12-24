@@ -1,6 +1,6 @@
 # Database Design Addendum — Stage 3.3 Migration 0007 (Contract Frozen; Not Implemented)
 
-This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not alter the accepted 0001–0006 migrations or existing wallet/debt invariants. Migration name: `0007_stage_3_3_agent_commands_and_recovery` (scheduled for PR B; not yet implemented). Online-only SQLite migration; preflight historical rows, preserve data, verify critical indexes and run `PRAGMA foreign_key_check` before commit.
+This is the Stage 3.3 schema addendum to [DATABASE.md](DATABASE.md). It does not alter the accepted 0001–0006 migrations or existing wallet/debt invariants. Migration name: `0007_stage_3_3_agent_commands_and_recovery` (scheduled for PR B; not yet implemented). Online-only SQLite migration; preflight historical rows, preserve data, verify critical indexes and run `PRAGMA foreign_key_check` before commit. Downgrade is also online-only and refuses to run once Stage 3.3 records or non-NULL session/lease bindings exist, preventing destructive loss of device, command, nonce, or recovery history.
 
 ## 1. Enrollment and device tables
 
@@ -64,7 +64,7 @@ Constraints/indexes:
 - Required **D3** CHECK constraints:
   - `ck_lease_recovery_audits_action`: `action IN ('evidence_reconciled', 'owner_waiver')`.
   - `ck_lease_recovery_audits_target_action`: `target_action IS NULL OR target_action IN ('pause', 'stop')`.
-  - `ck_lease_recovery_audits_action_target_consistency`: `(action = 'owner_waiver' AND target_action IN ('pause', 'stop')) OR (action = 'evidence_reconciled' AND target_action IS NULL)`.
+  - `ck_lease_recovery_audits_action_target_consistency`: `(action = 'owner_waiver' AND target_action IS NOT NULL AND target_action IN ('pause', 'stop')) OR (action = 'evidence_reconciled' AND target_action IS NULL)`. The explicit `IS NOT NULL` guard is required because SQLite treats a NULL-valued CHECK expression as passing.
 - Append-only; no cascade; indexes by lease and session. One successful waiver/reconciliation per lease.
 
 ### device_request_nonces
