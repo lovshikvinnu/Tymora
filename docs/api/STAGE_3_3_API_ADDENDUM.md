@@ -1,12 +1,12 @@
-# API Specification Addendum — Stage 3.3 (Proposed)
+# API Specification Addendum — Stage 3.3 (Contract Frozen; Not Implemented)
 
-This document is the Stage 3.3 future-route addendum to [API_SPEC.md](API_SPEC.md). It does not change implemented Stage 3.1/3.2 endpoints. It reconciles the Stage 3.3 contract with the existing canonical route names in API_SPEC §5. It is documentation-only and remains subject to independent architecture review.
+This document is the Stage 3.3 future-route addendum to [API_SPEC.md](API_SPEC.md). It does not change implemented Stage 3.1/3.2 endpoints. It reconciles the Stage 3.3 contract with the existing canonical route names in API_SPEC §5 and incorporates approved owner decisions **D1–D7**. Documentation contract freeze only (PR A); PR B–H are unimplemented and separately gated.
 
 ## Authorization classes
 
 - **Owner/browser:** loopback Host + Origin/Referer allowlist + Sec-Fetch-Site + `X-Tymora-Request` on mutations. Non-browser callers are rejected even when trusted local services are enabled.
-- **Agent/device:** every GET and POST under `/api/v1/agent/*` requires HMAC-SHA256 device authentication, timestamp/nonce replay protection, and device/resource binding. CSRF header is not authentication.
-- **Enrollment:** one-time enrollment token only, atomically redeemed once.
+- **Agent/device:** every GET and POST under `/api/v1/agent/*` (except initial enrollment redemption) requires HMAC-SHA256 device authentication, timestamp/nonce replay protection, and device/resource binding. CSRF header is not authentication.
+- **Enrollment:** `POST /api/v1/agent/enrollments` uses a one-time enrollment token only, atomically redeemed once under `BEGIN IMMEDIATE`; no device HMAC authentication and no mandatory `Idempotency-Key` (**D7**).
 - **Recovery/waiver:** owner/browser only. Agent credentials are never accepted.
 
 ## Owner/browser routes
@@ -18,24 +18,54 @@ This document is the Stage 3.3 future-route addendum to [API_SPEC.md](API_SPEC.m
 | GET `/api/v1/entertainment-sessions/current` | Read-only current non-terminal session plus command/lease summary. |
 | GET `/api/v1/entertainment-sessions/{session_id}` | Read-only detail, segments, lease and command history. |
 | POST `/api/v1/entertainment-sessions/{session_id}/pause` | Required Idempotency-Key. Persist command and return 202 while agent confirmation is pending. |
-| POST `/api/v1/entertainment-sessions/{session_id}/resume` | Return 200; require paused session, no unresolved lease/command, available entitlement and no active focus. |
+| POST `/api/v1/entertainment-sessions/{session_id}/resume` | Return 200; require paused session, no unresolved lease/command, available entitlement and no active focus (ADR-010). Request schema has optional `device_id`: **mandatory** when resuming a historical paused session with `device_id IS NULL`; already-bound sessions permit omission or exact match; a different `device_id` returns `409 INVALID_STATE_TRANSITION`. Binding and resume execute atomically inside `BEGIN IMMEDIATE` (**D1**). |
 | POST `/api/v1/entertainment-sessions/{session_id}/stop` | Required Idempotency-Key. Return 202 when agent action is required; return 200 for already-paused clean Stop finalized synchronously. |
-| POST `/api/v1/entertainment-sessions/{session_id}/recovery/waive` | Required Idempotency-Key, explicit confirmation and mandatory review_note; owner-only audited recovery. |
-| GET `/api/v1/devices` | Read-only enrolled-device list/status. |
-| POST `/api/v1/devices/{device_id}/revoke` | Owner-only revocation with required Idempotency-Key and explicit reason (`decommission` or `compromise`). Credential replacement after revocation uses a local owner CLI operation to issue a one-time enrollment token; neither token nor device secret is returned to the dashboard. |
+| POST `/api/v1/entertainment-sessions/{session_id}/recovery/waive` | Required Idempotency-Key, explicit confirmation and mandatory `review_note` (1–1000 trimmed chars); owner-only audited recovery. Command-less waivers require explicit `target_action: "pause" | "stop"` (no inference); contradiction with an active command returns `409`; `pause` preserves unused extension authorization, `stop` releases it via `debt_service.release_extension_authorization_in_tx()` (**D3**). |
+| GET `/api/v1/devices` | Existing read-only owner/browser endpoint ordered deterministically by `created_at DESC, id DESC`. See contract table below. |
+| POST `/api/v1/devices/{device_id}/revoke` | Owner-only revocation with required Idempotency-Key and explicit reason (`decommission` or `compromise`). Revoked devices are never reactivated (**D4**). Credential replacement after revocation uses a local owner CLI operation to issue a fresh one-time enrollment token with `replaces_device_id`; re-enrollment creates a new `device_id`. Neither token nor device secret is returned to the dashboard. |
 | GET/PUT `/api/v1/devices/{device_id}/targets` | Read or replace the device's validated executable target configuration. PUT creates a new target version/hash. |
+
+### `GET /api/v1/devices` contract
+
+- **Ordering:** `created_at DESC, id DESC` (deterministic).
+- **Response fields:**
+  - `device_id`: UUIDv4, non-null.
+  - `display_name`: string, `VARCHAR(120)`, non-null (trimmed and validated to `1–120` chars during enrollment).
+  - `status`: `"active" | "revoked"`.
+  - `created_at`: UTC timestamp.
+  - `replaced_device_id`: nullable UUIDv4.
+  - `last_seen_at`: nullable UTC timestamp.
+  - `revoked_at`: nullable UTC timestamp.
+  - `revoke_reason`: nullable `"decommission" | "compromise"`.
+  - `target_version`: non-null integer `>= 0`.
+  - `target_hash`: non-null `CHAR(64)`, 64-character hex SHA-256.
+- **Strict exclusions:** MUST NOT include plaintext HMAC secrets, `credential_ciphertext`, `credential_key_id`, or enrollment token values/verifiers.
+- **Correlation:** For lost-response enrollment recovery (**D7**), the local CLI's `redeemed_device_id` is authoritative for correlating a consumed enrollment token with `GET /api/v1/devices.device_id`. Other metadata is supporting information only.
 
 ## Agent routes
 
 | Method and path | Contract |
 | --- | --- |
-| POST `/api/v1/agent/enrollments` | Redeem one-time enrollment token; return device ID and credential once (201). This preserves the route name in API_SPEC §5. |
+| POST `/api/v1/agent/enrollments` | One-time enrollment token redemption (**D7**). No mandatory `Idempotency-Key` and no device HMAC auth. Atomic `BEGIN IMMEDIATE` token consumption, device creation, and audit insertion. Validates trimmed `display_name` (1–120 chars). Returns plaintext HMAC secret **only** in the initial HTTP `201` response; never cached in `idempotency_records`. Duplicate redemption cannot create another device or replay the secret. |
 | GET `/api/v1/agent/state` | Device-authenticated session, lease/command reconciliation state, target snapshot, and current root-signed Ed25519 key-revocation list with version/issued/expiry metadata. |
 | GET `/api/v1/agent/commands/next` | Device-authenticated at-least-once command poll; returns same immutable command ID until resolved. |
-| POST `/api/v1/agent/leases/renew` | Check unresolved command before settlement. If an eligible naturally expired prior lease is settled but wallet exhaustion prevents a next lease, commit prior settlement and return 200 with `prior_settlement`, `next_lease: null`, `denial_reason: "INSUFFICIENT_CREDITS"`, and `cutoff_required: true`; do not raise an exception that rolls back settlement. |
+| POST `/api/v1/agent/leases/renew` | Check unresolved command before settlement (**D2**). If an eligible naturally expired prior lease is settled but the next lease cannot be issued, commit prior settlement and return HTTP `200` with `prior_settlement`, `next_lease: null`, `cutoff_required: true`, and `denial_reason` (`"INSUFFICIENT_CREDITS"` for wallet exhaustion; `"EXTENSION_NOT_AVAILABLE"` for extension exhausted, unavailable, released, or revoked). Never roll back a valid previous settlement. |
 | POST `/api/v1/agent/leases/{lease_id}/report` | Standalone natural-expiry/ordinary lease report only. Must not settle a lease bound to an active command. |
 | POST `/api/v1/agent/commands/{command_id}/ack` | Acknowledge exact command; duplicate acknowledgement is idempotent. |
 | POST `/api/v1/agent/commands/{command_id}/complete` | Single atomic enforcement-stopped confirmation and final usage report (when command.lease_id is non-null), settlement, segment closure and session finalization. |
+
+## Enrollment response-loss recovery (D7)
+
+This is a trusted **local owner CLI read-only inspection operation**, not a new HTTP endpoint:
+1. Enrollment commits (`POST /api/v1/agent/enrollments`).
+2. HTTP `201` response is lost.
+3. Token remains permanently consumed.
+4. Owner inspects token status via the trusted local owner CLI using `token_id`.
+5. CLI returns non-secret metadata including `redeemed_device_id` (never plaintext secret, `credential_ciphertext`, or `credential_key_id`).
+6. `redeemed_device_id` is the authoritative correlation key with `GET /api/v1/devices.device_id`.
+7. Owner revokes/decommissions the unusable device via `POST /api/v1/devices/{device_id}/revoke`.
+8. Owner creates a fresh token with `replaces_device_id` (**D4**).
+9. Re-enrollment creates a new `device_id`.
 
 ## Command completion request
 

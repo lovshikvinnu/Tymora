@@ -2,7 +2,7 @@
 
 - **Decision ID:** ADR-014
 - **Date:** 2026-12-23
-- **Status:** proposed (owner-approved direction; detailed protocol pending architecture approval)
+- **Status:** accepted (Stage 3.3 contract frozen in PR A; PR B–H unimplemented)
 
 ## Context and Problem
 
@@ -37,4 +37,4 @@ The user has explicitly approved the direction that dashboard Pause/Stop command
 
 ## Stage 3.3 Binding Resolution
 
-See [Stage 3.3 Architecture Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md). Owner routes are `/entertainment-sessions/{id}/pause` and `/stop`; the session remains `active` until the agent's atomic completion or explicit audited waiver. Clean Stop on an already-paused session completes synchronously. Detailed state and API semantics in the addendum are normative for this proposal.
+See [Stage 3.3 Architecture Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md). Owner routes are `POST /api/v1/entertainment-sessions/{session_id}/pause` and `/stop`; the session remains `active` until the agent's atomic completion or explicit audited waiver. Clean Stop on an already-paused session completes synchronously. Resume (`POST /api/v1/entertainment-sessions/{session_id}/resume`) accepts optional `device_id` (mandatory for legacy `device_id IS NULL` paused sessions; mismatch returns `409 INVALID_STATE_TRANSITION`; atomic bind + resume + ADR-010 check inside `BEGIN IMMEDIATE`, **D1**). Detailed state and API semantics in the addendum are normative and frozen for Stage 3.3 implementation.

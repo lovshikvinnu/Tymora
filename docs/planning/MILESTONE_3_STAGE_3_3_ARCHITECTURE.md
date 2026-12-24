@@ -1,11 +1,11 @@
 # Milestone 3 Stage 3.3 — Controlled Entertainment Lifecycle & Agent Lease API Architecture
 
-- **Status:** Proposed architecture for owner review
-- **Baseline:** `main` at `be07da535c1bbc86fed33269e0a13da887d94818367cc078676145546a7170ff` (PR #19)
-- **Scope:** Documentation and architecture only. No runtime implementation is authorized by this document.
-- **Related decisions:** ADR-010, ADR-011, ADR-012, ADR-013; proposed ADR-014 through ADR-017.
+- **Status:** Accepted architecture baseline (`PR #20` merged); implementation contracts frozen in PR A (PR B–H unimplemented and separately gated)
+- **Baseline:** `main` at `11798bcb86a41d01ef74d6aa660f93eba13e86b64ae5f6ac51da51a563c291a5` (Stage 3.3 architecture baseline merge; prior Stage 3.2 T6 closeout was `be07da535c1bbc86fed33269e0a13da887d94818367cc078676145546a7170ff`, PR #19)
+- **Scope:** Documentation and contract freeze only. No runtime implementation is authorized by this document.
+- **Related decisions:** ADR-010, ADR-011, ADR-012, ADR-013; accepted Stage 3.3 contract ADRs ADR-014 through ADR-018.
 
-> **Binding resolution:** The original proposal's provisional/open sections are superseded by [MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md](MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md). Supporting contracts: [API addendum](../api/STAGE_3_3_API_ADDENDUM.md), [Migration 0007 database addendum](../database/STAGE_3_3_DATABASE_ADDENDUM.md), [security addendum](../architecture/STAGE_3_3_SECURITY_ADDENDUM.md), and proposed [ADR-018](../adr/ADR-018-device-hmac-and-ed25519-lease-signing.md). The original proposal remains historical context; the resolution addendum is normative where they differ.
+> **Binding resolution:** The original proposal's provisional/open sections are superseded by [MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md](MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md). Supporting contracts: [API addendum](../api/STAGE_3_3_API_ADDENDUM.md), [Migration 0007 database addendum](../database/STAGE_3_3_DATABASE_ADDENDUM.md), [security addendum](../architecture/STAGE_3_3_SECURITY_ADDENDUM.md), and accepted [ADR-018](../adr/ADR-018-device-hmac-and-ed25519-lease-signing.md). The original proposal remains historical context; the resolution addendum is normative where they differ.
 
 ## 1. Purpose and Stage Boundary
 
@@ -240,6 +240,6 @@ This is a planning proposal. It does not authorize any implementation task.
 - Stage 3.3 remains documentation-only until the owner separately authorizes implementation.
 
 
-## Stage 3.3 Architecture Resolution (PR #20)
+## Stage 3.3 Architecture Resolution & Contract Freeze (PR #20 Baseline; PR A Freeze)
 
-The binding owner decisions and technical contracts are now consolidated in [Stage 3.3 Architecture Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md). It supersedes provisional/open portions of the original proposal, including the provisional API/state/security/persistence sections. Supporting contracts: [API addendum](../api/STAGE_3_3_API_ADDENDUM.md), [Migration 0007 schema addendum](../database/STAGE_3_3_DATABASE_ADDENDUM.md), and [security addendum](../architecture/STAGE_3_3_SECURITY_ADDENDUM.md). ADR-018 records the proposed HMAC/Ed25519 refinement. All remain proposed pending independent re-review; implementation is not authorized.
+The binding owner decisions (**D1–D7**) and technical contracts are consolidated in [Stage 3.3 Architecture Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md). It supersedes provisional/open portions of the original proposal, including the provisional API/state/security/persistence sections. Supporting contracts: [API addendum](../api/STAGE_3_3_API_ADDENDUM.md), [Migration 0007 schema addendum](../database/STAGE_3_3_DATABASE_ADDENDUM.md), and [security addendum](../architecture/STAGE_3_3_SECURITY_ADDENDUM.md). [ADR-014](../adr/ADR-014-dashboard-controlled-session-transitions.md)–[ADR-018](../adr/ADR-018-device-hmac-and-ed25519-lease-signing.md) are accepted as frozen Stage 3.3 implementation contracts (not yet implemented). PR A freezes documentation contracts only and does not authorize PR B or any subsequent implementation stage.

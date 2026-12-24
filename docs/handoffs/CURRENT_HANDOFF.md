@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
-**Handoff Date:** 2026-12-23  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.2 Complete (`PR #19` merged); Stage 3.3 Architecture Resolution Awaiting Independent Re-review**  
-**Latest Merged `main` Commit:** `be07da535c1bbc86fed33269e0a13da887d94818367cc078676145546a7170ff` (`PR #19` Stage 3.2 T6 final verification and closeout)  
-**Active Documentation Branch:** `docs/m3-stage-3-3-architecture-v2` — Stage 3.3 architecture proposal/resolution and ADR-014–ADR-018 plus API/database/security addenda (documentation only; awaiting independent re-review).  
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Milestone 3 Stage 0 (`PR #11`), Milestone 3 Stage 3.1 (`PR #12`), and Milestone 3 Stage 3.2 (`PRs #14`–`#19`) are merged into `main`. **Stage 3.3 (Controlled Entertainment Session Lifecycle & Agent Leases)**, **Stage 3.4 (Windows Enforcement Agent)**, and **Stage 3.5 (Dashboard)** remain **unimplemented** and require separate architecture/planning review and explicit owner authorization before coding. No GitHub Actions CI is configured; all reported tests ran locally.
+**Handoff Date:** 2026-12-24  
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.3 PR A (T0 — Documentation Contract Freeze)**  
+**Latest Merged `main` Commit:** `11798bcb86a41d01ef74d6aa660f93eba13e86b64ae5f6ac51da51a563c291a5` (`PR #20` Stage 3.3 architecture baseline merge; prior `PR #19` Stage 3.2 T6 closeout at `be07da535c1bbc86fed33269e0a13da887d94818367cc078676145546a7170ff`)  
+**Active Documentation Branch:** `docs/m3-stage-3-3-pr-a-contract-freeze` — Stage 3.3 PR A documentation-only contract freeze (**D1–D7**, `GET /api/v1/devices`, exact LF-terminated domain separators, accepted `ADR-014`–`ADR-018`).  
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Milestone 3 Stage 0 (`PR #11`), Milestone 3 Stage 3.1 (`PR #12`), Milestone 3 Stage 3.2 (`PRs #14`–`#19`), and Stage 3.3 architecture baseline (`PR #20` @ `11798bc`) are merged into `main`. **PR A authorizes documentation contract freeze only.** **PR B–H** (Stage 3.3 implementation), **Stage 3.4 (Windows Enforcement Agent)**, and **Stage 3.5 (Dashboard)** remain **unimplemented** and are **not authorized**. No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
@@ -51,7 +51,15 @@
 
 ## 4. Next Authorized Gate
 
-1. **Completed:** Stage 3.2 T6 closeout merged via PR `#19`; latest `main` is `be07da5`.
-2. **Current Gate:** Review [Stage 3.3 Architecture Proposal](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE.md), [Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md), API/database/security addenda, and proposed ADRs `ADR-014`–`ADR-018`. Owner-approved decisions and delegated defaults are documented; exact final PR head requires independent re-review.
-3. **Authorization:** Stage 3.3 implementation is NOT authorized. Documentation corrections in PR #20 do not authorize code, migrations, or an implementation branch. No application code, migrations, or agent implementation may begin until architecture review is complete and the owner explicitly authorizes the implementation stage.
-4. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories when creating or reviewing branches.
+1. **Completed:** Stage 3.2 T6 closeout (`PR #19` @ `be07da5`) and Stage 3.3 architecture baseline (`PR #20` @ `11798bc`) merged into `main`.
+2. **Active (PR A):** T0 — Documentation contract freeze (`docs(m3): freeze Stage 3.3 implementation contracts`) locking **D1–D7**, `GET /api/v1/devices`, exact LF-terminated domain separators (`16`/`22`/`24` bytes), and accepted `ADR-014`–`ADR-018`. Strictly 24 existing Markdown files; zero code, migration, dependency, test-code, or new-file changes.
+3. **Planned Delivery Sequence (Not Authorized):**
+   - **PR B:** T1 — Database foundation and migration 0007
+   - **PR C:** T2 + T3 — Enrollment and cryptographic security
+   - **PR D:** T4 — Targets and session lifecycle
+   - **PR E:** T5 — Sequential lease engine
+   - **PR F:** T6 — Durable Pause/Stop commands
+   - **PR G:** T7 — Recovery and reconciler
+   - **PR H:** T8 — Integration and release gate
+4. **Authorization:** Approval to implement PR A does **not** authorize PR B or any subsequent implementation stage.
+5. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.

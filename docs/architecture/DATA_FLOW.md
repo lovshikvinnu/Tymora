@@ -1,6 +1,6 @@
 # Tymora Core Data Flows
 
-> **Related:** [API_SPEC.md](../api/API_SPEC.md) · [DATABASE.md](../database/DATABASE.md) · [ADR-003](../adr/ADR-003-ledger-credit-lots-and-fifo-expiry.md) · [ADR-004](../adr/ADR-004-focus-session-segments-and-recovery-review.md) · [ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md) · [ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md) · [ADR-011](../adr/ADR-011-server-authoritative-entertainment-entitlements.md) · [ADR-012](../adr/ADR-012-explicit-extension-debt-accounting.md) · [ADR-013](../adr/ADR-013-windows-enforcement-agent.md) *(Note: ADR-005 and ADR-007 are superseded)*
+> **Related:** [API_SPEC.md](../api/API_SPEC.md) · [DATABASE.md](../database/DATABASE.md) · [ADR-003](../adr/ADR-003-ledger-credit-lots-and-fifo-expiry.md) · [ADR-004](../adr/ADR-004-focus-session-segments-and-recovery-review.md) · [ADR-008](../adr/ADR-008-interrupted-focus-recovery-and-audit.md) · [ADR-010](../adr/ADR-010-focus-entertainment-mutual-exclusion.md) · [ADR-011](../adr/ADR-011-server-authoritative-entertainment-entitlements.md) · [ADR-012](../adr/ADR-012-explicit-extension-debt-accounting.md) · [ADR-013](../adr/ADR-013-windows-enforcement-agent.md) · [ADR-014](../adr/ADR-014-dashboard-controlled-session-transitions.md)–[ADR-018](../adr/ADR-018-device-hmac-and-ed25519-lease-signing.md) *(Note: ADR-005 and ADR-007 are superseded)*
 
 ---
 
@@ -65,22 +65,27 @@ sequenceDiagram
     SVC->>DB: BEGIN IMMEDIATE; ADR-010 check; verify spendable credit > 0 & enrolled device; insert session + segment #1
     DB-->>API: 201 Created
 
-    AG->>API: POST /agent/leases/renew (device credential + Idempotency-Key)
+    AG->>API: POST /agent/leases/renew (HMAC + nonce + Idempotency-Key)
     API->>SVC: renew_lease()
-    SVC->>DB: BEGIN IMMEDIATE; settle prior lease if present; reserve <= 30s FIFO across unexpired lots (never crossing lot expiry)
-    DB-->>AG: Bounded lease (or block signal when spendable == 0)
+    SVC->>DB: BEGIN IMMEDIATE; check unresolved command; settle prior lease; reserve <= 30s FIFO (or commit settlement & return 200 cutoff_required=true)
+    DB-->>AG: Signed Ed25519 lease (or 200 cutoff: INSUFFICIENT_CREDITS / EXTENSION_NOT_AVAILABLE)
 
-    U->>API: POST /entertainment-sessions/{id}/pause
-    API->>SVC: pause_entertainment_session()
-    SVC->>DB: BEGIN IMMEDIATE; close segment; reconcile active lease; release unused reservations; status=paused
-    DB-->>API: 200 OK
+    U->>API: POST /entertainment-sessions/{id}/pause (Idempotency-Key)
+    API->>SVC: request_pause_command()
+    SVC->>DB: BEGIN IMMEDIATE; insert durable pause command; block renewals; session stays active
+    DB-->>API: 202 Accepted (command_id, session_status=active, transition_pending=true)
+
+    AG->>API: POST /agent/commands/{cmd_id}/complete (HMAC + nonce + Idempotency-Key)
+    API->>SVC: complete_command()
+    SVC->>DB: BEGIN IMMEDIATE; settle bound lease; close segment; status=paused; command=completed
+    DB-->>AG: 200 OK (session_status=paused)
 
     Note over U,AG: When spendable == 0, agent blocks configured apps unless user quotes & confirms extension (max 900s, debt cap 3600s)
 
     U->>API: POST /entertainment-sessions/{id}/stop (Idempotency-Key)
-    API->>SVC: stop_entertainment_session()
-    SVC->>DB: BEGIN IMMEDIATE; reconcile final lease; release unused reservations/exposure; status=completed (no implicit debt)
-    DB-->>API: 200 OK
+    API->>SVC: request_stop_command()
+    SVC->>DB: BEGIN IMMEDIATE; insert durable stop command (or finalize synchronously if cleanly paused)
+    DB-->>API: 202 Accepted (active) / 200 OK (already paused & clean)
 ```
 
 - Paused entertainment intervals do not create segments and do not consume credits; wall-clock lot expiry continues during pauses.

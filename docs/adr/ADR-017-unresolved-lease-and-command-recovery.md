@@ -2,7 +2,7 @@
 
 - **Decision ID:** ADR-017
 - **Date:** 2026-12-23
-- **Status:** proposed
+- **Status:** accepted (Stage 3.3 contract frozen in PR A; PR B–H unimplemented)
 
 ## Context and Problem
 
@@ -38,4 +38,4 @@ The exact waiver accounting representation, audit schema, owner confirmation UX,
 
 ## Stage 3.3 Binding Resolution
 
-Owner waiver requires explicit confirmation and a mandatory review note. Wallet waiver releases active reservations, materializes expired lots in the same transaction, and creates no report/spend. Extension waiver creates no DebtLot and does not increase consumed seconds; Pause retains unused authorization, Stop releases it. Waived leases reject late reports. A revoked device may submit only the exact final report for a lease issued before revocation. Startup recovery is read-only and never auto-settles or finalizes. See the [resolution addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md).
+Owner waiver requires explicit confirmation and a mandatory trimmed review note (1–1000 characters). A command-less waiver requires explicit `target_action: "pause" | "stop"` (no inference; contradiction with an active command returns `409`; enforced by `ck_lease_recovery_audits_action`, `ck_lease_recovery_audits_target_action`, and `ck_lease_recovery_audits_action_target_consistency`, **D3**). Wallet waiver releases active reservations, calls `wallet_service.materialize_expired_lots()` in the same transaction, and creates no report/spend. Extension waiver creates no DebtLot and does not increase consumed seconds; Pause retains unused authorization, Stop releases it via `debt_service.release_extension_authorization_in_tx()`. Waived leases reject late reports. Revoked-device handling distinguishes reason: `decommission` permits only the exact pre-revocation final report/completion with same-key idempotent replay, while `compromise` hard-blocks all post-revocation requests and requires owner waiver. Startup recovery is read-only and never auto-settles or finalizes. See the [resolution addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md).

@@ -60,12 +60,14 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
     - Multi-lot FIFO allocation (`expires_at ASC, created_at ASC, id ASC`), deterministic `created_at` and UUID tie-breaking, partial consumption (`partially_consumed`), exact depletion (`depleted`/`consumed`), exact `expires_at == now_utc` exclusion, trusted server issuance clock rejection of backdated timestamps (`TypeError`) with single-timestamp consistency, and strict rejection (never clamping) when requested lease duration crosses earliest reserved lot expiry.
     - `threading.Barrier(4)` concurrent reservation exclusivity and concurrent lease settlement serialization, reservation & durable `0s`-report idempotency/conflict tests surviving `idempotency_records` deletion, multiple spend transactions per `entertainment_session_id`, and atomic rollback.
     - Overdue `100s` lot / `30s` active reservation cases (`0s`, `20s`, `30s`, `unsettled_missing` blocking new leases until late valid report), `S + A + O_unreserved` wallet cap headroom blocking artificial headroom until settlement + expiry materialization, read-only `GET /api/v1/wallet` (`reserved_balance_seconds` + per-lot `reserved_seconds`/`spendable_seconds`), and Migration `0005` populated upgrade, `downgrade()` safety refusals, mismatched partial-index rejection (columns, uniqueness, order, `WHERE` predicate), historical preflight failure, and offline rejection.
-- **Controlled Entertainment Session HTTP Lifecycle (`FEAT-006`, Milestone 3 Stage 3.3 — Not Yet Implemented):**
-  - Single non-terminal entertainment session (`active` or `paused`) enforced (`HTTP 409`); ADR-010 active-session exclusion remains atomic.
-  - `start` requires positive unexpired spendable credit and an enrolled/available Windows agent; configured app-process use is counted once across all targets.
-  - `pause` closes/reconciles the lease and consumes no paused time; `resume` obtains a fresh lease and rechecks credit-lot expiry.
-  - `stop` finalizes the last lease and releases unused reservations. Late stop never creates debt; legacy `overdraft_seconds` remains zero for new sessions.
-  - At normal exhaustion, the agent blocks configured apps. Extensions require a separate explicit confirmation under ADR-012.
+- **Controlled Entertainment Session HTTP Lifecycle (`FEAT-006`, Milestone 3 Stage 3.3 — Contract Frozen in PR A; PR B–H Not Yet Implemented):**
+  - Single non-terminal entertainment session (`active` or `paused`) enforced (`HTTP 409`); ADR-010 active-session exclusion remains atomic in `BEGIN IMMEDIATE`.
+  - `start` requires positive unexpired spendable credit and an active enrolled device; configured app-process use is counted once across all targets.
+  - `pause` and `stop` on an active session create durable commands returning `202` (`session_status: "active"`, `transition_pending: true`) until atomic agent completion (`POST /api/v1/agent/commands/{command_id}/complete`) settles the lease and finalizes the session; clean `stop` on a paused session returns `200` synchronously.
+  - `resume` accepts optional `device_id`, mandates it when resuming a historical paused session with `device_id IS NULL`, rejects mismatch with `409 INVALID_STATE_TRANSITION`, and binds atomically inside `BEGIN IMMEDIATE` (**D1**).
+  - `POST /api/v1/agent/leases/renew` commits eligible prior settlement and returns HTTP `200` with `next_lease: null`, `cutoff_required: true`, and `denial_reason` (`INSUFFICIENT_CREDITS` or `EXTENSION_NOT_AVAILABLE`, **D2**) when the next lease cannot be issued.
+  - Command-less owner recovery waiver requires explicit `target_action: "pause" | "stop"` (**D3**); DB checks enforce `ck_lease_recovery_audits_action`, `ck_lease_recovery_audits_target_action`, and `ck_lease_recovery_audits_action_target_consistency`; contradiction with an active command returns `409`.
+  - Late stop never creates debt; legacy `overdraft_seconds` remains zero for new sessions. Extensions require a separate explicit confirmation under ADR-012.
 - **Focus & Entertainment Mutual Exclusion (`ADR-010`):**
   - Running focus session blocks entertainment `start` and `resume` (`HTTP 409`); running entertainment session blocks focus `start` and `resume` (`HTTP 409`).
   - Paused session of one type coexists with running session of the other type, and cannot resume until the conflicting active session is paused/stopped/completed.
@@ -121,9 +123,12 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
 - **HTTP APIs & Security (`Q4`):** `POST /api/v1/extension-requests`, `POST /api/v1/extension-requests/{request_id}/confirm` (`201`/`200` replay, `{}` only, `paused` session without auto-resume/lease), strictly read-only `GET /api/v1/debt` & signed `GET /api/v1/debt/transactions` (full 20-table snapshot zero-write proof, omitted `idempotency_key`), end-to-end Stage 3.2 HTTP flow, and `LocalhostSecurityMiddleware` enforcement.
 - **Remaining Stage 3.3 Deferred Coverage:** Controlled entertainment session HTTP lifecycle (`/api/v1/entertainment-sessions*`), public agent lease routes (`/api/v1/agent/leases/*`), and audited `unsettled_missing` recovery flows.
 
+- **RFC 8785 JCS & Cryptography (`D5`, `D6`):** Deterministic JCS test vectors for UTF-16 code-unit property ordering, unpaired surrogate rejection, canonical string escaping, raw UTF-8 output, no insignificant whitespace, unescaped `/`, rejection of floats/`Decimal`/`NaN`/±Infinity, and integer bounds `-(2^53 - 1)`..`+(2^53 - 1)`. Exact LF-terminated domain separators verified (`16`/`22`/`24` bytes). Dedicated temporary key fixtures used in tests; prod/dev fail closed on missing/corrupted/mismatched keys.
+- **Enrollment, Provenance & Devices (`D4`, `D7`):** `POST /api/v1/agent/enrollments` verified without mandatory `Idempotency-Key` or HMAC auth, single-use atomic `BEGIN IMMEDIATE` redemption, plaintext secret only in initial `201`, never cached in `idempotency_records`, duplicate redemption cannot create a device or replay the secret. Re-enrollment creates a new `device_id` preserving `replaces_device_id` / `replaced_device_id`. `GET /api/v1/devices` verified read-only (`created_at DESC, id DESC`), exact non-secret fields, excluding secrets/`credential_ciphertext`/`credential_key_id`/tokens. Local owner CLI `token_id` inspection returns `redeemed_device_id` for lost-response recovery.
+
 ### 5.3 Agent, Authentication, and Enforcement (`FEAT-103`, Stage 3.4)
 
-- One-time enrollment, unique per-device credential, credential hash/verifier at server, DPAPI-protected local storage, rotation and revocation.
+- One-time enrollment, unique per-device 256-bit HMAC-SHA256 secret (AES-256-GCM encrypted at rest at backend per ADR-018; DPAPI-protected local storage on Windows), revoke-and-re-enroll replacement (**D4**), and revocation (`decommission` vs `compromise`).
 - `X-Tymora-Request` alone cannot authenticate agent writes; revoked/unknown devices receive no leases.
 - Agent observes only configured process identities/running state; no content, titles, screenshots, keystrokes, or messages are collected.
 - Multiple configured apps share one clock; overlapping processes do not multiply usage.
@@ -133,7 +138,7 @@ Executed against real SQLite (`WAL` mode, `PRAGMA foreign_keys = ON`, `PRAGMA bu
 
 ### 5.4 API, Concurrency, and Read Semantics
 
-- Extension quote/confirm, agent enrollment, lease report/renewal, stop, and revocation writes require idempotency and execute atomically inside `BEGIN IMMEDIATE`.
+- Extension quote/confirm, pause/stop, recovery waiver, lease report/renewal, command completion, and revocation writes require idempotency and execute atomically inside `BEGIN IMMEDIATE`. Initial enrollment (`POST /api/v1/agent/enrollments`) has no mandatory `Idempotency-Key` and relies on atomic single-use token consumption (**D7**).
 - Lease sequence and report replay protection are checked inside the same transaction as reservation/debt settlement.
 - Debt and wallet GET APIs are strictly read-only and do not reconcile leases, materialize expiry, or prune idempotency records.
 - ADR-010 active focus/entertainment mutual exclusion remains race-safe under concurrent start/resume and lease operations.

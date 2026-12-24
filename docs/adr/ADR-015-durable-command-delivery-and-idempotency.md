@@ -2,7 +2,7 @@
 
 - **Decision ID:** ADR-015
 - **Date:** 2026-12-23
-- **Status:** proposed
+- **Status:** accepted (Stage 3.3 contract frozen in PR A; PR B–H unimplemented)
 
 ## Context and Problem
 
@@ -35,4 +35,4 @@ Agent polling and HTTP responses can be lost, duplicated, delayed, or replayed. 
 
 ## Stage 3.3 Binding Resolution
 
-The binding command states are `pending`, `acknowledged`, `recovery_required`, `completed`, `waived`, and `superseded`. There is no `executing` state. Ack deadline is 10 seconds; completion deadline is 30 seconds after acknowledgement (40 seconds after creation if unacknowledged); expiry moves to recovery and never finalizes. Pause may be superseded by Stop. A single `/agent/commands/{id}/complete` request atomically submits final enforcement-stop confirmation and usage report, settles the bound lease, and finalizes the session. See the [resolution addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md).
+The binding command states are `pending`, `acknowledged`, `recovery_required`, `completed`, `waived`, and `superseded`. There is no `executing` state. Acknowledgement deadline is 10 seconds after command creation (moves to `recovery_required` if unacknowledged; no second completion timer while unacknowledged); completion deadline is 30 seconds after acknowledgement. Expiry moves to `recovery_required` and never settles or finalizes. Pause may be superseded by Stop. A single `POST /api/v1/agent/commands/{command_id}/complete` request atomically submits final enforcement-stop confirmation and usage report, settles the bound lease, and finalizes the session. On `POST /api/v1/agent/leases/renew`, an eligible prior lease settlement commits and returns HTTP `200` with `next_lease: null`, `cutoff_required: true`, and `denial_reason` (`INSUFFICIENT_CREDITS` or `EXTENSION_NOT_AVAILABLE`, **D2**) when the next lease cannot be issued. See the [resolution addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md).

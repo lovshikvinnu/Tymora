@@ -38,7 +38,7 @@
 - **Timestamps:** UTC ISO-8601 strings ending in `Z` (e.g., `"2026-12-19T09:15:30Z"`).
 - **Time & Credit Units:** Integer seconds everywhere (`60`, `10800`, `14400`, `172800`).
 - **Idempotency:**
-  - `POST /api/v1/sessions/{session_id}/complete`, `POST /api/v1/sessions/{session_id}/review`, `POST /api/v1/entertainment-sessions/{session_id}/stop`, extension request/confirmation, agent enrollment, lease renewal/report, and device revocation require `Idempotency-Key: <uuid>` (max 64 chars).
+  - `POST /api/v1/sessions/{session_id}/complete`, `POST /api/v1/sessions/{session_id}/review`, `POST /api/v1/entertainment-sessions/{session_id}/pause`, `POST /api/v1/entertainment-sessions/{session_id}/stop`, `POST /api/v1/entertainment-sessions/{session_id}/recovery/waive`, extension request/confirmation, lease renewal/report, command completion, and device revocation require `Idempotency-Key: <uuid>` (max 64 chars). Initial enrollment (`POST /api/v1/agent/enrollments`) does **not** require `Idempotency-Key` and is never cached in `idempotency_records` (**D7**).
   - Replaying the same `Idempotency-Key` with an identical payload returns the cached response.
   - Reusing the same `Idempotency-Key` with a **mismatched payload or target resource** returns `HTTP 409 Conflict` (`IDEMPOTENCY_KEY_CONFLICT`).
 
@@ -87,17 +87,19 @@
 | Entertainment | `GET` | `/api/v1/entertainment-sessions` | List entertainment sessions (paginated) | No |
 | Entertainment | `GET` | `/api/v1/entertainment-sessions/current` | Get current non-terminal entertainment session | No |
 | Entertainment | `GET` | `/api/v1/entertainment-sessions/{session_id}` | Get entertainment session & segments | No |
-| Entertainment | `POST` | `/api/v1/entertainment-sessions/{session_id}/pause` | Close active segment; enter `paused` | No |
-| Entertainment | `POST` | `/api/v1/entertainment-sessions/{session_id}/resume` | Open new active segment; enter `active` | No |
-| Entertainment | `POST` | `/api/v1/entertainment-sessions/{session_id}/stop` | Stop session and reconcile the final lease; no implicit debt | **Required** |
+| Entertainment | `POST` | `/api/v1/entertainment-sessions/{session_id}/pause` | Create durable pause command (`202`; session stays `active` until agent completion) | **Required** |
+| Entertainment | `POST` | `/api/v1/entertainment-sessions/{session_id}/resume` | Resume paused session (optional `device_id`; mandatory for legacy `NULL` device, **D1**) | No |
+| Entertainment | `POST` | `/api/v1/entertainment-sessions/{session_id}/stop` | Create durable stop command (`202`) or synchronously finalize clean paused stop (`200`) | **Required** |
+| Entertainment *(Future)* | `POST` | `/api/v1/entertainment-sessions/{session_id}/recovery/waive` | Owner-only audited waiver (`target_action` required if command-less, **D3**) | **Required** |
 | Extensions *(Stage 3.2)* | `POST` | `/api/v1/extension-requests` | Create a non-binding extension quote | **Required** |
 | Extensions *(Stage 3.2)* | `POST` | `/api/v1/extension-requests/{request_id}/confirm` | Explicitly confirm exact extension and create authorization | **Required** |
 | Debt *(Stage 3.2)* | `GET` | `/api/v1/debt` | Read current outstanding debt and debt lots | No |
 | Debt *(Stage 3.2)* | `GET` | `/api/v1/debt/transactions` | Read debt grants and repayment allocations | No |
-| Agent *(Future)* | `POST` | `/api/v1/agent/enrollments` | Redeem one-time enrollment and provision device credential | **Required** |
-| Agent *(Future)* | `POST` | `/api/v1/agent/leases/renew` | Submit prior lease usage and receive next bounded lease | **Required** |
-| Agent *(Future)* | `POST` | `/api/v1/agent/leases/{lease_id}/report` | Submit final/early lease usage report | **Required** |
-| Device Management *(Future)* | `POST` | `/api/v1/devices/{device_id}/revoke` | Owner revokes an enrolled enforcement device | **Required** |
+| Agent *(Future)* | `POST` | `/api/v1/agent/enrollments` | Redeem one-time token under `BEGIN IMMEDIATE`; return secret once (`201`, **D7**) | No |
+| Agent *(Future)* | `POST` | `/api/v1/agent/leases/renew` | Submit prior lease usage and receive next bounded lease or `200` cutoff (**D2**) | **Required** |
+| Agent *(Future)* | `POST` | `/api/v1/agent/leases/{lease_id}/report` | Submit standalone natural-expiry/ordinary lease usage report | **Required** |
+| Device Management *(Future)* | `GET` | `/api/v1/devices` | Read-only enrolled device list (`created_at DESC, id DESC`, non-secret fields) | No |
+| Device Management *(Future)* | `POST` | `/api/v1/devices/{device_id}/revoke` | Owner revokes an enrolled enforcement device (`decommission` \| `compromise`) | **Required** |
 | Wallet | `GET` | `/api/v1/wallet` | Read-only balance & non-expired credit lots | No |
 | Wallet | `GET` | `/api/v1/wallet/transactions` | Read-only paginated ledger history | No |
 | Policy | `GET` | `/api/v1/policy` | Get active reward policy | No |
@@ -203,11 +205,12 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 
 #### Agent device APIs and authentication *(Future Stages 3.3–3.4 — Not Implemented)*
 
-- `POST /api/v1/agent/enrollments` redeems a one-time enrollment token and provisions a unique per-device credential. The server stores a verifier/hash; the Windows agent stores the credential using Windows-protected local storage.
-- `POST /api/v1/agent/leases/renew` submits the previous lease's usage report and, only after successful settlement, returns the next bounded lease.
-- `POST /api/v1/agent/leases/{lease_id}/report` finalizes an early-ended lease or reports usage before pause/stop.
-- `POST /api/v1/devices/{device_id}/revoke` is an owner-authorized dashboard operation protected by browser CSRF checks; it revokes the device credential and prevents future lease issuance.
-- Agent mutations require device authentication, lease/sequence validation, replay protection, and idempotency. `X-Tymora-Request` is not agent authentication. The browser dashboard never receives the device credential. An agent credential cannot revoke another device.
+- `POST /api/v1/agent/enrollments` redeems a one-time enrollment token under `BEGIN IMMEDIATE` (**D7**; no mandatory `Idempotency-Key`, no device HMAC auth, never cached in `idempotency_records`) and returns the plaintext 256-bit HMAC secret only in the initial HTTP `201` response. The backend stores it encrypted with AES-256-GCM (OS-protected master key; decrypted internally in memory solely for HMAC verification per [ADR-018](../adr/ADR-018-device-hmac-and-ed25519-lease-signing.md)); the Windows agent stores it with DPAPI. Lost enrollment responses recover via trusted local read-only owner CLI `token_id` inspection (`redeemed_device_id`), revocation, and fresh re-enrollment with `replaces_device_id` (**D4**).
+- `GET /api/v1/devices` is read-only (`created_at DESC, id DESC`), returns non-secret fields only (`device_id`, `display_name`, `status`, `created_at`, `replaced_device_id`, `last_seen_at`, `revoked_at`, `revoke_reason`, `target_version`, `target_hash`), and excludes secrets, ciphertext, `credential_key_id`, and token values/verifiers.
+- `POST /api/v1/agent/leases/renew` submits the previous lease's usage report; if settlement commits but the next lease cannot be issued, it returns HTTP `200` with `next_lease: null`, `cutoff_required: true`, and `denial_reason` (`"INSUFFICIENT_CREDITS"` or `"EXTENSION_NOT_AVAILABLE"`, **D2**).
+- `POST /api/v1/agent/leases/{lease_id}/report` finalizes a standalone natural-expiry/ordinary lease report (command-bound final leases settle via `POST /api/v1/agent/commands/{command_id}/complete`).
+- `POST /api/v1/devices/{device_id}/revoke` is an owner-authorized dashboard operation protected by browser CSRF checks; it revokes the device (`decommission` or `compromise`), never reactivates it, and prevents future lease issuance.
+- Authenticated agent routes require HMAC-SHA256 device authentication, lease/sequence validation, ±60s timestamp/10-minute nonce replay protection, and idempotency where specified. `X-Tymora-Request` is not agent authentication. The browser dashboard never receives the device credential. An agent credential cannot revoke another device.
 
 #### Failure behavior
 
@@ -285,6 +288,6 @@ Requires `Idempotency-Key` and `X-Tymora-Request`.
 See [ADR Index](../adr/README.md) (`ADR-003`, `ADR-004`, `ADR-006`, `ADR-008`, `ADR-010`, `ADR-011`, `ADR-012`, `ADR-013`).
 
 
-## Stage 3.3 Future Contract Addendum (Proposed; Not Implemented)
+## Stage 3.3 Future Contract Addendum (Contract Frozen; Not Implemented)
 
-The Stage 3.3 future routes and their authentication, idempotency, response, and atomic completion semantics are defined in [STAGE_3_3_API_ADDENDUM.md](STAGE_3_3_API_ADDENDUM.md). That addendum reconciles and supersedes the provisional Stage 3.3 route candidates in §5 and the provisional entertainment lifecycle notes in §6.2. It does not change any implemented Stage 3.1/3.2 endpoint. Stage 3.3 remains unimplemented and requires independent architecture approval and explicit owner authorization.
+The Stage 3.3 future routes and their authentication, idempotency, **D1–D7**, `GET /api/v1/devices`, cutoff, waiver, and atomic completion semantics are defined in [STAGE_3_3_API_ADDENDUM.md](STAGE_3_3_API_ADDENDUM.md). That addendum reconciles and supersedes the provisional Stage 3.3 route candidates in §5 and the provisional entertainment lifecycle notes in §6.2. It does not change any implemented Stage 3.1/3.2 endpoint. Stage 3.3 implementation (PR B–H) remains unimplemented and requires explicit owner authorization per stage.
