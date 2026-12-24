@@ -12,9 +12,9 @@ The dashboard may be closed or disconnected while the Windows enforcement agent 
 
 1. Finalize the session immediately when the owner clicks Pause/Stop. Rejected: this can discard active lease usage and falsely claim enforcement stopped.
 2. Let the agent autonomously decide all session transitions. Rejected: owner intent and session state would be difficult to audit and control.
-3. Persist an owner command, require agent acknowledgement/execution and final report, then finalize after settlement. Proposed.
+3. Persist an owner command, require agent acknowledgement and final report, then finalize after settlement. Selected.
 
-## Proposed Decision
+## Historical proposal — superseded by the accepted Stage 3.3 binding resolution
 
 1. The authenticated owner/dashboard may request Pause or Stop.
 2. The backend persists a command and marks the session transition pending in the same transaction.
@@ -25,7 +25,7 @@ The dashboard may be closed or disconnected while the Windows enforcement agent 
 7. A dashboard request is initially reported as pending; the UI must not show confirmed paused/completed until backend finalization.
 8. If the agent disappears or a report is unresolved, the session remains pending/recovery-required. No timeout is a successful transition.
 
-The user has explicitly approved the direction that dashboard Pause/Stop commands require agent acknowledgement and a final usage report. The detailed status machine, deadlines, retry policy, persistence schema, and recovery semantics in this ADR remain proposed until reviewed.
+The preceding outline records the original proposal and is retained for decision history only. Its incomplete details are superseded by the accepted [Stage 3.3 Architecture Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md), which freezes the command states, acknowledgement/completion deadlines, retry policy, persistence constraints, Pause-to-Stop supersession, atomic completion, and audited recovery semantics. Those contracts are accepted; their implementation remains gated to PR B–H and requires separate owner authorization.
 
 ## Consequences and Trade-offs
 
