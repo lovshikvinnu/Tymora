@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from app.api.v1.agent_commands import router as agent_commands_router
 from app.api.v1.agent_enrollment import router as agent_enrollment_router
 from app.api.v1.agent_leases import router as agent_leases_router
 from app.api.v1.debt import router as debt_router
@@ -26,3 +27,4 @@ api_v1_router.include_router(targets_router)
 api_v1_router.include_router(entertainment_router)
 api_v1_router.include_router(agent_enrollment_router)
 api_v1_router.include_router(agent_leases_router)
+api_v1_router.include_router(agent_commands_router)

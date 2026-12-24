@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-24
 - **Baseline:** `main` at `11798bcb86a41d01ef74d6aa660f93eba13e86b64ae5f6ac51da51a563c291a5` (PR #20 merged); PR A (`docs(m3): freeze Stage 3.3 implementation contracts`)
-- **Status:** Accepted architecture and frozen implementation contracts (D1–D7 approved). PR A (`#21`), PR B (`#22`, `a230614`), PR C (`#23`, `b0cb31d`), and PR D (`#24`, `0e96818`) are merged; PR E (T5 sequential lease engine) is implemented and pending review/merge. PR F–H remain gated on separate owner authorization.
-- **Scope:** This document records the architecture contract. PR E implements only T5 (`GET /api/v1/agent/state`, `POST /api/v1/agent/leases/renew` with D2 cutoff semantics, `POST /api/v1/agent/leases/{lease_id}/report`, and Ed25519/JCS signed lease contracts); it does not authorize PR F–H or Stage 3.4/3.5 work.
+- **Status:** Accepted architecture and frozen implementation contracts (D1–D7 approved). PR A (`#21`), PR B (`#22`, `a230614`), PR C (`#23`, `b0cb31d`), PR D (`#24`, `0e96818`), and PR E (`#25`, `09c2c85`) are merged; PR F (T6 durable Pause/Stop commands) is implemented and pending review/merge. PR G–H remain gated on separate owner authorization.
+- **Scope:** This document records the architecture contract. PR F implements only T6 (owner `/pause` and `/stop`, agent `/commands/next`, `/ack`, and atomic `/complete`, supersession, decommission/compromise enforcement, and Stop-command guard on extension confirmation); it does not authorize PR G–H or Stage 3.4/3.5 work.
 
 This addendum is normative for Stage 3.3 wherever the original proposal leaves a question open or conflicts with it. It supersedes the provisional portions of the original architecture proposal §§5–12 and §14. ADR-011–ADR-013 remain accepted; the credential-storage refinement is recorded in accepted ADR-018 (narrow supersession of ADR-013's verifier-only device credential storage sentence; enrollment-token verifiers remain one-way SHA-256).
 
@@ -262,9 +262,9 @@ All agent GET and POST routes require HMAC + freshness + device authorization. O
 | **PR B** | T1 — Database foundation and migration 0007 | Merged (`PR #22`, `a230614`) |
 | **PR C** | T2 + T3 — Enrollment and cryptographic security | Merged (`PR #23`, `b0cb31d`) |
 | **PR D** | T4 — Targets and session lifecycle | Merged (`PR #24`, `0e96818`) |
-| **PR E** | T5 — Sequential lease engine | In progress (authorized; branch `feat/m3-stage-3-3-pr-e-sequential-lease-engine`) |
-| **PR F** | T6 — Durable Pause/Stop commands | Not started (not authorized) |
+| **PR E** | T5 — Sequential lease engine | Merged (`PR #25`, `09c2c85`) |
+| **PR F** | T6 — Durable Pause/Stop commands | In progress (authorized; branch `feat/m3-stage-3-3-pr-f-durable-pause-stop`) |
 | **PR G** | T7 — Recovery and reconciler | Not started (not authorized) |
 | **PR H** | T8 — Integration and release gate | Not started (not authorized) |
 
-Architecture baseline (`PR #20`) is merged at `11798bcb86a41d01ef74d6aa660f93eba13e86b64ae5f6ac51da51a563c291a5`; PR A (`#21`, `e7026ddd`), PR B (`#22`, `a230614`), PR C (`#23`, `b0cb31d`), and PR D (`#24`, `0e96818`) are merged. The owner separately authorized PR E (T5) only. PR F–H, Stage 3.4, and Stage 3.5 remain blocked until separately authorized.
+Architecture baseline (`PR #20`) is merged at `11798bcb86a41d01ef74d6aa660f93eba13e86b64ae5f6ac51da51a563c291a5`; PR A (`#21`, `e7026ddd`), PR B (`#22`, `a230614`), PR C (`#23`, `b0cb31d`), PR D (`#24`, `0e96818`), and PR E (`#25`, `09c2c85`) are merged. The owner separately authorized PR F (T6) only. PR G–H, Stage 3.4, and Stage 3.5 remain blocked until separately authorized.

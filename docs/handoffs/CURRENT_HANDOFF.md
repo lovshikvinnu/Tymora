@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-24  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.3 PR E (T5 — Sequential Lease Engine)**  
-**Latest Merged `main` Commit:** `0e96818c52b0fb3a67daff73db5e193bb6a696e5e733cc27b9400cec870f643c` (`PR #24` Stage 3.3 T4 targets and session lifecycle merge; prior `PR #23` T2/T3 at `b0cb31d`, `PR #22` T1 at `a230614`)  
-**Active Implementation Branch:** `feat/m3-stage-3-3-pr-e-sequential-lease-engine` — Stage 3.3 PR E (T5: `GET /api/v1/agent/state`, `POST /api/v1/agent/leases/renew` with D2 cutoff semantics, `POST /api/v1/agent/leases/{lease_id}/report`, Ed25519/JCS signed lease contracts, and `TYMORA_KEY_REVOCATION_LIST_FILE` fail-closed custody).  
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), PR A (`PR #21`), PR B (`PR #22`), PR C (`PR #23`), and PR D (`PR #24`) are merged into `main`. **PR E (T5) is authorized and implemented pending review/merge. PR F–H, Stage 3.4 (Windows Enforcement Agent), and Stage 3.5 (Dashboard) remain gated and are not authorized.** No GitHub Actions CI is configured; all reported tests ran locally.
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.3 PR F (T6 — Durable Pause/Stop Commands)**  
+**Latest Merged `main` Commit:** `09c2c85e6663892d79cf349fbf7b9dceafdcc1ecd9998c4007f11355739286df` (`PR #25` Stage 3.3 T5 sequential lease engine merge; prior `PR #24` T4 at `0e96818`, `PR #23` T2/T3 at `b0cb31d`, `PR #22` T1 at `a230614`)  
+**Active Implementation Branch:** `feat/m3-stage-3-3-pr-f-durable-pause-stop` — Stage 3.3 PR F (T6: owner `/pause` & `/stop`, Pause-to-Stop supersession, clean already-paused synchronous Stop HTTP `200`, agent `/commands/next`, `/ack`, atomic `/complete`, decommission exact-final-report auth, and Stop-command guard on extension confirmation).  
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), PR A (`PR #21`), PR B (`PR #22`), PR C (`PR #23`), PR D (`PR #24`), and PR E (`PR #25`) are merged into `main`. **PR F (T6) is authorized and implemented pending review/merge. PR G–H, Stage 3.4 (Windows Enforcement Agent), and Stage 3.5 (Dashboard) remain gated and are not authorized.** No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
@@ -27,7 +27,13 @@
 
 ---
 
-## 2. PR E T5 Verification Snapshot (`2026-12-24`, Local)
+## 2. PR F T6 Verification Snapshot (`2026-12-24`, Local)
+
+- **Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
+- **Backend regression:** Single-process `pytest -q` passed **`422 passed, 0 failed`** (`594 warnings`, `137.98s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #24.
+- **Migration & dependencies:** No new migration (reuses Migration `0007` verbatim) and no new dependencies. Alembic `upgrade head -> check -> downgrade -1 -> upgrade head -> check` exited `0` (`No new upgrade operations detected.`), `PRAGMA foreign_key_check == []`, `table_count=29`, `python -m pip check` clean (`exit 0`).
+
+### Previous PR E T5 Verification Snapshot (`2026-12-24`, Local)
 
 - **Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
 - **Backend regression:** Single-process `pytest -q` passed **`415 passed, 0 failed`** (`580 warnings`, `234.93s`, `exit 0`), including PR #25 review corrections (single trusted wallet issuance clock eliminating TOCTOU + lot-expiry boundary and extension release/revoke lifecycle regressions). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #23.
@@ -76,11 +82,10 @@
 
 ## 4. Current Authorized Gate
 
-1. **Completed:** Stage 3.2 T6 closeout (`PR #19`), Stage 3.3 architecture baseline (`PR #20`), PR A (`PR #21`, `e7026ddd`), PR B (`PR #22`, `a230614`), PR C (`PR #23`, `b0cb31d`), and PR D (`PR #24`, `0e96818`).
-2. **Active (PR E):** T5 — Sequential lease engine (`GET /api/v1/agent/state`, `POST /api/v1/agent/leases/renew` with D2 cutoff semantics, `POST /api/v1/agent/leases/{lease_id}/report`, Ed25519/JCS signed lease contracts, and `TYMORA_KEY_REVOCATION_LIST_FILE` fail-closed custody).
+1. **Completed:** Stage 3.2 T6 closeout (`PR #19`), Stage 3.3 architecture baseline (`PR #20`), PR A (`PR #21`, `e7026ddd`), PR B (`PR #22`, `a230614`), PR C (`PR #23`, `b0cb31d`), PR D (`PR #24`, `0e96818`), and PR E (`PR #25`, `09c2c85`).
+2. **Active (PR F):** T6 — Durable Pause/Stop commands (owner `/pause` & `/stop`, Pause-to-Stop supersession, clean already-paused synchronous Stop HTTP `200`, agent `/commands/next`, `/ack`, atomic `/complete`, decommission exact-final-report auth, and Stop-command guard on extension confirmation).
 3. **Planned Delivery Sequence (separately gated; not authorized yet):**
-   - **PR F:** T6 — Durable Pause/Stop commands
    - **PR G:** T7 — Recovery and reconciler
    - **PR H:** T8 — Integration and release gate
-4. **Authorization:** PR E (T5) is authorized. This does **not** authorize PR F–H or any later Stage 3.3/3.4/3.5 work.
+4. **Authorization:** PR F (T6) is authorized. This does **not** authorize PR G–H or any later Stage 3.3/3.4/3.5 work.
 5. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.
