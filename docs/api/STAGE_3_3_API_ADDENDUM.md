@@ -1,6 +1,6 @@
-# API Specification Addendum — Stage 3.3 (PR C Enrollment/Devices Implemented; PR D–H Not Implemented)
+# API Specification Addendum — Stage 3.3 (PR C–D Subset Implemented; PR E–H Not Implemented)
 
-This document is the Stage 3.3 future-route addendum to [API_SPEC.md](API_SPEC.md). It does not change implemented Stage 3.1/3.2 endpoints. It reconciles the Stage 3.3 contract with the existing canonical route names in API_SPEC §5 and incorporates approved owner decisions **D1–D7**. PR B (T1 database foundation) is merged (`a230614`). PR C implements only `POST /api/v1/agent/enrollments`, `GET /api/v1/devices`, and `POST /api/v1/devices/{device_id}/revoke` (pending review/merge). **Targets, entertainment sessions, leases, commands, and recovery routes (PR D–H) remain unimplemented and separately gated.**
+This document is the Stage 3.3 future-route addendum to [API_SPEC.md](API_SPEC.md). It does not change implemented Stage 3.1/3.2 endpoints. It reconciles the Stage 3.3 contract with the existing canonical route names in API_SPEC §5 and incorporates approved owner decisions **D1–D7**. PR B (`#22`, `a230614`) and PR C (`#23`, `b0cb31d`: `POST /api/v1/agent/enrollments`, `GET /api/v1/devices`, `POST /api/v1/devices/{device_id}/revoke`) are merged. PR D (T4, pending review/merge) implements `GET/PUT /api/v1/devices/{device_id}/targets`, `POST /api/v1/entertainment-sessions`, `GET /api/v1/entertainment-sessions`, `/current`, `/{session_id}`, and `POST /api/v1/entertainment-sessions/{session_id}/resume`. **Leases, durable Pause/Stop commands, recovery waiver, and reconciler (PR E–H) remain unimplemented and separately gated.**
 
 ## Authorization classes
 

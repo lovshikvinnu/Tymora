@@ -693,6 +693,13 @@ class TestT5SecurityAndScopeBoundaries:
             assert "/api/v1/debt" in route_paths
             assert "/api/v1/debt/transactions" in route_paths
             assert all("entertainment-policy" not in p for p in route_paths)
-            assert all("entertainment-sessions" not in p for p in route_paths)
-            assert all("/targets" not in p for p in route_paths)
+            assert {p for p in route_paths if "/targets" in p} == {
+                "/api/v1/devices/{device_id}/targets"
+            }
+            assert {p for p in route_paths if "entertainment-sessions" in p} == {
+                "/api/v1/entertainment-sessions",
+                "/api/v1/entertainment-sessions/current",
+                "/api/v1/entertainment-sessions/{session_id}",
+                "/api/v1/entertainment-sessions/{session_id}/resume",
+            }
             assert {p for p in route_paths if "/agent/" in p} == {"/api/v1/agent/enrollments"}

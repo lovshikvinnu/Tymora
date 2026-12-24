@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-24
 - **Baseline:** `main` at `11798bcb86a41d01ef74d6aa660f93eba13e86b64ae5f6ac51da51a563c291a5` (PR #20 merged); PR A (`docs(m3): freeze Stage 3.3 implementation contracts`)
-- **Status:** Accepted architecture and frozen implementation contracts (D1–D7 approved). PR A (`#21`) and PR B (`#22`, `a230614`) are merged; PR C (T2 + T3 enrollment and cryptographic security) is implemented and pending review/merge. PR D–H remain gated on separate owner authorization.
-- **Scope:** This document records the architecture contract. PR C implements only T2 + T3 (enrollment and cryptographic security); it does not authorize PR D–H or Stage 3.4/3.5 work.
+- **Status:** Accepted architecture and frozen implementation contracts (D1–D7 approved). PR A (`#21`), PR B (`#22`, `a230614`), and PR C (`#23`, `b0cb31d`) are merged; PR D (T4 targets and session lifecycle) is implemented and pending review/merge. PR E–H remain gated on separate owner authorization.
+- **Scope:** This document records the architecture contract. PR D implements only T4 (targets, canonical snapshots, session creation, read-only session queries, and D1 resume); it does not authorize PR E–H or Stage 3.4/3.5 work.
 
 This addendum is normative for Stage 3.3 wherever the original proposal leaves a question open or conflicts with it. It supersedes the provisional portions of the original architecture proposal §§5–12 and §14. ADR-011–ADR-013 remain accepted; the credential-storage refinement is recorded in accepted ADR-018 (narrow supersession of ADR-013's verifier-only device credential storage sentence; enrollment-token verifiers remain one-way SHA-256).
 
@@ -260,11 +260,11 @@ All agent GET and POST routes require HMAC + freshness + device authorization. O
 | --- | --- | --- |
 | **PR A** | T0 — Documentation contract freeze | Merged (`PR #21`, `e7026ddd`) |
 | **PR B** | T1 — Database foundation and migration 0007 | Merged (`PR #22`, `a230614`) |
-| **PR C** | T2 + T3 — Enrollment and cryptographic security | In progress (authorized; branch `feat/m3-stage-3-3-pr-c-enrollment-crypto-security`) |
-| **PR D** | T4 — Targets and session lifecycle | Not started (not authorized) |
+| **PR C** | T2 + T3 — Enrollment and cryptographic security | Merged (`PR #23`, `b0cb31d`) |
+| **PR D** | T4 — Targets and session lifecycle | In progress (authorized; branch `feat/m3-stage-3-3-pr-d-targets-session-lifecycle`) |
 | **PR E** | T5 — Sequential lease engine | Not started (not authorized) |
 | **PR F** | T6 — Durable Pause/Stop commands | Not started (not authorized) |
 | **PR G** | T7 — Recovery and reconciler | Not started (not authorized) |
 | **PR H** | T8 — Integration and release gate | Not started (not authorized) |
 
-Architecture baseline (`PR #20`) is merged at `11798bcb86a41d01ef74d6aa660f93eba13e86b64ae5f6ac51da51a563c291a5`; PR A (`#21`, `e7026ddd`) froze **D1–D7**; PR B (`#22`, `a230614`) merged T1 database foundation and Migration `0007`. The owner separately authorized PR C (T2 + T3) only. PR D–H, Stage 3.4, and Stage 3.5 remain blocked until separately authorized.
+Architecture baseline (`PR #20`) is merged at `11798bcb86a41d01ef74d6aa660f93eba13e86b64ae5f6ac51da51a563c291a5`; PR A (`#21`, `e7026ddd`), PR B (`#22`, `a230614`), and PR C (`#23`, `b0cb31d`) are merged. The owner separately authorized PR D (T4) only. PR E–H, Stage 3.4, and Stage 3.5 remain blocked until separately authorized.
