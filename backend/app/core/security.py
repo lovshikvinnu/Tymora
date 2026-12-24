@@ -33,12 +33,26 @@ _OWNER_ROUTE_PREFIXES = (
     "/api/v1/extension-requests",
     "/api/v1/entertainment-sessions",
 )
+# Stage 3.3 owner routes enforce browser-only policy on ALL methods (including GET/HEAD),
+# regardless of TYMORA_ALLOW_TRUSTED_LOCAL_SERVICES. Legacy Stage 1–3.2 read-only GETs
+# remain Host-checked per ADR-006 while still rejecting all non-browser mutations.
+_STRICT_BROWSER_ONLY_OWNER_PREFIXES = (
+    "/api/v1/devices",
+    "/api/v1/entertainment-sessions",
+)
 _ENROLLMENT_PATH = "/api/v1/agent/enrollments"
 _AGENT_PREFIX = "/api/v1/agent/"
 
 
 def _is_owner_route(path: str) -> bool:
     return any(path == prefix or path.startswith(f"{prefix}/") for prefix in _OWNER_ROUTE_PREFIXES)
+
+
+def _is_strict_browser_only_owner_route(path: str) -> bool:
+    return any(
+        path == prefix or path.startswith(f"{prefix}/")
+        for prefix in _STRICT_BROWSER_ONLY_OWNER_PREFIXES
+    )
 
 
 def _is_agent_route(path: str) -> bool:
@@ -141,6 +155,50 @@ class LocalhostSecurityMiddleware(BaseHTTPMiddleware):
                     ),
                 )
             if method not in _SUPPORTED_METHODS:
+                return _method_not_allowed(method)
+            return await call_next(request)
+
+        # Stage 3.3 owner routes (e.g. /api/v1/devices*, /api/v1/entertainment-sessions*)
+        # enforce browser-only access across ALL methods including GET/HEAD, regardless
+        # of TYMORA_ALLOW_TRUSTED_LOCAL_SERVICES. OPTIONS preflight passes only for
+        # explicitly allowlisted local origins.
+        if _is_strict_browser_only_owner_route(path):
+            if method == "OPTIONS":
+                origin = request.headers.get("origin", "").strip().lower()
+                if origin and origin in self._allowed_origins:
+                    return await call_next(request)
+                return _forbidden(
+                    "ORIGIN_NOT_ALLOWED",
+                    "CORS preflight origin is not allowed for owner routes.",
+                )
+            if classify_request_origin(request) != "browser":
+                return _forbidden(
+                    "LOCAL_SERVICE_NOT_ENABLED",
+                    "Non-browser access is forbidden on owner routes.",
+                )
+            origin = _extract_origin_from_headers(request)
+            if not origin or origin not in self._allowed_origins:
+                return _forbidden(
+                    "ORIGIN_NOT_ALLOWED",
+                    f"Origin {origin!r} is not in the allowed local origins.",
+                )
+            sec_fetch_site = request.headers.get("sec-fetch-site")
+            if sec_fetch_site is not None:
+                normalized_site = sec_fetch_site.strip().lower()
+                if normalized_site not in _ALLOWED_SEC_FETCH_SITES:
+                    return _forbidden(
+                        "CSRF_FAILED",
+                        f"Sec-Fetch-Site {normalized_site!r} rejected.",
+                    )
+            if method in _SAFE_METHODS:
+                return await call_next(request)
+            custom_header = request.headers.get(REQUIRED_CUSTOM_HEADER, "").strip()
+            if not custom_header:
+                return _forbidden(
+                    "CSRF_FAILED",
+                    f"Missing required {REQUIRED_CUSTOM_HEADER} header.",
+                )
+            if method not in _ALLOWED_MUTATING_METHODS:
                 return _method_not_allowed(method)
             return await call_next(request)
 

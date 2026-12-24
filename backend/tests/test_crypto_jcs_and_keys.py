@@ -383,6 +383,41 @@ class TestHMACCanonicalAndConstantTime:
         assert verify_hmac_signature(secret=secret, message=msg, signature_hex=sig.upper()) is False
         assert verify_hmac_signature(secret=secret, message=msg, signature_hex="0" * 64) is False
 
+    def test_rejects_raw_cr_lf_and_preserves_percent_encoded_newlines(self) -> None:
+        nonce = b64url_encode(secrets.token_bytes(16))
+
+        # Raw CR/LF in path, query, or method MUST be rejected.
+        for bad_method, bad_path, bad_query in (
+            ("GET\n", b"/api/v1/agent/state", b""),
+            ("GET\r", b"/api/v1/agent/state", b""),
+            ("GET", b"/api/v1/agent/a\nb", b""),
+            ("GET", b"/api/v1/agent/a\rb", b""),
+            ("GET", b"/api/v1/agent/state", b"k=v\ninjected"),
+            ("GET", b"/api/v1/agent/state", b"k=v\rinjected"),
+        ):
+            with pytest.raises(CryptoVerificationError):
+                build_canonical_hmac_message(
+                    method=bad_method,
+                    raw_path=bad_path,
+                    query_string=bad_query,
+                    timestamp=1700000000,
+                    nonce_b64=nonce,
+                    body=b"",
+                )
+
+        # Valid percent-encoded %0A / %0D sequences MUST be preserved verbatim.
+        msg = build_canonical_hmac_message(
+            method="GET",
+            raw_path=b"/api/v1/agent/a%0Ab",
+            query_string=b"x=%0D%0A",
+            timestamp=1700000000,
+            nonce_b64=nonce,
+            body=b"",
+        )
+        assert msg == (
+            f"GET\n/api/v1/agent/a%0Ab?x=%0D%0A\n1700000000\n{nonce}\n{EMPTY_BODY_SHA256}"
+        ).encode("ascii")
+
 
 class TestKeyCustodyAndStartupFailClosed:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows DPAPI test")

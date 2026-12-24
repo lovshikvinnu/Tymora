@@ -22,7 +22,10 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app.api.v1.agent_enrollment import enrollment_rate_limiter
+from app.api.v1.agent_enrollment import (
+    _SlidingWindowRateLimiter,
+    reset_enrollment_rate_limiters,
+)
 from app.core.agent_auth import require_authenticated_device
 from app.core.config import Settings
 from app.core.crypto import (
@@ -56,7 +59,7 @@ def _setup_app(
     *,
     allow_trusted_local_services: bool = False,
 ) -> tuple[TestClient, str, bytes]:
-    enrollment_rate_limiter.reset()
+    reset_enrollment_rate_limiters()
     db_path = tmp_path / "t2_t3.db"
     db_url = f"sqlite:///{db_path.as_posix()}"
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
@@ -245,8 +248,15 @@ class TestEnrollmentAndDevicesContract:
             assert second_device_id != first_device_id
             assert resp2.json()["replaced_device_id"] == first_device_id
 
-            # GET /api/v1/devices contract: exact non-secret fields, created_at DESC, id DESC.
-            listing = client.get("/api/v1/devices", headers={"Host": "127.0.0.1:8000"})
+            # GET /api/v1/devices contract: browser-only, exact non-secret fields, created_at DESC, id DESC.
+            listing = client.get(
+                "/api/v1/devices",
+                headers={
+                    "Host": "127.0.0.1:8000",
+                    "Origin": "http://127.0.0.1:5173",
+                    "Sec-Fetch-Site": "same-origin",
+                },
+            )
             assert listing.status_code == 200
             devices = listing.json()["devices"]
             assert [d["device_id"] for d in devices] == [second_device_id, first_device_id]
@@ -480,6 +490,107 @@ class TestRouteIsolationAndHMACAuth:
                     allow_decommissioned_final_report=True,
                 )
             assert "revoked" in str(exc_info.value).lower()
+
+    @pytest.mark.parametrize("allow_trusted", [False, True])
+    def test_owner_get_devices_requires_browser_regardless_of_trusted_local_services(
+        self, tmp_path: Path, allow_trusted: bool
+    ) -> None:
+        client, _, _ = _setup_app(tmp_path, allow_trusted_local_services=allow_trusted)
+        with client:
+            # Non-browser GET (Host only, or Host + X-Tymora-Request) -> 403 LOCAL_SERVICE_NOT_ENABLED
+            for hdrs in (
+                {"Host": "127.0.0.1:8000"},
+                {"Host": "127.0.0.1:8000", REQUIRED_CUSTOM_HEADER: "1"},
+            ):
+                resp = client.get("/api/v1/devices", headers=hdrs)
+                assert resp.status_code == 403
+                assert resp.json()["error"]["code"] == "LOCAL_SERVICE_NOT_ENABLED"
+
+            # Non-browser HEAD also rejected
+            assert (
+                client.head("/api/v1/devices", headers={"Host": "127.0.0.1:8000"}).status_code
+                == 403
+            )
+
+            # Browser GET with disallowed Origin -> 403 ORIGIN_NOT_ALLOWED
+            bad_origin = client.get(
+                "/api/v1/devices",
+                headers={"Host": "127.0.0.1:8000", "Origin": "https://evil.example"},
+            )
+            assert bad_origin.status_code == 403
+            assert bad_origin.json()["error"]["code"] == "ORIGIN_NOT_ALLOWED"
+
+            # Browser GET with cross-site Sec-Fetch-Site -> 403 CSRF_FAILED
+            cross_site = client.get(
+                "/api/v1/devices",
+                headers={
+                    "Host": "127.0.0.1:8000",
+                    "Origin": "http://127.0.0.1:5173",
+                    "Sec-Fetch-Site": "cross-site",
+                },
+            )
+            assert cross_site.status_code == 403
+            assert cross_site.json()["error"]["code"] == "CSRF_FAILED"
+
+            # Allowlisted browser GET succeeds without X-Tymora-Request (mutation-only header)
+            ok = client.get(
+                "/api/v1/devices",
+                headers={
+                    "Host": "127.0.0.1:8000",
+                    "Origin": "http://127.0.0.1:5173",
+                    "Sec-Fetch-Site": "same-origin",
+                },
+            )
+            assert ok.status_code == 200
+            assert ok.json() == {"devices": []}
+
+            # OPTIONS preflight: allowed origin succeeds, disallowed origin rejected
+            preflight_bad = client.options(
+                "/api/v1/devices",
+                headers={
+                    "Host": "127.0.0.1:8000",
+                    "Origin": "https://evil.example",
+                    "Access-Control-Request-Method": "GET",
+                },
+            )
+            assert preflight_bad.status_code == 403
+            assert preflight_bad.json()["error"]["code"] == "ORIGIN_NOT_ALLOWED"
+
+            preflight_ok = client.options(
+                "/api/v1/devices",
+                headers={
+                    "Host": "127.0.0.1:8000",
+                    "Origin": "http://127.0.0.1:5173",
+                    "Access-Control-Request-Method": "GET",
+                },
+            )
+            assert preflight_ok.status_code == 200
+
+    def test_enrollment_rate_limiter_prunes_expired_and_caps_buckets(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from app.api.v1 import agent_enrollment
+
+        clock = [100.0]
+        monkeypatch.setattr(agent_enrollment.time, "monotonic", lambda: clock[0])
+
+        limiter = _SlidingWindowRateLimiter(max_attempts=2, window_seconds=10.0, max_buckets=5)
+        for i in range(5):
+            limiter.check_and_record(f"tok:{i}")
+        assert limiter.bucket_count == 5
+
+        # Flooding past max_buckets evicts oldest entries without unbounded growth.
+        for i in range(5, 12):
+            limiter.check_and_record(f"tok:{i}")
+        assert limiter.bucket_count == 5
+
+        # Advance past the window; next check prunes all expired buckets so only the new key remains.
+        clock[0] = 120.0
+        limiter.check_and_record("tok:fresh")
+        assert limiter.bucket_count == 1
+
+        # Verify source and token limiters are independent so token floods cannot evict src: buckets.
+        assert agent_enrollment.enrollment_source_limiter is not agent_enrollment.enrollment_token_limiter
 
     def test_owner_cli_create_and_inspect_and_revoke_idempotency(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

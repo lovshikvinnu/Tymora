@@ -30,7 +30,7 @@
 ## 2. PR C T2 + T3 Verification Snapshot (`2026-12-24`, Local)
 
 - **Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
-- **Backend regression:** Single-process `pytest -q` passed **`367 passed, 0 failed`** (`490 warnings`, `191.09s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #21, for exact commands and details.
+- **Backend regression:** Single-process `pytest -q` passed **`371 passed, 0 failed`** (`494 warnings`, `98.28s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #21, for exact commands and details.
 - **Migration & dependencies:** Alembic `upgrade head -> check -> downgrade -1 -> upgrade head -> check` exited `0` (`No new upgrade operations detected.`). `python -m pip check` reported `No broken requirements found.` (`exit 0`). Added pinned `cryptography==51.0.1` only (no separate JCS dependency per **D5**).
 
 ### Previous PR B T1 Verification Snapshot (`2026-12-24`, Local)

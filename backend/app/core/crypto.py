@@ -211,8 +211,8 @@ def build_canonical_hmac_message(
       UNIX_TIMESTAMP_SECONDS + "\\n" + BASE64URL_NONCE + "\\n" +
       LOWERCASE_HEX_SHA256_BODY
     """
-    if not isinstance(method, str) or not method.strip():
-        raise CryptoVerificationError("HTTP method must be non-empty.")
+    if not isinstance(method, str) or not re.fullmatch(r"[A-Za-z]+", method):
+        raise CryptoVerificationError("HTTP method must contain ASCII letters only.")
     if not isinstance(raw_path, (bytes, bytearray)) or not isinstance(query_string, (bytes, bytearray)):
         raise CryptoVerificationError("raw_path and query_string must be bytes.")
     if isinstance(timestamp, bool) or not isinstance(timestamp, int):
@@ -223,6 +223,10 @@ def build_canonical_hmac_message(
     validated_nonce = validate_hmac_nonce(nonce_b64)
     raw_path_bytes = bytes(raw_path)
     query_bytes = bytes(query_string)
+    if b"\n" in raw_path_bytes or b"\r" in raw_path_bytes:
+        raise CryptoVerificationError("raw_path must not contain raw CR or LF control bytes.")
+    if b"\n" in query_bytes or b"\r" in query_bytes:
+        raise CryptoVerificationError("query_string must not contain raw CR or LF control bytes.")
     raw_path_and_query = raw_path_bytes + (b"?" + query_bytes if query_bytes else b"")
     body_sha256 = hashlib.sha256(bytes(body)).hexdigest() if body else EMPTY_BODY_SHA256
 
