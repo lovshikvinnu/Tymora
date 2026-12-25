@@ -890,6 +890,18 @@ class TestRecoveryWaiverAndAccounting:
             assert body["session_status"] == ("completed" if command_type == "stop" else "paused")
             assert body["replayed"] is False
             assert body["metrics_available"] is True
+            # No lease exists on zero-lease command waiver -> lease metrics MUST be explicit None (not 0).
+            for lease_key in (
+                "audit_id",
+                "lease_id",
+                "entitlement_type",
+                "previous_lease_status",
+                "final_lease_status",
+                "released_reservation_seconds",
+                "expired_lot_count",
+                "expired_lot_seconds",
+            ):
+                assert body[lease_key] is None, f"{lease_key} must be None on zero-lease waiver"
 
             # Verify zero new lease, zero LeaseRecoveryAudit, zero new report/spend/DebtLot.
             with Session(engine) as s:
@@ -949,6 +961,205 @@ class TestRecoveryWaiverAndAccounting:
 
             # Read-only startup integrity scan passes cleanly.
             recovery_service.run_startup_entertainment_integrity_scan(engine, crypto_context=ctx)
+
+    def test_permanent_cross_path_waiver_key_uniqueness_and_db_constraint(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from sqlalchemy.exc import IntegrityError
+        from app.services import idempotency_service
+
+        client, clock, _url = _setup_env(tmp_path, monkeypatch)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            dev_id, secret = _enroll_device(client, clock)
+            _seed_credits(engine, clock, 120)
+
+            # Session 1: zero-lease Stop command waived with key_z.
+            sess1 = _start_session(client, dev_id, "S1")
+            cmd1 = client.post(
+                f"/api/v1/entertainment-sessions/{sess1['id']}/stop",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+            ).json()["command_id"]
+            clock.advance(11)
+            key_z = str(uuid4())
+            assert client.post(
+                f"/api/v1/entertainment-sessions/{sess1['id']}/recovery/waive",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": key_z},
+                json={
+                    "command_id": cmd1,
+                    "target_action": "stop",
+                    "confirm_unknown_usage": True,
+                    "review_note": "Zero-lease stop waiver #1.",
+                },
+            ).status_code == 200
+
+            # Real 7-day prune deletes recovery_waive cache row ONLY; permanent claim survives!
+            with immediate_transaction(engine) as tx:
+                idempotency_service.prune_expired_records(
+                    tx, now_utc=clock.current + timedelta(days=8)
+                )
+            with Session(engine) as s:
+                ops = s.execute(
+                    text("SELECT operation FROM idempotency_records WHERE idempotency_key = :k"),
+                    {"k": key_z},
+                ).scalars().all()
+                assert ops == [recovery_service.OP_RECOVERY_WAIVE_PERMANENT]
+
+            # Session 2: zero-lease Stop command trying to reuse key_z -> 409 conflict!
+            sess2 = _start_session(client, dev_id, "S2")
+            cmd2 = client.post(
+                f"/api/v1/entertainment-sessions/{sess2['id']}/stop",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+            ).json()["command_id"]
+            clock.advance(11)
+            assert client.post(
+                f"/api/v1/entertainment-sessions/{sess2['id']}/recovery/waive",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": key_z},
+                json={
+                    "command_id": cmd2,
+                    "target_action": "stop",
+                    "confirm_unknown_usage": True,
+                    "review_note": "Attempt reuse on second zero-lease command.",
+                },
+            ).status_code == 409
+
+            # Lease-backed waiver trying to reuse key_z -> 409 conflict!
+            key_l = str(uuid4())
+            # Finish sess2 with its own key first so sess3 can start.
+            assert client.post(
+                f"/api/v1/entertainment-sessions/{sess2['id']}/recovery/waive",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+                json={
+                    "command_id": cmd2,
+                    "target_action": "stop",
+                    "confirm_unknown_usage": True,
+                    "review_note": "Finish sess2 cleanly.",
+                },
+            ).status_code == 200
+            sess3 = _start_session(client, dev_id, "S3")
+            l3 = _issue_lease(client, dev_id, secret, clock)
+            clock.advance(41)
+            assert client.post(
+                f"/api/v1/entertainment-sessions/{sess3['id']}/recovery/waive",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": key_z},
+                json={
+                    "lease_id": l3["lease_id"],
+                    "target_action": "stop",
+                    "confirm_unknown_usage": True,
+                    "review_note": "Cross-path reuse lease vs zero-lease.",
+                },
+            ).status_code == 409
+
+            # Lease-backed waiver succeeds with key_l; prune 7d cache; reuse on zero-lease -> 409!
+            assert client.post(
+                f"/api/v1/entertainment-sessions/{sess3['id']}/recovery/waive",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": key_l},
+                json={
+                    "lease_id": l3["lease_id"],
+                    "target_action": "stop",
+                    "confirm_unknown_usage": True,
+                    "review_note": "Lease-backed waiver with key_l.",
+                },
+            ).status_code == 200
+            with immediate_transaction(engine) as tx:
+                idempotency_service.prune_expired_records(
+                    tx, now_utc=clock.current + timedelta(days=8)
+                )
+            sess4 = _start_session(client, dev_id, "S4")
+            cmd4 = client.post(
+                f"/api/v1/entertainment-sessions/{sess4['id']}/stop",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+            ).json()["command_id"]
+            clock.advance(11)
+            assert client.post(
+                f"/api/v1/entertainment-sessions/{sess4['id']}/recovery/waive",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": key_l},
+                json={
+                    "command_id": cmd4,
+                    "target_action": "stop",
+                    "confirm_unknown_usage": True,
+                    "review_note": "Cross-path reuse zero-lease vs lease.",
+                },
+            ).status_code == 409
+
+            # Direct DB insert of duplicate permanent claim violates uq_idempotency_op_key!
+            with pytest.raises(IntegrityError):
+                with immediate_transaction(engine) as tx:
+                    recovery_service._store_permanent_waiver_key_claim(
+                        tx,
+                        idempotency_key=key_z,
+                        request_hash="0" * 64,
+                        claim_metadata={"path": "zero_lease"},
+                        resolved_now=clock.current,
+                    )
+
+    @pytest.mark.parametrize(
+        "bad_mutation",
+        [
+            "missing_target_action",
+            "invalid_target_action",
+            "mismatched_target_action",
+            "missing_zero_lease_flag",
+            "command_not_waived",
+        ],
+    )
+    def test_build_replay_from_waived_event_fails_closed_on_corrupted_metadata(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_mutation: str
+    ) -> None:
+        from app.core.exceptions import InternalError
+
+        client, clock, _url = _setup_env(tmp_path, monkeypatch)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            dev_id, _secret = _enroll_device(client, clock)
+            _seed_credits(engine, clock, 60)
+            sess = _start_session(client, dev_id)
+            cmd_id = client.post(
+                f"/api/v1/entertainment-sessions/{sess['id']}/stop",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+            ).json()["command_id"]
+            clock.advance(11)
+            assert client.post(
+                f"/api/v1/entertainment-sessions/{sess['id']}/recovery/waive",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+                json={
+                    "command_id": cmd_id,
+                    "target_action": "stop",
+                    "confirm_unknown_usage": True,
+                    "review_note": "Valid zero-lease stop waiver.",
+                },
+            ).status_code == 200
+
+            with immediate_transaction(engine) as tx:
+                ev = tx.execute(
+                    select(SessionCommandEvent).where(
+                        SessionCommandEvent.command_id == UUID(cmd_id),
+                        SessionCommandEvent.event_type == "waived",
+                    )
+                ).scalar_one()
+                cmd = tx.get(SessionCommand, UUID(cmd_id))
+                assert cmd is not None
+                details = dict(ev.details)  # type: ignore[arg-type]
+                if bad_mutation == "missing_target_action":
+                    details.pop("target_action")
+                    ev.details = details
+                elif bad_mutation == "invalid_target_action":
+                    details["target_action"] = "bogus"
+                    ev.details = details
+                elif bad_mutation == "mismatched_target_action":
+                    details["target_action"] = "pause"  # cmd is 'stop'!
+                    ev.details = details
+                elif bad_mutation == "missing_zero_lease_flag":
+                    details.pop("zero_lease")
+                    ev.details = details
+                elif bad_mutation == "command_not_waived":
+                    cmd.status = "recovery_required"
+                    cmd.resolved_at = None
+                tx.flush()
+
+                with pytest.raises(InternalError):
+                    recovery_service._build_replay_from_waived_event(tx, ev)
+                tx.rollback()
 
 
 # ---------------------------------------------------------------------------
@@ -1491,6 +1702,13 @@ class TestStartupIntegrityScan:
             "audit_evidence_settled_missing_report",
             "audit_evidence_non_completed_command",
             "audit_evidence_mismatched_target_action",
+            "zero_lease_event_bound_lease",
+            "zero_lease_event_bad_target_action",
+            "zero_lease_event_missing_review_note",
+            "zero_lease_event_missing_idempotency_key",
+            "zero_lease_event_timestamp_mismatch",
+            "zero_lease_event_duplicate_key",
+            "zero_lease_event_collides_with_audit_key",
         ],
     )
     def test_scan_fails_closed_read_only_on_every_corruption(
@@ -1718,6 +1936,53 @@ class TestStartupIntegrityScan:
                         "VALUES (?, ?, ?, ?, NULL, 'evidence_reconciled', 'pause', 'wallet', 'unsettled_missing', 'cancelled', 'Non-null target_action', 'reconciler', ?, ?, ?)",
                         (uuid4().hex, UUID(sess["id"]).hex, UUID(l1["lease_id"]).hex, UUID(dev_id).hex, str(uuid4()), clock.current.isoformat(), clock.current.isoformat()),
                     )
+                elif corruption.startswith("zero_lease_event_"):
+                    cmd_hex = uuid4().hex
+                    shared_key = str(uuid4())
+                    ev_ts = clock.current.isoformat()
+                    cmd_lease_hex = UUID(l1["lease_id"]).hex if corruption == "zero_lease_event_bound_lease" else None
+                    raw_conn.execute(
+                        "INSERT INTO session_commands (id, entertainment_session_id, device_id, lease_id, sequence_number, command_type, status, idempotency_key, request_hash, created_at, resolved_at) "
+                        "VALUES (?, ?, ?, ?, 1, 'pause', 'waived', ?, ?, ?, ?)",
+                        (cmd_hex, UUID(sess["id"]).hex, UUID(dev_id).hex, cmd_lease_hex, str(uuid4()), "a" * 64, clock.current.isoformat(), ev_ts),
+                    )
+                    details: dict[str, Any] = {
+                        "zero_lease": True,
+                        "target_action": "pause",
+                        "idempotency_key": shared_key,
+                        "review_note": "Valid zero-lease note",
+                        "actor_reference": "owner",
+                    }
+                    occurred_at = ev_ts
+                    if corruption == "zero_lease_event_bad_target_action":
+                        details["target_action"] = "invalid"
+                    elif corruption == "zero_lease_event_missing_review_note":
+                        details["review_note"] = "   "
+                    elif corruption == "zero_lease_event_missing_idempotency_key":
+                        details.pop("idempotency_key")
+                    elif corruption == "zero_lease_event_timestamp_mismatch":
+                        occurred_at = (clock.current + timedelta(seconds=5)).isoformat()
+                    raw_conn.execute(
+                        "INSERT INTO session_command_events (id, command_id, event_sequence, event_type, occurred_at, actor_class, details) "
+                        "VALUES (?, ?, 1, 'waived', ?, 'owner', ?)",
+                        (uuid4().hex, cmd_hex, occurred_at, json.dumps(details)),
+                    )
+                    if corruption == "zero_lease_event_duplicate_key":
+                        raw_conn.execute(
+                            "INSERT INTO session_command_events (id, command_id, event_sequence, event_type, occurred_at, actor_class, details) "
+                            "VALUES (?, ?, 2, 'waived', ?, 'owner', ?)",
+                            (uuid4().hex, cmd_hex, ev_ts, json.dumps(details)),
+                        )
+                    elif corruption == "zero_lease_event_collides_with_audit_key":
+                        raw_conn.execute(
+                            "UPDATE entertainment_session_leases SET status = 'cancelled' WHERE id = ?",
+                            (UUID(l1["lease_id"]).hex,),
+                        )
+                        raw_conn.execute(
+                            "INSERT INTO lease_recovery_audits (id, entertainment_session_id, lease_id, device_id, command_id, action, target_action, entitlement_type, previous_lease_status, final_lease_status, review_note, actor_reference, idempotency_key, resolved_at, created_at) "
+                            "VALUES (?, ?, ?, ?, NULL, 'owner_waiver', 'pause', 'wallet', 'unsettled_missing', 'cancelled', 'Key collision', 'owner', ?, ?, ?)",
+                            (uuid4().hex, UUID(sess["id"]).hex, UUID(l1["lease_id"]).hex, UUID(dev_id).hex, shared_key, ev_ts, ev_ts),
+                        )
         finally:
             raw_conn.close()
 

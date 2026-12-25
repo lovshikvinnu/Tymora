@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+import json
 import logging
 from typing import Literal
 from uuid import UUID
@@ -47,10 +48,12 @@ from app.models.entertainment import (
     EntertainmentSession,
     EntertainmentSessionLease,
 )
+from app.models.wallet import IdempotencyRecord
 from app.repositories import (
     debt_repository,
     enforcement_repository,
     entertainment_repository,
+    idempotency_repository,
     wallet_repository,
 )
 from app.schemas.recovery import RecoveryWaiveRequest, RecoveryWaiveResponse
@@ -63,6 +66,13 @@ LEASE_RECONCILIATION_GRACE_SECONDS = 10
 RECONCILER_INTERVAL_SECONDS = 5.0
 RECONCILER_BATCH_SIZE = 50
 OP_RECOVERY_WAIVE = "recovery_waive"
+# Permanent cross-path key ledger stored in existing idempotency_records using its
+# schema-enforced UNIQUE(operation, idempotency_key) constraint (uq_idempotency_op_key).
+# expires_at is pinned to UTC max-sentinel so prune_expired_records() never removes it,
+# guaranteeing permanent DB-level uniqueness across BOTH lease-backed and zero-lease waivers
+# without modifying Migration 0007.
+OP_RECOVERY_WAIVE_PERMANENT = "recovery_waive_permanent"
+PERMANENT_IDEMPOTENCY_EXPIRES_AT = datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
 
 CRITICAL_UNIQUE_INDEXES = (
     "uq_entertainment_sessions_single_open",
@@ -154,6 +164,27 @@ def _build_replay_from_audit(
     )
 
 
+def _store_permanent_waiver_key_claim(
+    tx: Session,
+    *,
+    idempotency_key: str,
+    request_hash: str,
+    claim_metadata: dict[str, str],
+    resolved_now: datetime,
+) -> IdempotencyRecord:
+    """Persist a permanent DB-unique cross-path key claim in idempotency_records."""
+    record = IdempotencyRecord(
+        operation=OP_RECOVERY_WAIVE_PERMANENT,
+        idempotency_key=idempotency_key,
+        request_hash=request_hash,
+        response_status=200,
+        response_body=json.dumps(claim_metadata, separators=(",", ":"), sort_keys=True),
+        created_at=resolved_now,
+        expires_at=PERMANENT_IDEMPOTENCY_EXPIRES_AT,
+    )
+    return idempotency_repository.create_record(tx, record)
+
+
 def _build_replay_from_waived_event(
     tx: Session,
     event: SessionCommandEvent,
@@ -161,10 +192,49 @@ def _build_replay_from_waived_event(
     cmd = entertainment_repository.get_command_by_id(tx, event.command_id)
     if cmd is None:
         raise InternalError("Waived command event references missing session command.")
-    details = event.details if isinstance(event.details, dict) else {}
-    target_action: Literal["pause", "stop"] = (
-        "stop" if details.get("target_action") == "stop" else "pause"
-    )
+    if cmd.lease_id is not None:
+        raise InternalError(
+            "Zero-lease waived command event references a command with a non-NULL lease_id."
+        )
+    if cmd.status != "waived" or cmd.resolved_at is None or cmd.completed_at is not None:
+        raise InternalError(
+            f"Zero-lease waived command {cmd.id} is in invalid terminal state ({cmd.status!r})."
+        )
+    if coerce_utc(cmd.resolved_at) != coerce_utc(event.occurred_at):
+        raise InternalError(
+            f"Zero-lease waived event {event.id} timestamp does not match command resolved_at."
+        )
+    details = event.details
+    if not isinstance(details, dict) or details.get("zero_lease") is not True:
+        raise InternalError(
+            f"Waived command event {event.id} is missing valid zero_lease=true metadata."
+        )
+    raw_target = details.get("target_action")
+    if raw_target not in ("pause", "stop"):
+        raise InternalError(
+            f"Zero-lease waived event {event.id} has missing or invalid target_action ({raw_target!r})."
+        )
+    if raw_target != cmd.command_type:
+        raise InternalError(
+            f"Zero-lease waived event {event.id} target_action ({raw_target!r}) "
+            f"does not match command_type ({cmd.command_type!r})."
+        )
+    raw_key = details.get("idempotency_key")
+    if not isinstance(raw_key, str) or not (1 <= len(raw_key.strip()) <= 64):
+        raise InternalError(
+            f"Zero-lease waived event {event.id} has missing or invalid idempotency_key."
+        )
+    raw_note = details.get("review_note")
+    if not isinstance(raw_note, str) or not (1 <= len(raw_note.strip()) <= 1000):
+        raise InternalError(
+            f"Zero-lease waived event {event.id} has missing or invalid review_note."
+        )
+    raw_actor = details.get("actor_reference")
+    if not isinstance(raw_actor, str) or not (1 <= len(raw_actor.strip()) <= 120):
+        raise InternalError(
+            f"Zero-lease waived event {event.id} has missing or invalid actor_reference."
+        )
+    target_action: Literal["pause", "stop"] = raw_target  # type: ignore[assignment]
     return RecoveryWaiveResponse(
         audit_id=None,
         entertainment_session_id=cmd.entertainment_session_id,
@@ -185,8 +255,8 @@ def _build_replay_from_waived_event(
         released_extension_seconds=None,
         closed_segment_id=None,
         closed_segment_duration_seconds=None,
-        review_note=str(details.get("review_note", "")),
-        actor_reference=str(details.get("actor_reference", "owner")),
+        review_note=raw_note,
+        actor_reference=raw_actor,
         resolved_at=coerce_utc(event.occurred_at),
         replayed=True,
         metrics_available=False,
@@ -329,7 +399,7 @@ def _waive_zero_lease_command_in_tx(
     bound_cmd.resolved_at = resolved_now
     bound_cmd.failure_code = "owner_waiver"
     tx.flush()
-    command_service._append_event(
+    waived_event = command_service._append_event(
         tx,
         command_id=bound_cmd.id,
         event_type="waived",
@@ -355,6 +425,8 @@ def _waive_zero_lease_command_in_tx(
         ent_session.updated_at = resolved_now
     tx.flush()
 
+    # No lease exists for a zero-lease command waiver, so lease-level metrics are
+    # explicitly NULL (not fabricated zeros; consistent with IMPL-002).
     resp = RecoveryWaiveResponse(
         audit_id=None,
         entertainment_session_id=ent_session.id,
@@ -368,9 +440,9 @@ def _waive_zero_lease_command_in_tx(
         previous_lease_status=None,
         final_lease_status=None,
         session_status=ent_session.status,  # type: ignore[arg-type]
-        released_reservation_seconds=0,
-        expired_lot_count=0,
-        expired_lot_seconds=0,
+        released_reservation_seconds=None,
+        expired_lot_count=None,
+        expired_lot_seconds=None,
         released_extension_authorization_id=released_ext_auth_id,
         released_extension_seconds=released_ext_seconds,
         closed_segment_id=closed_seg_id,
@@ -380,6 +452,17 @@ def _waive_zero_lease_command_in_tx(
         resolved_at=resolved_now,
         replayed=False,
         metrics_available=True,
+    )
+    _store_permanent_waiver_key_claim(
+        tx,
+        idempotency_key=normalized_key,
+        request_hash=request_hash,
+        claim_metadata={
+            "path": "zero_lease",
+            "command_id": str(bound_cmd.id),
+            "event_id": str(waived_event.id),
+        },
+        resolved_now=resolved_now,
     )
     idempotency_service.store_cached_response(
         tx,
@@ -426,9 +509,45 @@ def waive_lease_recovery(
                 update={"replayed": True}
             )
 
-        # 2. Permanent idempotency checks (survive 7d cache pruning):
-        #    (a) lease_recovery_audits for lease-backed waivers.
-        #    (b) session_command_events ('waived', actor_class='owner') for zero-lease command waivers.
+        # 2. Permanent cross-path DB-unique key ledger check (survives 7d cache pruning
+        #    and spans BOTH lease-backed and zero-lease waivers via uq_idempotency_op_key).
+        permanent_claim = idempotency_repository.get_by_operation_and_key(
+            tx,
+            operation=OP_RECOVERY_WAIVE_PERMANENT,
+            idempotency_key=normalized_key,
+        )
+        if permanent_claim is not None:
+            if request.command_id is None and request.target_action is None:
+                raise ValidationError(
+                    "target_action ('pause' or 'stop') is required for command-less owner waiver."
+                )
+            if permanent_claim.request_hash != request_hash:
+                raise ConflictError(
+                    code="IDEMPOTENCY_KEY_CONFLICT",
+                    message="Idempotency-Key was already used for a different recovery waiver.",
+                    details={"idempotency_key": normalized_key},
+                )
+            try:
+                claim_meta = json.loads(permanent_claim.response_body)
+            except (TypeError, ValueError) as exc:
+                raise InternalError("Permanent recovery waiver claim metadata is corrupted.") from exc
+            if not isinstance(claim_meta, dict):
+                raise InternalError("Permanent recovery waiver claim metadata is not an object.")
+            claim_path = claim_meta.get("path")
+            if claim_path == "lease":
+                audit = tx.get(LeaseRecoveryAudit, _parse_uuid(claim_meta["audit_id"], field_name="audit_id"))
+                if audit is None:
+                    raise InternalError("Permanent waiver claim references missing LeaseRecoveryAudit.")
+                return _build_replay_from_audit(tx, audit)
+            if claim_path == "zero_lease":
+                event = tx.get(SessionCommandEvent, _parse_uuid(claim_meta["event_id"], field_name="event_id"))
+                if event is None:
+                    raise InternalError("Permanent waiver claim references missing SessionCommandEvent.")
+                return _build_replay_from_waived_event(tx, event)
+            raise InternalError(f"Permanent waiver claim has unknown path {claim_path!r}.")
+
+        # 2b. Defense-in-depth durable record checks (in case idempotency_records rows were
+        #     manually deleted outside prune_expired_records()).
         existing_audit_by_key = enforcement_repository.get_recovery_audit_by_idempotency_key(
             tx, normalized_key
         )
@@ -778,6 +897,16 @@ def waive_lease_recovery(
             actor_reference=request.actor_reference,
             resolved_at=resolved_now,
             replayed=False,
+        )
+        _store_permanent_waiver_key_claim(
+            tx,
+            idempotency_key=normalized_key,
+            request_hash=request_hash,
+            claim_metadata={
+                "path": "lease",
+                "audit_id": str(audit.id),
+            },
+            resolved_now=resolved_now,
         )
         idempotency_service.store_cached_response(
             tx,
@@ -1387,6 +1516,115 @@ def run_startup_entertainment_integrity_scan(
                             violations.append(
                                 f"Evidence-reconciled audit {audit.id} completed command {cmd.id} is missing resolved_at/completed_at."
                             )
+
+        # 12. Zero-lease owner-waiver SessionCommandEvent consistency & cross-path key uniqueness.
+        #     Leaves ordinary agent/owner 'waived' events (without details.zero_lease == true) untouched.
+        seen_audit_keys = {audit.idempotency_key for audit in all_audits}
+        seen_zero_lease_keys: dict[str, UUID] = {}
+        waived_owner_events = list(
+            session.execute(
+                select(SessionCommandEvent).where(
+                    SessionCommandEvent.event_type == "waived",
+                    SessionCommandEvent.actor_class == "owner",
+                )
+            ).scalars().all()
+        )
+        for ev in waived_owner_events:
+            details = ev.details
+            if not isinstance(details, dict) or details.get("zero_lease") is not True:
+                continue
+            cmd = session.get(SessionCommand, ev.command_id)
+            if cmd is None:
+                violations.append(
+                    f"Zero-lease waived event {ev.id} references missing command {ev.command_id}."
+                )
+                continue
+            if cmd.lease_id is not None:
+                violations.append(
+                    f"Zero-lease waived event {ev.id} references command {cmd.id} with non-NULL lease_id {cmd.lease_id}."
+                )
+            if cmd.status != "waived":
+                violations.append(
+                    f"Zero-lease waived event {ev.id} command {cmd.id} is in status {cmd.status!r} (expected 'waived')."
+                )
+            if cmd.resolved_at is None or cmd.completed_at is not None:
+                violations.append(
+                    f"Zero-lease waived event {ev.id} command {cmd.id} has invalid resolved_at/completed_at."
+                )
+            elif coerce_utc(cmd.resolved_at) != coerce_utc(ev.occurred_at):
+                violations.append(
+                    f"Zero-lease waived event {ev.id} occurred_at does not match command {cmd.id} resolved_at."
+                )
+
+            ent = session.get(EntertainmentSession, cmd.entertainment_session_id)
+            dev = session.get(EnforcementDevice, cmd.device_id)
+            if ent is None:
+                violations.append(
+                    f"Zero-lease waived event {ev.id} command {cmd.id} references missing session {cmd.entertainment_session_id}."
+                )
+            elif ent.device_id is None:
+                violations.append(
+                    f"Zero-lease waived event {ev.id} command {cmd.id} references session {ent.id} with NULL device_id."
+                )
+            elif ent.device_id != cmd.device_id:
+                violations.append(
+                    f"Zero-lease waived event {ev.id} command {cmd.id} device_id != session device_id."
+                )
+            if dev is None:
+                violations.append(
+                    f"Zero-lease waived event {ev.id} command {cmd.id} references missing device {cmd.device_id}."
+                )
+
+            raw_target = details.get("target_action")
+            if raw_target not in ("pause", "stop"):
+                violations.append(
+                    f"Zero-lease waived event {ev.id} has missing or invalid target_action {raw_target!r}."
+                )
+            elif raw_target != cmd.command_type:
+                violations.append(
+                    f"Zero-lease waived event {ev.id} target_action {raw_target!r} != command_type {cmd.command_type!r}."
+                )
+            if ent is not None:
+                if cmd.command_type == "stop" and ent.status != "completed":
+                    violations.append(
+                        f"Zero-lease stop waived event {ev.id} session {ent.id} status is {ent.status!r} (expected 'completed')."
+                    )
+                elif cmd.command_type == "pause" and ent.status not in (
+                    "paused",
+                    "active",
+                    "completed",
+                ):
+                    violations.append(
+                        f"Zero-lease pause waived event {ev.id} session {ent.id} has invalid status {ent.status!r}."
+                    )
+
+            raw_key = details.get("idempotency_key")
+            if not isinstance(raw_key, str) or not (1 <= len(raw_key.strip()) <= 64):
+                violations.append(
+                    f"Zero-lease waived event {ev.id} has missing or invalid idempotency_key."
+                )
+            else:
+                if raw_key in seen_zero_lease_keys:
+                    violations.append(
+                        f"Duplicate zero-lease waiver idempotency_key {raw_key!r} across events {seen_zero_lease_keys[raw_key]} and {ev.id}."
+                    )
+                else:
+                    seen_zero_lease_keys[raw_key] = ev.id
+                if raw_key in seen_audit_keys:
+                    violations.append(
+                        f"Zero-lease waiver event {ev.id} idempotency_key {raw_key!r} collides with LeaseRecoveryAudit."
+                    )
+
+            raw_note = details.get("review_note")
+            if not isinstance(raw_note, str) or not (1 <= len(raw_note.strip()) <= 1000):
+                violations.append(
+                    f"Zero-lease waived event {ev.id} has missing or invalid review_note."
+                )
+            raw_actor = details.get("actor_reference")
+            if not isinstance(raw_actor, str) or not (1 <= len(raw_actor.strip()) <= 120):
+                violations.append(
+                    f"Zero-lease waived event {ev.id} has missing or invalid actor_reference."
+                )
 
     if violations:
         raise EntertainmentRecoveryIntegrityError("; ".join(violations))
