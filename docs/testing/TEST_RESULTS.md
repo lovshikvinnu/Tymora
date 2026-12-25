@@ -599,3 +599,24 @@
   - Alembic temp-DB lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + SQLite checks → `No new upgrade operations detected.`, `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `fk_violations=0`, `table_count=29`, `ALEMBIC_LIFECYCLE_OK` (`exit 0`).
 - **Route boundary updates:** Updated `test_debt_api.py` to include `/api/v1/entertainment-sessions/{session_id}/recovery/waive` and `test_entertainment_sessions.py` to expect `422` (missing `Idempotency-Key`/payload) instead of `404` on `/recovery/waive`.
 - **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.
+
+## Run #26 — Milestone 3 Stage 3.3 PR H T8 Integration & Release Gate (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-3-pr-h-integration-release-gate` (based on post-PR-G `main` commit `f91ec9f04f58801e0760f8dc7d00cd85f9cded0b35d6620334d56ac98f9b35f3`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). Zero production code, migration, or dependency changes. **No GitHub Actions CI is configured.**
+- **Commands Executed (from `backend/`):**
+  ```powershell
+  ..\.venv\Scripts\python.exe --version
+  ..\.venv\Scripts\python.exe -m pip check
+  ..\.venv\Scripts\pytest.exe -v tests/test_stage_3_3_integration.py
+  ..\.venv\Scripts\pytest.exe -q
+  # Temp-DB Alembic lifecycle via Python API (upgrade head -> check -> downgrade -1 -> upgrade head -> check) + PRAGMA checks
+  ```
+- **Outcome:**
+  - `python --version` → `Python 3.12.13`.
+  - `python -m pip check` → `No broken requirements found.` (`exit 0`).
+  - `pytest -v tests/test_stage_3_3_integration.py` → **`4 passed, 0 failed`** (`9 warnings`, `3.19s`, `exit 0`), verifying: (1) full enrollment→target snapshot→session→`agent/state`→Ed25519+JCS+root-cert lease verification→Pause (`202` + ADR-010 block)→poll/ack/atomic complete→focus start/complete→resume→lease 2→Stop→atomic complete→wallet reconciliation→startup scan→log secrecy; (2) natural-expiry renewal D2 `INSUFFICIENT_CREDITS` cutoff→HTTP extension quote/confirm→extension lease→Pause-to-Stop supersession→reconciler `recovery_required` & `unsettled_missing`→owner Stop waiver releasing extension auth with zero `DebtLot`→late report/completion `409`→real `+8d` cache prune & permanent replay (`metrics_available: false`, `null` transient metrics)→startup scan; (3) `decommission` final-report grace + same-key retry vs `compromise` hard-block + D7 `inspect_enrollment_token_status()` + D4 replacement provenance (`replaces_device_id`/`replaced_device_id`, old device never reactivated) + idle reconciler ticks + clean lifespan shutdown before `engine.dispose()`; (4) full 11 strict Stage 3.3 owner + 6 HMAC agent route-isolation matrix with `allow_trusted_local_services=True` and zero forbidden secret keys across owner reads and `agent/state`.
+  - Single-process `pytest -q` → **`502 passed, 0 failed`** (`754 warnings`, `139.24s`, `exit 0`).
+  - Alembic temp-DB lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + SQLite checks → `No new upgrade operations detected.`, `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `fk_violations=0`, `table_count=29`, `ALEMBIC_LIFECYCLE_OK` (`exit 0`).
+- **Release/security audit:** Confirmed zero tracked `.pem`/`.key`/`.db`/`.sqlite`/`.env`/`.pfx`/`.p12` files, zero secrets in `logger.*` calls, and exact 33 OpenAPI paths matching frozen contracts.
+- **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.
