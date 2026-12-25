@@ -2,7 +2,7 @@
 
 - **Decision ID:** ADR-016
 - **Date:** 2026-12-23
-- **Status:** accepted (Stage 3.3 contract frozen in PR A; PR B–H unimplemented)
+- **Status:** accepted (architecture contract frozen in PR A; Stage 3.3 backend implemented through PRs #21–#27, with PR #28 completing integration/release gate pending review; Stage 3.4 Windows enforcement agent not implemented; Stage 3.5 dashboard not implemented)
 
 ## Context and Problem
 
@@ -26,7 +26,7 @@ ADR-013 accepts unique per-device credentials and distinguishes agent authentica
 
 ## Historical open questions — resolved by the accepted Stage 3.3 security contract
 
-These questions were open when this ADR was first drafted. They are now resolved by the accepted [Stage 3.3 Architecture Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md), [ADR-018](ADR-018-device-hmac-and-ed25519-lease-signing.md), and [security addendum](../architecture/STAGE_3_3_SECURITY_ADDENDUM.md): per-device 256-bit HMAC-SHA256 secrets; byte-exact canonical requests; ±60-second timestamp skew; 10-minute persistent nonce retention; AES-256-GCM credential encryption with OS-protected master-key custody; Ed25519 lease signing; RFC 8785 JCS; exact LF-terminated domain separators; and fail-closed key provisioning. These contracts are accepted; implementation remains separately gated.
+These questions were open when this ADR was first drafted. They are now resolved by the accepted [Stage 3.3 Architecture Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md), [ADR-018](ADR-018-device-hmac-and-ed25519-lease-signing.md), and [security addendum](../architecture/STAGE_3_3_SECURITY_ADDENDUM.md): per-device 256-bit HMAC-SHA256 secrets; byte-exact canonical requests; ±60-second timestamp skew; 10-minute persistent nonce retention; AES-256-GCM credential encryption with OS-protected master-key custody; Ed25519 lease signing; RFC 8785 JCS; exact LF-terminated domain separators; and fail-closed key provisioning. These contracts are accepted; when this ADR was frozen in PR A, implementation was separately gated. For current implementation status, see the Status line above and the [Stage 3.3 Architecture Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md).
 
 ## Consequences and Trade-Offs
 

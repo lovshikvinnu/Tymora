@@ -2,7 +2,7 @@
 
 - **Decision ID:** ADR-014
 - **Date:** 2026-12-23
-- **Status:** accepted (Stage 3.3 contract frozen in PR A; PR B–H unimplemented)
+- **Status:** accepted (architecture contract frozen in PR A; Stage 3.3 backend implemented through PRs #21–#27, with PR #28 completing integration/release gate pending review; Stage 3.4 Windows enforcement agent not implemented; Stage 3.5 dashboard not implemented)
 
 ## Context and Problem
 
@@ -25,7 +25,7 @@ The dashboard may be closed or disconnected while the Windows enforcement agent 
 7. A dashboard request is initially reported as pending; the UI must not show confirmed paused/completed until backend finalization.
 8. If the agent disappears or a report is unresolved, the session remains pending/recovery-required. No timeout is a successful transition.
 
-The preceding outline records the original proposal and is retained for decision history only. Its incomplete details are superseded by the accepted [Stage 3.3 Architecture Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md), which freezes the command states, acknowledgement/completion deadlines, retry policy, persistence constraints, Pause-to-Stop supersession, atomic completion, and audited recovery semantics. Those contracts are accepted; their implementation remains gated to PR B–H and requires separate owner authorization.
+The preceding outline records the original proposal and is retained for decision history only. Its incomplete details are superseded by the accepted [Stage 3.3 Architecture Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md), which freezes the command states, acknowledgement/completion deadlines, retry policy, persistence constraints, Pause-to-Stop supersession, atomic completion, and audited recovery semantics. Those contracts are accepted; when this ADR was frozen in PR A, implementation was gated to PR B–H pending separate owner authorization. For current implementation status, see the Status line above and the [Stage 3.3 Architecture Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md).
 
 ## Consequences and Trade-offs
 

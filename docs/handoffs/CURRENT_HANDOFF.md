@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
-**Handoff Date:** 2026-12-25  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.3 PR G (T7 — Recovery & Periodic Reconciler)**  
-**Latest Merged `main` Commit:** `d1e6a2ae4ae80488ada3033f8484e2020f7bad3d9f649e85d862cc6412715f5c` (`PR #26` Stage 3.3 T6 durable Pause/Stop commands merge; prior `PR #25` T5 at `09c2c85`, `PR #24` T4 at `0e96818`, `PR #23` T2/T3 at `b0cb31d`, `PR #22` T1 at `a230614`)  
-**Active Implementation Branch:** `feat/m3-stage-3-3-pr-g-recovery-reconciler` — Stage 3.3 PR G (T7: owner `/recovery/waive` D3, append-only `lease_recovery_audits`, bounded 5s periodic command-deadline & expired-lease reconciler, and strictly read-only startup integrity scan integrated into `_lifespan`).  
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), PR A (`PR #21`), PR B (`PR #22`), PR C (`PR #23`), PR D (`PR #24`), PR E (`PR #25`), and PR F (`PR #26`) are merged into `main`. **PR G (T7) is authorized and implemented pending review/merge. PR H, Stage 3.4 (Windows Enforcement Agent), and Stage 3.5 (Dashboard) remain gated and are not authorized.** No GitHub Actions CI is configured; all reported tests ran locally.
+**Handoff Date:** 2026-12-26  
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.3 PR H (T8 — Integration & Release Gate)**  
+**Latest Merged `main` Commit:** `f91ec9f04f58801e0760f8dc7d00cd85f9cded0b35d6620334d56ac98f9b35f3` (`PR #27` Stage 3.3 T7 recovery and reconciler merge; prior `PR #26` T6 at `d1e6a2a`, `PR #25` T5 at `09c2c85`, `PR #24` T4 at `0e96818`, `PR #23` T2/T3 at `b0cb31d`, `PR #22` T1 at `a230614`, `PR #21` T0 at `e7026ddd`)  
+**Active Implementation Branch:** `feat/m3-stage-3-3-pr-h-integration-release-gate` — Stage 3.3 PR H (T8: cross-component end-to-end integration tests, release/security audit, and documentation closeout; zero production code, migration, or dependency changes).  
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–G (`PRs #21`–`#27`) are merged into `main`. PR H (T8) is authorized and implemented pending review/merge. Stage 3.4 (Windows Enforcement Agent) and Stage 3.5 (Dashboard) remain gated and are not authorized.** No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
@@ -27,7 +27,15 @@
 
 ---
 
-## 2. PR G T7 Verification Snapshot (`2026-12-25`, Local)
+## 2. PR H T8 Integration & Release Gate Snapshot (`2026-12-26`, Local)
+
+- **Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
+- **Integration suite:** `tests/test_stage_3_3_integration.py` passed **`4 passed, 0 failed`** (`3.19s`, `exit 0`).
+- **Full backend regression:** Single-process `pytest -q` passed **`502 passed, 0 failed`** (`754 warnings`, `139.24s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #26.
+- **Migration & dependencies:** Zero production code, migration, or dependency changes (reuses Migration `0007` verbatim). Alembic `upgrade head -> check -> downgrade -1 -> upgrade head -> check` exited `0` (`No new upgrade operations detected.`), `PRAGMA foreign_key_check == []`, `table_count=29`, `python -m pip check` clean (`exit 0`).
+- **Security & release audit:** Checked zero tracked `.pem`/`.key`/`.db`/`.sqlite`/`.env`/`.pfx`/`.p12` files, checked `logger.*` call sites for secret material, confirmed exact 33 OpenAPI paths matching frozen contracts, verified route isolation across the 12 strict Stage 3.3 owner operations (10 paths) and 6 HMAC agent operations even with `TYMORA_ALLOW_TRUSTED_LOCAL_SERVICES=true`, and checked that `FORBIDDEN_SECRET_KEYS` (`hmac_secret`, `credential_ciphertext`, `credential_key_id`, `token_verifier`, `signing_private_key`, `enrollment_token`) are absent from `GET /api/v1/agent/state` and the 5 owner-facing read responses tested (not an exhaustive proof over untested payloads/values).
+
+### Previous PR G T7 Verification Snapshot (`2026-12-25`, Local)
 
 - **Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
 - **Backend regression:** Single-process `pytest -q` passed **`498 passed, 0 failed`** (`746 warnings`, `134.03s`, `exit 0`), including `74` T7 tests in `test_recovery_and_reconciler.py` (with all PR #27 review, claim-linkage, and scan #13 format regressions). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #25.
@@ -88,9 +96,10 @@
 
 ## 4. Current Authorized Gate
 
-1. **Completed:** Stage 3.2 T6 closeout (`PR #19`), Stage 3.3 architecture baseline (`PR #20`), PR A (`PR #21`, `e7026ddd`), PR B (`PR #22`, `a230614`), PR C (`PR #23`, `b0cb31d`), PR D (`PR #24`, `0e96818`), PR E (`PR #25`, `09c2c85`), and PR F (`PR #26`, `d1e6a2a`).
-2. **Active (PR G):** T7 — Recovery & periodic reconciler (owner `/recovery/waive` D3, append-only `lease_recovery_audits`, bounded 5s periodic command-deadline & expired-lease reconciler, and strictly read-only startup integrity scan integrated into `_lifespan`).
-3. **Planned Delivery Sequence (separately gated; not authorized yet):**
-   - **PR H:** T8 — Integration and release gate
-4. **Authorization:** PR G (T7) is authorized. This does **not** authorize PR H or any later Stage 3.3/3.4/3.5 work.
+1. **Completed:** Stage 3.2 T6 closeout (`PR #19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–G** (`PR #21` `e7026ddd`, `PR #22` `a230614`, `PR #23` `b0cb31d`, `PR #24` `0e96818`, `PR #25` `09c2c85`, `PR #26` `d1e6a2a`, `PR #27` `f91ec9f`).
+2. **Active (PR H):** T8 — Integration and release gate (end-to-end cross-component integration tests, release/security audit, and Stage 3.3 documentation closeout; pending review/merge).
+3. **Next Stages (separately gated; not authorized yet):**
+   - **Stage 3.4:** Windows desktop enforcement agent (`FEAT-103`, `ADR-013`)
+   - **Stage 3.5:** Web dashboard UI (`FEAT-007`)
+4. **Authorization:** PR H (T8) is authorized. This does **not** authorize Stage 3.4, Stage 3.5, or any production release tag.
 5. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.

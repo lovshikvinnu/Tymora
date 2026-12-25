@@ -4,6 +4,22 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 3 Stage 3.3 PR H (T8) — Integration & Release Gate (2026-12-26)
+
+- **Branch / Baseline:** `feat/m3-stage-3-3-pr-h-integration-release-gate` (from merged `main` at `f91ec9f04f58801e0760f8dc7d00cd85f9cded0b35d6620334d56ac98f9b35f3`, `PR #27` T7 recovery and reconciler merge).
+- **What Was Implemented (T8 Only — Zero Production Code, Migration, or Dependency Changes):**
+  - `backend/tests/test_stage_3_3_integration.py` (`4` end-to-end cross-component tests): exercises complete enrollment → target snapshot → session → `agent/state` → Ed25519+JCS+root-cert lease verification → Pause (`202` + ADR-010 block) → poll/ack/complete → focus → resume → Stop → wallet reconciliation; natural-expiry D2 `INSUFFICIENT_CREDITS` cutoff → HTTP extension quote/confirm → extension lease → Pause-to-Stop supersession → reconciler `recovery_required`/`unsettled_missing` → owner Stop waiver → late report/completion `409` → `+8d` cache prune & permanent replay (`metrics_available: false`); `decommission` final-report grace vs `compromise` hard-block + D7 token inspection + D4 replacement provenance + clean reconciler shutdown before `engine.dispose()`; and 12 strict owner operations (10 paths) + 6 HMAC agent operations route-isolation matrix with `allow_trusted_local_services=True` + scoped `FORBIDDEN_SECRET_KEYS` absence check across `GET /api/v1/agent/state` and the 5 tested owner-facing read responses.
+  - Release/security audit checked: zero tracked `.pem`/`.key`/`.db`/`.sqlite`/`.env`/`.pfx`/`.p12` files, inspected `logger.*` call sites for secret material, and exact 33 OpenAPI paths matching frozen contracts.
+  - Synchronized stale Stage 3.3 docs across `CURRENT_HANDOFF.md`, `IMPLEMENTATION_STATUS.md`, `TEST_RESULTS.md` (Run #26), `KNOWN_ISSUES.md`, `FEATURE_LOG.md`, `MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md`, `STAGE_3_3_API_ADDENDUM.md`, `STAGE_3_3_DATABASE_ADDENDUM.md`, `STAGE_3_3_SECURITY_ADDENDUM.md`, `ROADMAP.md`, `RELEASE_PLAN.md`, `FEATURE_BACKLOG.md`, `README.md`, `docs/README.md`, and `docs/adr/README.md` + `ADR-014`–`ADR-018` status lines.
+- **Tests & Checks Executed (Local, Python `3.12.13`, no GitHub Actions CI):**
+  - `pytest -v tests/test_stage_3_3_integration.py` → **`4 passed, 0 failed`** (`9 warnings`, `3.19s`, `exit 0`).
+  - `pytest -q` → **`502 passed, 0 failed`** (`754 warnings`, `139.24s`, `exit 0`).
+  - `pip check` → `No broken requirements found.` (`exit 0`).
+  - Temp-DB Alembic lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + SQLite checks → `No new upgrade operations detected.`, `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `fk_violations=0`, `table_count=29`, `ALEMBIC_LIFECYCLE_OK` (`exit 0`).
+- **Deferred / Not Implemented:** Stage 3.4 (Windows enforcement agent), Stage 3.5 (dashboard), CI pipeline, and remote Lovshik Hub TLS deployment.
+
+---
+
 ## Milestone 3 Stage 3.3 PR G (T7) — Recovery & Periodic Reconciler (2026-12-25)
 
 - **Branch / Baseline:** `feat/m3-stage-3-3-pr-g-recovery-reconciler` (from merged `main` at `d1e6a2ae4ae80488ada3033f8484e2020f7bad3d9f649e85d862cc6412715f5c`, `PR #26` T6 durable Pause/Stop commands merge).
