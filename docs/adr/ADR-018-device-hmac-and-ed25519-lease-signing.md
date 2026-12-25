@@ -33,4 +33,4 @@ Stage 3.3 needs both authenticated agent requests and verifiable backend-issued 
 - HMAC proves device possession for authenticated GET and mutation requests; persistent nonces reject captured replay.
 - Ed25519 lets the agent verify lease signatures without receiving backend signing secrets.
 - AES-256-GCM encrypted HMAC credential storage is necessary and is a narrow accepted supersession of ADR-013's verifier-only device-credential storage sentence. Enrollment-token verifiers remain one-way SHA-256.
-- Stage 3.3 architecture and contracts (**D1–D7**) are accepted and frozen in PR A; PR B–H remain unimplemented and separately gated on owner authorization.
+- Stage 3.3 architecture and contracts (**D1–D7**) are accepted and frozen in PR A (when this ADR was frozen, PR B–H were unimplemented and separately gated on owner authorization; for current implementation status, see the Status line above and the [Stage 3.3 Architecture Resolution Addendum](../planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md)).
