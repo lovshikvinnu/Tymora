@@ -50,6 +50,7 @@ from app.repositories import (
 )
 from app.schemas.recovery import RecoveryWaiveRequest, RecoveryWaiveResponse
 from app.services import command_service, debt_service, idempotency_service, wallet_service
+from app.services.device_service import EMPTY_TARGETS_SHA256
 
 logger = logging.getLogger(__name__)
 
@@ -130,9 +131,12 @@ def _build_replay_from_audit(
         previous_lease_status=audit.previous_lease_status,  # type: ignore[arg-type]
         final_lease_status="cancelled",
         session_status=session_status,
-        released_reservation_seconds=0,
-        expired_lot_count=0,
-        expired_lot_seconds=0,
+        # Transient per-execution metrics are not stored in lease_recovery_audits;
+        # return explicit NULL with metrics_available=False after 7-day cache expiry
+        # rather than fabricating zero values (consistent with IMPL-002).
+        released_reservation_seconds=None,
+        expired_lot_count=None,
+        expired_lot_seconds=None,
         released_extension_authorization_id=None,
         released_extension_seconds=None,
         closed_segment_id=None,
@@ -141,6 +145,7 @@ def _build_replay_from_audit(
         actor_reference=audit.actor_reference,
         resolved_at=coerce_utc(audit.resolved_at),
         replayed=True,
+        metrics_available=False,
     )
 
 
@@ -182,6 +187,10 @@ def waive_lease_recovery(
             tx, normalized_key
         )
         if existing_audit_by_key is not None:
+            if request.command_id is None and request.target_action is None:
+                raise ValidationError(
+                    "target_action ('pause' or 'stop') is required for command-less owner waiver."
+                )
             same_target = (
                 existing_audit_by_key.entertainment_session_id == parsed_session_id
                 and existing_audit_by_key.lease_id == request.lease_id
@@ -783,7 +792,11 @@ def run_startup_entertainment_integrity_scan(
             dev = session.get(EnforcementDevice, cmd.device_id)
             if ent is None:
                 violations.append(f"Command {cmd.id} references missing session {cmd.entertainment_session_id}.")
-            elif ent.device_id is not None and ent.device_id != cmd.device_id:
+            elif ent.device_id is None:
+                violations.append(
+                    f"Command {cmd.id} references session {ent.id} with NULL device_id."
+                )
+            elif ent.device_id != cmd.device_id:
                 violations.append(
                     f"Command {cmd.id} device_id {cmd.device_id} != session device_id {ent.device_id}."
                 )
@@ -814,7 +827,11 @@ def run_startup_entertainment_integrity_scan(
                         violations.append(
                             f"Command {cmd.id} lease {lease.id} belongs to different session."
                         )
-                    if lease.device_id != cmd.device_id:
+                    if lease.device_id is None:
+                        violations.append(
+                            f"Command {cmd.id} lease {lease.id} has NULL device_id."
+                        )
+                    elif lease.device_id != cmd.device_id:
                         violations.append(
                             f"Command {cmd.id} lease {lease.id} device_id does not match command."
                         )
@@ -855,7 +872,9 @@ def run_startup_entertainment_integrity_scan(
                 f"Completed session {auth.entertainment_session_id} retains active extension authorization {auth.id}."
             )
 
-        # 10. Outstanding leases: session/device agreement, target snapshots, and signing-key refs.
+        # 10. Outstanding leases: non-NULL device/session agreement and required Stage 3.3
+        #     contract metadata (target_snapshot_id, target_snapshot_hash, signing_key_id,
+        #     contract_version), plus snapshot/key resolvability.
         unsettled_leases = list(
             session.execute(
                 select(EntertainmentSessionLease).where(
@@ -865,11 +884,49 @@ def run_startup_entertainment_integrity_scan(
         )
         for lease in unsettled_leases:
             ent = session.get(EntertainmentSession, lease.entertainment_session_id)
-            if ent is not None and ent.device_id is not None and lease.device_id is not None:
-                if ent.device_id != lease.device_id:
+            if ent is None:
+                violations.append(
+                    f"Outstanding lease {lease.id} references missing session {lease.entertainment_session_id}."
+                )
+            elif ent.device_id is None:
+                violations.append(
+                    f"Outstanding lease {lease.id} references session {ent.id} with NULL device_id."
+                )
+            if lease.device_id is None:
+                violations.append(f"Outstanding lease {lease.id} has NULL device_id.")
+            elif ent is not None and ent.device_id is not None and ent.device_id != lease.device_id:
+                violations.append(
+                    f"Outstanding lease {lease.id} device_id {lease.device_id} != session device_id {ent.device_id}."
+                )
+
+            if lease.target_snapshot_id is None:
+                # Per lease_service._resolve_current_target_snapshot(), a freshly enrolled
+                # device at target_version == 0 has no enforcement_target_snapshots row yet
+                # and binds EMPTY_TARGETS_SHA256. Any other NULL target_snapshot_id fails closed.
+                bound_dev = (
+                    session.get(EnforcementDevice, lease.device_id)
+                    if lease.device_id is not None
+                    else None
+                )
+                is_valid_empty_v0 = (
+                    bound_dev is not None
+                    and bound_dev.target_version == 0
+                    and bound_dev.target_hash == EMPTY_TARGETS_SHA256
+                    and lease.target_snapshot_hash == EMPTY_TARGETS_SHA256
+                )
+                if not is_valid_empty_v0:
                     violations.append(
-                        f"Outstanding lease {lease.id} device_id {lease.device_id} != session device_id {ent.device_id}."
+                        f"Outstanding lease {lease.id} has NULL target_snapshot_id without canonical empty target_version=0 binding."
                     )
+            if lease.target_snapshot_hash is None:
+                violations.append(f"Outstanding lease {lease.id} has NULL target_snapshot_hash.")
+            if lease.signing_key_id is None:
+                violations.append(f"Outstanding lease {lease.id} has NULL signing_key_id.")
+            if lease.contract_version is None or lease.contract_version < 1:
+                violations.append(
+                    f"Outstanding lease {lease.id} has missing or invalid contract_version ({lease.contract_version!r})."
+                )
+
             if lease.target_snapshot_id is not None:
                 snap = session.get(EnforcementTargetSnapshot, lease.target_snapshot_id)
                 if snap is None:
@@ -893,6 +950,127 @@ def run_startup_entertainment_integrity_scan(
                     violations.append(
                         f"Outstanding lease {lease.id} references unresolvable signing_key_id {lease.signing_key_id!r}."
                     )
+
+        # 11. Recovery audit cross-row integrity (session/lease/device/command agreement
+        #     and expected owner_waiver terminal states).
+        all_audits = list(session.execute(select(LeaseRecoveryAudit)).scalars().all())
+        for audit in all_audits:
+            ent = session.get(EntertainmentSession, audit.entertainment_session_id)
+            dev = session.get(EnforcementDevice, audit.device_id)
+            lease = session.get(EntertainmentSessionLease, audit.lease_id)
+
+            if ent is None:
+                violations.append(
+                    f"Recovery audit {audit.id} references missing session {audit.entertainment_session_id}."
+                )
+            elif ent.device_id is None:
+                violations.append(
+                    f"Recovery audit {audit.id} references session {ent.id} with NULL device_id."
+                )
+            elif ent.device_id != audit.device_id:
+                violations.append(
+                    f"Recovery audit {audit.id} device_id {audit.device_id} != session device_id {ent.device_id}."
+                )
+
+            if dev is None:
+                violations.append(
+                    f"Recovery audit {audit.id} references missing device {audit.device_id}."
+                )
+
+            if lease is None:
+                violations.append(
+                    f"Recovery audit {audit.id} references missing lease {audit.lease_id}."
+                )
+            else:
+                if lease.entertainment_session_id != audit.entertainment_session_id:
+                    violations.append(
+                        f"Recovery audit {audit.id} lease {lease.id} belongs to different session."
+                    )
+                if lease.device_id is None:
+                    violations.append(
+                        f"Recovery audit {audit.id} lease {lease.id} has NULL device_id."
+                    )
+                elif lease.device_id != audit.device_id:
+                    violations.append(
+                        f"Recovery audit {audit.id} lease {lease.id} device_id does not match audit."
+                    )
+                if lease.entitlement_type != audit.entitlement_type:
+                    violations.append(
+                        f"Recovery audit {audit.id} entitlement_type {audit.entitlement_type!r} != lease {lease.entitlement_type!r}."
+                    )
+                if lease.status != audit.final_lease_status:
+                    violations.append(
+                        f"Recovery audit {audit.id} final_lease_status {audit.final_lease_status!r} != lease status {lease.status!r}."
+                    )
+
+            if audit.action == "owner_waiver":
+                if audit.target_action not in ("pause", "stop"):
+                    violations.append(
+                        f"Owner waiver audit {audit.id} has invalid target_action {audit.target_action!r}."
+                    )
+                if audit.previous_lease_status not in ("active", "unsettled_missing"):
+                    violations.append(
+                        f"Owner waiver audit {audit.id} has invalid previous_lease_status {audit.previous_lease_status!r}."
+                    )
+                if audit.final_lease_status != "cancelled":
+                    violations.append(
+                        f"Owner waiver audit {audit.id} must have final_lease_status='cancelled', got {audit.final_lease_status!r}."
+                    )
+                if ent is not None:
+                    if audit.target_action == "stop" and ent.status != "completed":
+                        violations.append(
+                            f"Stop owner waiver audit {audit.id} references session in status {ent.status!r} (expected 'completed')."
+                        )
+                    elif audit.target_action == "pause" and ent.status not in (
+                        "paused",
+                        "active",
+                        "completed",
+                    ):
+                        violations.append(
+                            f"Pause owner waiver audit {audit.id} references session in invalid status {ent.status!r}."
+                        )
+            elif audit.action == "evidence_reconciled":
+                if audit.target_action is not None:
+                    violations.append(
+                        f"Evidence-reconciled audit {audit.id} must have NULL target_action."
+                    )
+            else:
+                violations.append(
+                    f"Recovery audit {audit.id} has invalid action {audit.action!r}."
+                )
+
+            if audit.command_id is not None:
+                cmd = session.get(SessionCommand, audit.command_id)
+                if cmd is None:
+                    violations.append(
+                        f"Recovery audit {audit.id} references missing command {audit.command_id}."
+                    )
+                else:
+                    if cmd.entertainment_session_id != audit.entertainment_session_id:
+                        violations.append(
+                            f"Recovery audit {audit.id} command {cmd.id} belongs to different session."
+                        )
+                    if cmd.device_id != audit.device_id:
+                        violations.append(
+                            f"Recovery audit {audit.id} command {cmd.id} device_id does not match audit."
+                        )
+                    if cmd.lease_id != audit.lease_id:
+                        violations.append(
+                            f"Recovery audit {audit.id} command {cmd.id} lease_id does not match audit."
+                        )
+                    if audit.action == "owner_waiver":
+                        if cmd.status != "waived":
+                            violations.append(
+                                f"Owner waiver audit {audit.id} command {cmd.id} is in status {cmd.status!r} (expected 'waived')."
+                            )
+                        if cmd.command_type != audit.target_action:
+                            violations.append(
+                                f"Owner waiver audit {audit.id} target_action {audit.target_action!r} != command_type {cmd.command_type!r}."
+                            )
+                        if cmd.resolved_at is None:
+                            violations.append(
+                                f"Owner waiver audit {audit.id} waived command {cmd.id} has NULL resolved_at."
+                            )
 
     if violations:
         raise EntertainmentRecoveryIntegrityError("; ".join(violations))

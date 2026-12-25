@@ -65,9 +65,9 @@ class RecoveryWaiveResponse(BaseModel):
     previous_lease_status: Literal["active", "unsettled_missing"]
     final_lease_status: Literal["cancelled"]
     session_status: Literal["paused", "completed"]
-    released_reservation_seconds: int
-    expired_lot_count: int
-    expired_lot_seconds: int
+    released_reservation_seconds: int | None
+    expired_lot_count: int | None
+    expired_lot_seconds: int | None
     released_extension_authorization_id: UUID | None
     released_extension_seconds: int | None
     closed_segment_id: UUID | None
@@ -76,3 +76,7 @@ class RecoveryWaiveResponse(BaseModel):
     actor_reference: str
     resolved_at: datetime
     replayed: bool = False
+    # True on fresh execution and 7-day idempotency_records cache replay; False on
+    # permanent post-7-day lease_recovery_audits replay where transient execution
+    # metrics are explicitly NULL rather than fabricated zeros (consistent with IMPL-002).
+    metrics_available: bool = True

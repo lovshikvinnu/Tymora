@@ -934,16 +934,44 @@ class TestOverdueReservationsAndWalletCapHeadroom:
     def test_get_wallet_api_exposes_reserved_and_spendable_without_writing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        import json
+        import secrets
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from app.core.crypto import create_key_revocation_list, create_signing_certificate
+        from app.models.enforcement import EnforcementDevice
+        from app.models.entertainment import EntertainmentSession, EntertainmentSessionLease
+        from app.services.device_service import EMPTY_TARGETS_SHA256
+
         db_url = _setup_migrated_db(tmp_path, "api_reserved.db")
         engine = build_engine(db_url)
         try:
             policy_id = policy_service.initialize_default_policy(engine)
             t0 = datetime(2026, 12, 20, 8, 0, 0, tzinfo=timezone.utc)
+            dev1_id, dev2_id = uuid4(), uuid4()
             with immediate_transaction(engine) as session:
+                for dev_id, name in ((dev1_id, "Dev1"), (dev2_id, "Dev2")):
+                    session.add(
+                        EnforcementDevice(
+                            id=dev_id,
+                            display_name=name,
+                            status="active",
+                            credential_ciphertext=b"cipher",
+                            credential_key_id="master-v1",
+                            credential_version=1,
+                            target_version=0,
+                            target_hash=EMPTY_TARGETS_SHA256,
+                            created_at=t0,
+                        )
+                    )
+                session.flush()
                 fs1 = _seed_focus_session(session, policy_id=policy_id).id
                 fs2 = _seed_focus_session(session, policy_id=policy_id).id
                 ent1 = _seed_entertainment_session(session, label="OverdueLease").id
                 ent2 = _seed_entertainment_session(session, label="ActiveLease").id
+                session.get(EntertainmentSession, ent1).device_id = dev1_id  # type: ignore[union-attr]
+                session.get(EntertainmentSession, ent2).device_id = dev2_id  # type: ignore[union-attr]
+                session.flush()
 
             # Lot 1 (100s, expires t0+48h) -> overdue at t_check, 15s active reserved.
             lot1 = wallet_service.earn_credits(
@@ -954,7 +982,7 @@ class TestOverdueReservationsAndWalletCapHeadroom:
                 engine, fs2, policy_id, 200, str(uuid4()), now_utc=t0 + timedelta(hours=2)
             )
             monkeypatch.setattr(wallet_service, "utc_now", lambda: lot1.expires_at - timedelta(seconds=20))
-            wallet_service.reserve_credits_for_lease(
+            res1 = wallet_service.reserve_credits_for_lease(
                 engine,
                 entertainment_session_id=ent1,
                 sequence_number=1,
@@ -963,19 +991,87 @@ class TestOverdueReservationsAndWalletCapHeadroom:
             )
             t_check = lot1.expires_at + timedelta(seconds=10)
             monkeypatch.setattr(wallet_service, "utc_now", lambda: t_check)
-            wallet_service.reserve_credits_for_lease(
+            res2 = wallet_service.reserve_credits_for_lease(
                 engine,
                 entertainment_session_id=ent2,
                 sequence_number=1,
                 requested_seconds=25,
                 idempotency_key=str(uuid4()),
             )
+            # Populate valid Stage 3.3 lease contract metadata so strict startup scan passes.
+            with immediate_transaction(engine) as session:
+                for lease_id, dev_id in ((res1.lease_id, dev1_id), (res2.lease_id, dev2_id)):
+                    lease_row = session.get(EntertainmentSessionLease, lease_id)
+                    assert lease_row is not None
+                    lease_row.device_id = dev_id
+                    lease_row.target_snapshot_hash = EMPTY_TARGETS_SHA256
+                    lease_row.signing_key_id = "signing-v1"
+                    lease_row.contract_version = 1
+                session.flush()
             snapshot_before = _snapshot_all_wallet_and_lease_tables(engine)
         finally:
             engine.dispose()
 
+        master_key = secrets.token_bytes(32)
+        root_priv = Ed25519PrivateKey.generate()
+        online_priv = Ed25519PrivateKey.generate()
+        hmac_path = tmp_path / "hmac.key"
+        hmac_path.write_bytes(master_key)
+        sign_path = tmp_path / "sign.pem"
+        sign_path.write_bytes(
+            online_priv.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+        )
+        root_path = tmp_path / "root_pub.pem"
+        root_path.write_bytes(
+            root_priv.public_key().public_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+        )
+        cert_now = datetime.now(timezone.utc).replace(microsecond=0)
+        cert, cert_sig = create_signing_certificate(
+            root_private_key=root_priv,
+            kid="signing-v1",
+            online_public_key=online_priv.public_key(),
+            not_before=cert_now - timedelta(hours=1),
+            not_after=cert_now + timedelta(days=30),
+        )
+        cert_path = tmp_path / "cert.json"
+        cert_path.write_text(
+            json.dumps({"certificate": cert, "root_signature": cert_sig}),
+            encoding="utf-8",
+        )
+        rev_list, rev_sig = create_key_revocation_list(
+            root_private_key=root_priv,
+            list_version=1,
+            issued_at=cert_now - timedelta(hours=1),
+            expires_at=cert_now + timedelta(days=30),
+            revoked_kids=[],
+        )
+        rev_path = tmp_path / "revocation.json"
+        rev_path.write_text(
+            json.dumps({"revocation_list": rev_list, "root_signature": rev_sig}),
+            encoding="utf-8",
+        )
+        settings = Settings(
+            _env_file=None,
+            env="test",
+            database_url=db_url,
+            hmac_master_key_id="master-v1",
+            hmac_master_key_file=str(hmac_path),
+            signing_key_id="signing-v1",
+            signing_private_key_file=str(sign_path),
+            signing_certificate_file=str(cert_path),
+            root_public_key_file=str(root_path),
+            key_revocation_list_file=str(rev_path),
+        )
+
         monkeypatch.setattr(wallet_service, "utc_now", lambda: t_check)
-        application = main_module.create_app(_make_settings(db_url))
+        application = main_module.create_app(settings)
         with TestClient(application, base_url="http://127.0.0.1:8000") as client:
             resp = client.get("/api/v1/wallet", headers={"Host": "127.0.0.1:8000"})
             assert resp.status_code == 200
