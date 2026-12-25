@@ -2124,6 +2124,10 @@ class TestStartupIntegrityScan:
                         "perm_claim_bad_status",
                     ):
                         audit_id = uuid4()
+                        if corruption == "perm_claim_malformed_key":
+                            # Use the exact same untrimmed key on BOTH audit and claim so ONLY
+                            # the malformed-key format check fires (not claim↔audit key mismatch).
+                            claim_key = f"  {claim_key}  "
                         audit_key = str(uuid4()) if corruption == "perm_claim_audit_key_mismatch" else claim_key
                         raw_conn.execute(
                             "UPDATE entertainment_session_leases SET status = 'cancelled' WHERE id = ?",
@@ -2139,8 +2143,6 @@ class TestStartupIntegrityScan:
                             claim_hash = "B" * 64  # uppercase non-lowercase hex
                         elif corruption == "perm_claim_short_hash":
                             claim_hash = "b" * 32
-                        elif corruption == "perm_claim_malformed_key":
-                            claim_key = f"  {audit_key}  "  # untrimmed key
                         elif corruption == "perm_claim_bad_status":
                             claim_status = 201
                     else:
@@ -2187,8 +2189,12 @@ class TestStartupIntegrityScan:
         raw_eng = build_engine(db_url)
         try:
             before = _snapshot_all_tables(raw_eng)
-            with pytest.raises(EntertainmentRecoveryIntegrityError):
+            with pytest.raises(EntertainmentRecoveryIntegrityError) as exc_info:
                 recovery_service.run_startup_entertainment_integrity_scan(raw_eng, crypto_context=ctx)
+            if corruption == "perm_claim_malformed_key":
+                msg = str(exc_info.value)
+                assert "malformed idempotency_key" in msg
+                assert "!= audit key" not in msg
             # Scan MUST be strictly read-only even on failure!
             assert _snapshot_all_tables(raw_eng) == before
         finally:
