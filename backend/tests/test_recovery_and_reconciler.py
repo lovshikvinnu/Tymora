@@ -1161,6 +1161,114 @@ class TestRecoveryWaiverAndAccounting:
                     recovery_service._build_replay_from_waived_event(tx, ev)
                 tx.rollback()
 
+    @pytest.mark.parametrize(
+        "linkage_corruption",
+        [
+            "lease_audit_key_mismatch",
+            "lease_audit_session_mismatch",
+            "zero_lease_event_wrong_type",
+            "zero_lease_event_wrong_actor",
+            "zero_lease_event_command_mismatch",
+            "zero_lease_event_key_mismatch",
+        ],
+    )
+    def test_permanent_claim_replay_fails_closed_on_linkage_mismatch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linkage_corruption: str
+    ) -> None:
+        from app.core.exceptions import InternalError
+        from app.models.wallet import IdempotencyRecord
+        from app.services import idempotency_service
+
+        client, clock, _url = _setup_env(tmp_path, monkeypatch)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            dev_id, secret = _enroll_device(client, clock)
+            _seed_credits(engine, clock, 60)
+            sess = _start_session(client, dev_id)
+            waive_key = str(uuid4())
+
+            if linkage_corruption.startswith("lease_"):
+                l1 = _issue_lease(client, dev_id, secret, clock)
+                clock.advance(41)
+                payload = {
+                    "lease_id": l1["lease_id"],
+                    "target_action": "stop",
+                    "confirm_unknown_usage": True,
+                    "review_note": "Lease-backed claim test.",
+                }
+            else:
+                cmd_id = client.post(
+                    f"/api/v1/entertainment-sessions/{sess['id']}/stop",
+                    headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+                ).json()["command_id"]
+                clock.advance(11)
+                payload = {
+                    "command_id": cmd_id,
+                    "target_action": "stop",
+                    "confirm_unknown_usage": True,
+                    "review_note": "Zero-lease claim test.",
+                }
+
+            ok = client.post(
+                f"/api/v1/entertainment-sessions/{sess['id']}/recovery/waive",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": waive_key},
+                json=payload,
+            )
+            assert ok.status_code == 200, ok.text
+
+            # Prune 7d cache row so replay goes strictly through recovery_waive_permanent.
+            with immediate_transaction(engine) as tx:
+                idempotency_service.prune_expired_records(
+                    tx, now_utc=clock.current + timedelta(days=8)
+                )
+
+            # Corrupt referenced linkage in place.
+            with immediate_transaction(engine) as tx:
+                claim = tx.execute(
+                    select(IdempotencyRecord).where(
+                        IdempotencyRecord.operation == recovery_service.OP_RECOVERY_WAIVE_PERMANENT,
+                        IdempotencyRecord.idempotency_key == waive_key,
+                    )
+                ).scalar_one()
+                meta = json.loads(claim.response_body)
+                if linkage_corruption == "lease_audit_key_mismatch":
+                    audit = tx.get(LeaseRecoveryAudit, UUID(meta["audit_id"]))
+                    assert audit is not None
+                    audit.idempotency_key = str(uuid4())
+                elif linkage_corruption == "lease_audit_session_mismatch":
+                    audit = tx.get(LeaseRecoveryAudit, UUID(meta["audit_id"]))
+                    assert audit is not None
+                    # Change audit.target_action to simulate mismatch against stored request hash.
+                    audit.target_action = "pause"
+                elif linkage_corruption == "zero_lease_event_wrong_type":
+                    ev = tx.get(SessionCommandEvent, UUID(meta["event_id"]))
+                    assert ev is not None
+                    ev.event_type = "created"
+                elif linkage_corruption == "zero_lease_event_wrong_actor":
+                    ev = tx.get(SessionCommandEvent, UUID(meta["event_id"]))
+                    assert ev is not None
+                    ev.actor_class = "agent"
+                elif linkage_corruption == "zero_lease_event_command_mismatch":
+                    meta["command_id"] = str(uuid4())
+                    claim.response_body = json.dumps(meta)
+                elif linkage_corruption == "zero_lease_event_key_mismatch":
+                    ev = tx.get(SessionCommandEvent, UUID(meta["event_id"]))
+                    assert ev is not None
+                    d = dict(ev.details)  # type: ignore[arg-type]
+                    d["idempotency_key"] = str(uuid4())
+                    ev.details = d
+                tx.flush()
+
+            req = recovery_service.RecoveryWaiveRequest(**payload)
+            with pytest.raises(InternalError):
+                recovery_service.waive_lease_recovery(
+                    engine,
+                    session_id=sess["id"],
+                    request=req,
+                    idempotency_key=waive_key,
+                    now_utc=clock.current + timedelta(days=8),
+                )
+
 
 # ---------------------------------------------------------------------------
 # F–I: Periodic reconciler ticks, idempotency, late completion, concurrency
@@ -1709,6 +1817,13 @@ class TestStartupIntegrityScan:
             "zero_lease_event_timestamp_mismatch",
             "zero_lease_event_duplicate_key",
             "zero_lease_event_collides_with_audit_key",
+            "perm_claim_bad_json",
+            "perm_claim_short_expiry",
+            "perm_claim_missing_audit",
+            "perm_claim_audit_key_mismatch",
+            "perm_claim_event_wrong_type_or_actor",
+            "perm_claim_event_key_mismatch",
+            "perm_claim_event_command_mismatch",
         ],
     )
     def test_scan_fails_closed_read_only_on_every_corruption(
@@ -1983,6 +2098,68 @@ class TestStartupIntegrityScan:
                             "VALUES (?, ?, ?, ?, NULL, 'owner_waiver', 'pause', 'wallet', 'unsettled_missing', 'cancelled', 'Key collision', 'owner', ?, ?, ?)",
                             (uuid4().hex, UUID(sess["id"]).hex, UUID(l1["lease_id"]).hex, UUID(dev_id).hex, shared_key, ev_ts, ev_ts),
                         )
+                elif corruption.startswith("perm_claim_"):
+                    claim_key = str(uuid4())
+                    ev_ts = clock.current.isoformat()
+                    perm_exp = recovery_service.PERMANENT_IDEMPOTENCY_EXPIRES_AT.isoformat()
+                    claim_body = "{}"
+                    if corruption == "perm_claim_bad_json":
+                        claim_body = "{not-json"
+                    elif corruption == "perm_claim_short_expiry":
+                        perm_exp = (clock.current + timedelta(days=7)).isoformat()
+                        claim_body = json.dumps({"path": "lease", "audit_id": str(uuid4())})
+                    elif corruption == "perm_claim_missing_audit":
+                        claim_body = json.dumps({"path": "lease", "audit_id": str(uuid4())})
+                    elif corruption == "perm_claim_audit_key_mismatch":
+                        audit_id = uuid4()
+                        raw_conn.execute(
+                            "UPDATE entertainment_session_leases SET status = 'cancelled' WHERE id = ?",
+                            (UUID(l1["lease_id"]).hex,),
+                        )
+                        raw_conn.execute(
+                            "INSERT INTO lease_recovery_audits (id, entertainment_session_id, lease_id, device_id, command_id, action, target_action, entitlement_type, previous_lease_status, final_lease_status, review_note, actor_reference, idempotency_key, resolved_at, created_at) "
+                            "VALUES (?, ?, ?, ?, NULL, 'owner_waiver', 'pause', 'wallet', 'unsettled_missing', 'cancelled', 'Audit key mismatch', 'owner', ?, ?, ?)",
+                            (audit_id.hex, UUID(sess["id"]).hex, UUID(l1["lease_id"]).hex, UUID(dev_id).hex, str(uuid4()), ev_ts, ev_ts),
+                        )
+                        claim_body = json.dumps({"path": "lease", "audit_id": str(audit_id)})
+                    else:
+                        cmd_id = uuid4()
+                        ev_id = uuid4()
+                        raw_conn.execute(
+                            "INSERT INTO session_commands (id, entertainment_session_id, device_id, lease_id, sequence_number, command_type, status, idempotency_key, request_hash, created_at, resolved_at) "
+                            "VALUES (?, ?, ?, NULL, 1, 'pause', 'waived', ?, ?, ?, ?)",
+                            (cmd_id.hex, UUID(sess["id"]).hex, UUID(dev_id).hex, str(uuid4()), "a" * 64, ev_ts, ev_ts),
+                        )
+                        ev_type = "created" if corruption == "perm_claim_event_wrong_type_or_actor" else "waived"
+                        ev_actor = "agent" if corruption == "perm_claim_event_wrong_type_or_actor" else "owner"
+                        ev_key = str(uuid4()) if corruption == "perm_claim_event_key_mismatch" else claim_key
+                        raw_conn.execute(
+                            "INSERT INTO session_command_events (id, command_id, event_sequence, event_type, occurred_at, actor_class, details) "
+                            "VALUES (?, ?, 1, ?, ?, ?, ?)",
+                            (
+                                ev_id.hex,
+                                cmd_id.hex,
+                                ev_type,
+                                ev_ts,
+                                ev_actor,
+                                json.dumps(
+                                    {
+                                        "zero_lease": True,
+                                        "target_action": "pause",
+                                        "idempotency_key": ev_key,
+                                        "review_note": "Note",
+                                        "actor_reference": "owner",
+                                    }
+                                ),
+                            ),
+                        )
+                        claim_cmd_str = str(uuid4()) if corruption == "perm_claim_event_command_mismatch" else str(cmd_id)
+                        claim_body = json.dumps({"path": "zero_lease", "command_id": claim_cmd_str, "event_id": str(ev_id)})
+                    raw_conn.execute(
+                        "INSERT INTO idempotency_records (id, operation, idempotency_key, request_hash, response_status, response_body, created_at, expires_at) "
+                        "VALUES (?, ?, ?, ?, 200, ?, ?, ?)",
+                        (uuid4().hex, recovery_service.OP_RECOVERY_WAIVE_PERMANENT, claim_key, "b" * 64, claim_body, ev_ts, perm_exp),
+                    )
         finally:
             raw_conn.close()
 

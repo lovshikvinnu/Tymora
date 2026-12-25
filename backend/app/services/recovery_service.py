@@ -535,15 +535,66 @@ def waive_lease_recovery(
                 raise InternalError("Permanent recovery waiver claim metadata is not an object.")
             claim_path = claim_meta.get("path")
             if claim_path == "lease":
-                audit = tx.get(LeaseRecoveryAudit, _parse_uuid(claim_meta["audit_id"], field_name="audit_id"))
+                raw_audit_id = claim_meta.get("audit_id")
+                try:
+                    audit_id = parse_uuidv4(raw_audit_id, field_name="audit_id")
+                except ValueError as exc:
+                    raise InternalError(
+                        "Permanent waiver claim has missing or invalid audit_id."
+                    ) from exc
+                audit = tx.get(LeaseRecoveryAudit, audit_id)
                 if audit is None:
                     raise InternalError("Permanent waiver claim references missing LeaseRecoveryAudit.")
+                if (
+                    audit.idempotency_key != normalized_key
+                    or audit.action != "owner_waiver"
+                    or audit.entertainment_session_id != parsed_session_id
+                    or audit.lease_id != request.lease_id
+                    or audit.command_id != request.command_id
+                    or audit.target_action != request.target_action
+                    or audit.review_note != request.review_note
+                    or audit.actor_reference != request.actor_reference
+                ):
+                    raise InternalError(
+                        "Permanent waiver claim linkage does not match referenced LeaseRecoveryAudit or request."
+                    )
                 return _build_replay_from_audit(tx, audit)
             if claim_path == "zero_lease":
-                event = tx.get(SessionCommandEvent, _parse_uuid(claim_meta["event_id"], field_name="event_id"))
+                raw_cmd_id = claim_meta.get("command_id")
+                raw_event_id = claim_meta.get("event_id")
+                try:
+                    claim_cmd_id = parse_uuidv4(raw_cmd_id, field_name="command_id")
+                    event_id = parse_uuidv4(raw_event_id, field_name="event_id")
+                except ValueError as exc:
+                    raise InternalError(
+                        "Permanent waiver claim has missing or invalid command_id/event_id."
+                    ) from exc
+                event = tx.get(SessionCommandEvent, event_id)
                 if event is None:
                     raise InternalError("Permanent waiver claim references missing SessionCommandEvent.")
-                return _build_replay_from_waived_event(tx, event)
+                if event.event_type != "waived" or event.actor_class != "owner":
+                    raise InternalError(
+                        "Permanent waiver claim references event that is not an owner 'waived' event."
+                    )
+                if event.command_id != claim_cmd_id:
+                    raise InternalError(
+                        "Permanent waiver claim command_id does not match referenced SessionCommandEvent."
+                    )
+                replay_resp = _build_replay_from_waived_event(tx, event)
+                ev_details = event.details if isinstance(event.details, dict) else {}
+                if (
+                    ev_details.get("idempotency_key") != normalized_key
+                    or replay_resp.entertainment_session_id != parsed_session_id
+                    or request.lease_id is not None
+                    or request.command_id != event.command_id
+                    or replay_resp.target_action != request.target_action
+                    or replay_resp.review_note != request.review_note
+                    or replay_resp.actor_reference != request.actor_reference
+                ):
+                    raise InternalError(
+                        "Permanent waiver claim linkage does not match referenced SessionCommandEvent or request."
+                    )
+                return replay_resp
             raise InternalError(f"Permanent waiver claim has unknown path {claim_path!r}.")
 
         # 2b. Defense-in-depth durable record checks (in case idempotency_records rows were
@@ -1624,6 +1675,105 @@ def run_startup_entertainment_integrity_scan(
             if not isinstance(raw_actor, str) or not (1 <= len(raw_actor.strip()) <= 120):
                 violations.append(
                     f"Zero-lease waived event {ev.id} has missing or invalid actor_reference."
+                )
+
+        # 13. Permanent recovery_waive_permanent key-claim linkage integrity.
+        permanent_claims = list(
+            session.execute(
+                select(IdempotencyRecord).where(
+                    IdempotencyRecord.operation == OP_RECOVERY_WAIVE_PERMANENT
+                )
+            ).scalars().all()
+        )
+        claimed_audit_ids: dict[UUID, UUID] = {}
+        claimed_event_ids: dict[UUID, UUID] = {}
+        for claim in permanent_claims:
+            if coerce_utc(claim.expires_at) != PERMANENT_IDEMPOTENCY_EXPIRES_AT:
+                violations.append(
+                    f"Permanent waiver claim {claim.id} has non-permanent expires_at {claim.expires_at!r}."
+                )
+            try:
+                claim_meta = json.loads(claim.response_body)
+            except (TypeError, ValueError):
+                violations.append(
+                    f"Permanent waiver claim {claim.id} has invalid JSON response_body."
+                )
+                continue
+            if not isinstance(claim_meta, dict):
+                violations.append(
+                    f"Permanent waiver claim {claim.id} response_body is not a JSON object."
+                )
+                continue
+            claim_path = claim_meta.get("path")
+            if claim_path == "lease":
+                try:
+                    audit_id = parse_uuidv4(claim_meta.get("audit_id"), field_name="audit_id")
+                except ValueError:
+                    violations.append(
+                        f"Permanent lease waiver claim {claim.id} has missing or invalid audit_id."
+                    )
+                    continue
+                if audit_id in claimed_audit_ids:
+                    violations.append(
+                        f"Duplicate permanent waiver claims reference LeaseRecoveryAudit {audit_id}."
+                    )
+                else:
+                    claimed_audit_ids[audit_id] = claim.id
+                audit = session.get(LeaseRecoveryAudit, audit_id)
+                if audit is None:
+                    violations.append(
+                        f"Permanent lease waiver claim {claim.id} references missing LeaseRecoveryAudit {audit_id}."
+                    )
+                else:
+                    if audit.idempotency_key != claim.idempotency_key:
+                        violations.append(
+                            f"Permanent lease waiver claim {claim.id} key {claim.idempotency_key!r} != audit key {audit.idempotency_key!r}."
+                        )
+                    if audit.action != "owner_waiver":
+                        violations.append(
+                            f"Permanent lease waiver claim {claim.id} references non-owner_waiver audit {audit.id} ({audit.action!r})."
+                        )
+            elif claim_path == "zero_lease":
+                try:
+                    claim_cmd_id = parse_uuidv4(claim_meta.get("command_id"), field_name="command_id")
+                    event_id = parse_uuidv4(claim_meta.get("event_id"), field_name="event_id")
+                except ValueError:
+                    violations.append(
+                        f"Permanent zero-lease waiver claim {claim.id} has missing or invalid command_id/event_id."
+                    )
+                    continue
+                if event_id in claimed_event_ids:
+                    violations.append(
+                        f"Duplicate permanent waiver claims reference SessionCommandEvent {event_id}."
+                    )
+                else:
+                    claimed_event_ids[event_id] = claim.id
+                ev = session.get(SessionCommandEvent, event_id)
+                if ev is None:
+                    violations.append(
+                        f"Permanent zero-lease waiver claim {claim.id} references missing SessionCommandEvent {event_id}."
+                    )
+                else:
+                    if ev.event_type != "waived" or ev.actor_class != "owner":
+                        violations.append(
+                            f"Permanent zero-lease waiver claim {claim.id} references event {ev.id} with type={ev.event_type!r}, actor_class={ev.actor_class!r}."
+                        )
+                    if ev.command_id != claim_cmd_id:
+                        violations.append(
+                            f"Permanent zero-lease waiver claim {claim.id} command_id {claim_cmd_id} != event command_id {ev.command_id}."
+                        )
+                    ev_details = ev.details
+                    if (
+                        not isinstance(ev_details, dict)
+                        or ev_details.get("zero_lease") is not True
+                        or ev_details.get("idempotency_key") != claim.idempotency_key
+                    ):
+                        violations.append(
+                            f"Permanent zero-lease waiver claim {claim.id} key/metadata mismatch with event {ev.id}."
+                        )
+            else:
+                violations.append(
+                    f"Permanent waiver claim {claim.id} has unknown path {claim_path!r}."
                 )
 
     if violations:
