@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
 import logging
+import re
 from typing import Literal
 from uuid import UUID
 
@@ -73,6 +74,7 @@ OP_RECOVERY_WAIVE = "recovery_waive"
 # without modifying Migration 0007.
 OP_RECOVERY_WAIVE_PERMANENT = "recovery_waive_permanent"
 PERMANENT_IDEMPOTENCY_EXPIRES_AT = datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+_SHA256_LOWER_HEX_RE = re.compile(r"^[0-9a-f]{64}\Z")
 
 CRITICAL_UNIQUE_INDEXES = (
     "uq_entertainment_sessions_single_open",
@@ -1688,6 +1690,25 @@ def run_startup_entertainment_integrity_scan(
         claimed_audit_ids: dict[UUID, UUID] = {}
         claimed_event_ids: dict[UUID, UUID] = {}
         for claim in permanent_claims:
+            if (
+                not isinstance(claim.request_hash, str)
+                or _SHA256_LOWER_HEX_RE.fullmatch(claim.request_hash) is None
+            ):
+                violations.append(
+                    f"Permanent waiver claim {claim.id} has malformed request_hash {claim.request_hash!r} (expected 64 lowercase hex chars)."
+                )
+            if (
+                not isinstance(claim.idempotency_key, str)
+                or claim.idempotency_key != claim.idempotency_key.strip()
+                or not (1 <= len(claim.idempotency_key) <= idempotency_service.IDEMPOTENCY_KEY_MAX_LENGTH)
+            ):
+                violations.append(
+                    f"Permanent waiver claim {claim.id} has malformed idempotency_key {claim.idempotency_key!r}."
+                )
+            if claim.response_status != 200:
+                violations.append(
+                    f"Permanent waiver claim {claim.id} has response_status {claim.response_status!r} (expected 200)."
+                )
             if coerce_utc(claim.expires_at) != PERMANENT_IDEMPOTENCY_EXPIRES_AT:
                 violations.append(
                     f"Permanent waiver claim {claim.id} has non-permanent expires_at {claim.expires_at!r}."

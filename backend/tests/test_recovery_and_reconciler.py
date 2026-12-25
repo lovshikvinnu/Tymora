@@ -1824,6 +1824,10 @@ class TestStartupIntegrityScan:
             "perm_claim_event_wrong_type_or_actor",
             "perm_claim_event_key_mismatch",
             "perm_claim_event_command_mismatch",
+            "perm_claim_malformed_hash",
+            "perm_claim_short_hash",
+            "perm_claim_malformed_key",
+            "perm_claim_bad_status",
         ],
     )
     def test_scan_fails_closed_read_only_on_every_corruption(
@@ -2100,6 +2104,8 @@ class TestStartupIntegrityScan:
                         )
                 elif corruption.startswith("perm_claim_"):
                     claim_key = str(uuid4())
+                    claim_hash = "b" * 64
+                    claim_status = 200
                     ev_ts = clock.current.isoformat()
                     perm_exp = recovery_service.PERMANENT_IDEMPOTENCY_EXPIRES_AT.isoformat()
                     claim_body = "{}"
@@ -2110,18 +2116,33 @@ class TestStartupIntegrityScan:
                         claim_body = json.dumps({"path": "lease", "audit_id": str(uuid4())})
                     elif corruption == "perm_claim_missing_audit":
                         claim_body = json.dumps({"path": "lease", "audit_id": str(uuid4())})
-                    elif corruption == "perm_claim_audit_key_mismatch":
+                    elif corruption in (
+                        "perm_claim_audit_key_mismatch",
+                        "perm_claim_malformed_hash",
+                        "perm_claim_short_hash",
+                        "perm_claim_malformed_key",
+                        "perm_claim_bad_status",
+                    ):
                         audit_id = uuid4()
+                        audit_key = str(uuid4()) if corruption == "perm_claim_audit_key_mismatch" else claim_key
                         raw_conn.execute(
                             "UPDATE entertainment_session_leases SET status = 'cancelled' WHERE id = ?",
                             (UUID(l1["lease_id"]).hex,),
                         )
                         raw_conn.execute(
                             "INSERT INTO lease_recovery_audits (id, entertainment_session_id, lease_id, device_id, command_id, action, target_action, entitlement_type, previous_lease_status, final_lease_status, review_note, actor_reference, idempotency_key, resolved_at, created_at) "
-                            "VALUES (?, ?, ?, ?, NULL, 'owner_waiver', 'pause', 'wallet', 'unsettled_missing', 'cancelled', 'Audit key mismatch', 'owner', ?, ?, ?)",
-                            (audit_id.hex, UUID(sess["id"]).hex, UUID(l1["lease_id"]).hex, UUID(dev_id).hex, str(uuid4()), ev_ts, ev_ts),
+                            "VALUES (?, ?, ?, ?, NULL, 'owner_waiver', 'pause', 'wallet', 'unsettled_missing', 'cancelled', 'Claim format test', 'owner', ?, ?, ?)",
+                            (audit_id.hex, UUID(sess["id"]).hex, UUID(l1["lease_id"]).hex, UUID(dev_id).hex, audit_key, ev_ts, ev_ts),
                         )
                         claim_body = json.dumps({"path": "lease", "audit_id": str(audit_id)})
+                        if corruption == "perm_claim_malformed_hash":
+                            claim_hash = "B" * 64  # uppercase non-lowercase hex
+                        elif corruption == "perm_claim_short_hash":
+                            claim_hash = "b" * 32
+                        elif corruption == "perm_claim_malformed_key":
+                            claim_key = f"  {audit_key}  "  # untrimmed key
+                        elif corruption == "perm_claim_bad_status":
+                            claim_status = 201
                     else:
                         cmd_id = uuid4()
                         ev_id = uuid4()
@@ -2157,8 +2178,8 @@ class TestStartupIntegrityScan:
                         claim_body = json.dumps({"path": "zero_lease", "command_id": claim_cmd_str, "event_id": str(ev_id)})
                     raw_conn.execute(
                         "INSERT INTO idempotency_records (id, operation, idempotency_key, request_hash, response_status, response_body, created_at, expires_at) "
-                        "VALUES (?, ?, ?, ?, 200, ?, ?, ?)",
-                        (uuid4().hex, recovery_service.OP_RECOVERY_WAIVE_PERMANENT, claim_key, "b" * 64, claim_body, ev_ts, perm_exp),
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (uuid4().hex, recovery_service.OP_RECOVERY_WAIVE_PERMANENT, claim_key, claim_hash, claim_status, claim_body, ev_ts, perm_exp),
                     )
         finally:
             raw_conn.close()
