@@ -703,6 +703,7 @@ class TestT5SecurityAndScopeBoundaries:
                 "/api/v1/entertainment-sessions/{session_id}/resume",
                 "/api/v1/entertainment-sessions/{session_id}/pause",
                 "/api/v1/entertainment-sessions/{session_id}/stop",
+                "/api/v1/entertainment-sessions/{session_id}/recovery/waive",
             }
             assert {p for p in route_paths if "/agent/" in p} == {
                 "/api/v1/agent/enrollments",

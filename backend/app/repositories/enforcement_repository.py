@@ -16,6 +16,7 @@ from app.models.enforcement import (
     EnforcementEnrollmentToken,
     EnforcementTarget,
     EnforcementTargetSnapshot,
+    LeaseRecoveryAudit,
 )
 
 
@@ -134,5 +135,29 @@ def get_target_snapshot_by_device_and_version(
     stmt = select(EnforcementTargetSnapshot).where(
         EnforcementTargetSnapshot.device_id == device_id,
         EnforcementTargetSnapshot.version == version,
+    )
+    return session.execute(stmt).scalars().one_or_none()
+
+
+def create_recovery_audit(
+    session: Session, audit: LeaseRecoveryAudit
+) -> LeaseRecoveryAudit:
+    session.add(audit)
+    session.flush()
+    return audit
+
+
+def get_recovery_audit_by_lease_id(
+    session: Session, lease_id: UUID
+) -> LeaseRecoveryAudit | None:
+    stmt = select(LeaseRecoveryAudit).where(LeaseRecoveryAudit.lease_id == lease_id)
+    return session.execute(stmt).scalars().one_or_none()
+
+
+def get_recovery_audit_by_idempotency_key(
+    session: Session, idempotency_key: str
+) -> LeaseRecoveryAudit | None:
+    stmt = select(LeaseRecoveryAudit).where(
+        LeaseRecoveryAudit.idempotency_key == idempotency_key
     )
     return session.execute(stmt).scalars().one_or_none()

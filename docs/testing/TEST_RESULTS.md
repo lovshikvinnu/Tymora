@@ -580,3 +580,22 @@
   - Alembic lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + FK/pragma script exited `0` (`ALEMBIC_EXITS=0,0,0,0,0,FK=0`), `No new upgrade operations detected.`, `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `fk_check=[]`, `table_count=29`.
 - **Route boundary updates:** Updated `test_debt_api.py` to allow the exact PR C–F routes and `test_entertainment_sessions.py` to verify `/pause` and `/stop` return `422` without `Idempotency-Key` while PR G's `/recovery/waive` remains `404`.
 - **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.
+
+## Run #25 — Milestone 3 Stage 3.3 PR G T7 Recovery & Periodic Reconciler (`2026-12-25`, Local)
+
+- **Branch:** `feat/m3-stage-3-3-pr-g-recovery-reconciler` (based on post-PR-F `main` commit `d1e6a2ae4ae80488ada3033f8484e2020f7bad3d9f649e85d862cc6412715f5c`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). No new migration or dependency added. No GitHub Actions CI is configured.
+- **Commands Executed (from `backend/`):**
+  ```powershell
+  ..\.venv\Scripts\python.exe --version
+  ..\.venv\Scripts\python.exe -m pip check
+  ..\.venv\Scripts\pytest.exe -q
+  # Temp-DB Alembic lifecycle via Python API (upgrade head -> check -> downgrade -1 -> upgrade head -> check) + PRAGMA checks
+  ```
+- **Outcome:**
+  - `python --version` → `Python 3.12.13`.
+  - `python -m pip check` → `No broken requirements found.` (`exit 0`).
+  - Single-process `pytest -q` → **`447 passed, 0 failed`** (`644 warnings`, `127.29s`, `exit 0`). Includes `23` new T7 tests in `test_recovery_and_reconciler.py` covering owner/browser authorization, CSRF, agent-credential rejection, `Idempotency-Key` replay & `409 IDEMPOTENCY_KEY_CONFLICT`, D3 command-less `target_action` requirement, active-command contradiction `409`, eligibility gate (`expires_at + 10s` or revoked device), late report/completion `409 LEASE_ALREADY_RESOLVED`, wallet reservation release + post-release expired-lot materialization with zero synthetic report/spend/allocation, extension waiver Pause preserve vs Stop release with zero `DebtLot`/`consumed_seconds` change, periodic 5s reconciler deadlines (`10s` ack / `30s` completion) & expired-lease `unsettled_missing` transition with idempotent no-op repeat ticks & late valid completion, bounded `batch_size`, concurrent reconciler ticks & identical waivers, `Barrier(2)` waiver-vs-completion, expiry-vs-late-report, and deadline-vs-ack races, lifespan reconciler start/clean shutdown & startup-failure engine disposal, and strictly read-only startup integrity scan (passing with revoked bound device and failing closed without DB mutation across 12 parametrized corruption fixtures).
+  - Alembic temp-DB lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + SQLite checks → `No new upgrade operations detected.`, `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `fk_violations=0`, `table_count=29`, `ALEMBIC_LIFECYCLE_OK` (`exit 0`).
+- **Route boundary updates:** Updated `test_debt_api.py` to include `/api/v1/entertainment-sessions/{session_id}/recovery/waive` and `test_entertainment_sessions.py` to expect `422` (missing `Idempotency-Key`/payload) instead of `404` on `/recovery/waive`.
+- **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.

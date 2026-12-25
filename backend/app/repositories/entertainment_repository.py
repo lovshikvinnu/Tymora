@@ -3,6 +3,7 @@
 All functions flush only; services own BEGIN IMMEDIATE transaction boundaries.
 """
 
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -271,5 +272,51 @@ def list_closed_segments(
             EntertainmentSessionSegment.ended_at.is_not(None),
         )
         .order_by(EntertainmentSessionSegment.segment_index.asc())
+    )
+    return list(session.execute(stmt).scalars().all())
+
+
+def list_overdue_pending_command_ids(
+    session: Session, *, created_cutoff: datetime, limit: int = 50
+) -> list[UUID]:
+    stmt = (
+        select(SessionCommand.id)
+        .where(
+            SessionCommand.status == "pending",
+            SessionCommand.created_at <= created_cutoff,
+        )
+        .order_by(SessionCommand.created_at.asc(), SessionCommand.id.asc())
+        .limit(limit)
+    )
+    return list(session.execute(stmt).scalars().all())
+
+
+def list_overdue_acknowledged_command_ids(
+    session: Session, *, acknowledged_cutoff: datetime, limit: int = 50
+) -> list[UUID]:
+    stmt = (
+        select(SessionCommand.id)
+        .where(
+            SessionCommand.status == "acknowledged",
+            SessionCommand.acknowledged_at.is_not(None),
+            SessionCommand.acknowledged_at <= acknowledged_cutoff,
+        )
+        .order_by(SessionCommand.acknowledged_at.asc(), SessionCommand.id.asc())
+        .limit(limit)
+    )
+    return list(session.execute(stmt).scalars().all())
+
+
+def list_overdue_active_lease_ids(
+    session: Session, *, expires_cutoff: datetime, limit: int = 50
+) -> list[UUID]:
+    stmt = (
+        select(EntertainmentSessionLease.id)
+        .where(
+            EntertainmentSessionLease.status == "active",
+            EntertainmentSessionLease.expires_at <= expires_cutoff,
+        )
+        .order_by(EntertainmentSessionLease.expires_at.asc(), EntertainmentSessionLease.id.asc())
+        .limit(limit)
     )
     return list(session.execute(stmt).scalars().all())

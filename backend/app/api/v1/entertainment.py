@@ -1,7 +1,7 @@
-"""Owner/browser entertainment session lifecycle endpoints (Stage 3.3 PR D + PR F).
+"""Owner/browser entertainment session lifecycle endpoints (Stage 3.3 PR D, PR F, PR G).
 
-Implements start, list, current, detail, resume (D1), and durable Pause/Stop commands.
-Recovery waiver belongs to PR G (T7).
+Implements start, list, current, detail, resume (D1), durable Pause/Stop commands,
+and owner-authorized recovery waiver (D3).
 """
 
 from typing import Annotated
@@ -19,7 +19,13 @@ from app.schemas.entertainment import (
     EntertainmentSessionResumeRequest,
     EntertainmentSessionStartRequest,
 )
-from app.services import command_service, entertainment_service, idempotency_service
+from app.schemas.recovery import RecoveryWaiveRequest, RecoveryWaiveResponse
+from app.services import (
+    command_service,
+    entertainment_service,
+    idempotency_service,
+    recovery_service,
+)
 
 router = APIRouter(prefix="/entertainment-sessions", tags=["entertainment"])
 
@@ -146,3 +152,23 @@ def stop_entertainment_session(
     )
     response.status_code = http_status
     return result
+
+
+@router.post("/{session_id}/recovery/waive", response_model=RecoveryWaiveResponse)
+def waive_entertainment_recovery(
+    session_id: str,
+    payload: RecoveryWaiveRequest,
+    engine: Annotated[Engine, Depends(get_db_engine)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> RecoveryWaiveResponse:
+    """Owner-only audited recovery waiver for eligible expired or revoked leases (D3)."""
+    if idempotency_key is None:
+        raise idempotency_service.InvalidIdempotencyKeyError(
+            "Idempotency-Key header is required."
+        )
+    return recovery_service.waive_lease_recovery(
+        engine,
+        session_id=session_id,
+        request=payload,
+        idempotency_key=idempotency_key,
+    )
