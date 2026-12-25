@@ -495,23 +495,30 @@ class TestStage33EndToEndIntegration:
             ctx = client.app.state.crypto_context  # type: ignore[attr-defined]
             _seed_credits(engine, clock, 20)
             tok = device_service.create_enrollment_token(engine, created_by="owner", now_utc=clock.current)
-            enr = client.post(
+            enr_res = client.post(
                 "/api/v1/agent/enrollments",
                 json={"enrollment_token": tok.enrollment_token, "display_name": "Desk PC"},
-            ).json()
+            )
+            assert enr_res.status_code == 201, enr_res.text
+            enr = enr_res.json()
             dev_id, secret = enr["device_id"], decode_device_secret(enr["hmac_secret"])
-            sess_id = client.post(
+            sess_res = client.post(
                 "/api/v1/entertainment-sessions",
                 headers=BROWSER_MUT_HEADERS,
                 json={"device_id": dev_id, "activity_label": "Ext Session"},
-            ).json()["id"]
+            )
+            assert sess_res.status_code == 201, sess_res.text
+            sess_id = sess_res.json()["id"]
 
             # Issue 20s wallet lease, settle 20s on renewal -> D2 cutoff INSUFFICIENT_CREDITS.
-            l1 = _agent_call(
+            renew1 = _agent_call(
                 client, method="POST", path="/api/v1/agent/leases/renew",
                 device_id=dev_id, secret=secret, clock=clock,
                 json_body={}, idempotency_key=str(uuid4()),
-            ).json()["next_lease"]
+            )
+            assert renew1.status_code == 200, renew1.text
+            l1 = renew1.json()["next_lease"]
+            assert l1 is not None, renew1.text
             clock.advance(20)
             d2 = _agent_call(
                 client, method="POST", path="/api/v1/agent/leases/renew",
@@ -546,28 +553,38 @@ class TestStage33EndToEndIntegration:
             assert conf.status_code == 201, conf.text
             auth_id = UUID(conf.json()["authorization_id"])
 
-            l2 = _agent_call(
+            renew2 = _agent_call(
                 client, method="POST", path="/api/v1/agent/leases/renew",
                 device_id=dev_id, secret=secret, clock=clock,
                 json_body={}, idempotency_key=str(uuid4()),
-            ).json()["next_lease"]
+            )
+            assert renew2.status_code == 200, renew2.text
+            l2 = renew2.json()["next_lease"]
+            assert l2 is not None, renew2.text
             assert l2["entitlement_type"] == "extension"
 
             # Owner Pause -> escalate to Stop (Pause superseded; Stop pending).
             pause_key = str(uuid4())
-            cmd_pause = client.post(
+            pause_res = client.post(
                 f"/api/v1/entertainment-sessions/{sess_id}/pause",
                 headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": pause_key},
-            ).json()["command_id"]
-            cmd_stop = client.post(
+            )
+            assert pause_res.status_code == 202, pause_res.text
+            cmd_pause = pause_res.json()["command_id"]
+            assert cmd_pause is not None, pause_res.text
+            stop_res = client.post(
                 f"/api/v1/entertainment-sessions/{sess_id}/stop",
                 headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
-            ).json()["command_id"]
+            )
+            assert stop_res.status_code == 202, stop_res.text
+            cmd_stop = stop_res.json()["command_id"]
+            assert cmd_stop is not None, stop_res.text
             replay_pause = client.post(
                 f"/api/v1/entertainment-sessions/{sess_id}/pause",
                 headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": pause_key},
             )
-            assert replay_pause.status_code == 202 and replay_pause.json()["command_status"] == "superseded"
+            assert replay_pause.status_code == 202, replay_pause.text
+            assert replay_pause.json()["command_status"] == "superseded", replay_pause.text
 
             # Advance past lease expiry + 10s grace AND command ack deadline -> reconciler marks missing & recovery_required.
             clock.advance(41)
@@ -659,10 +676,12 @@ class TestStage33EndToEndIntegration:
 
             # Enroll device 1 and inspect token status (D7).
             tok1 = device_service.create_enrollment_token(engine, created_by="owner", now_utc=clock.current)
-            enr1 = client.post(
+            enr1_res = client.post(
                 "/api/v1/agent/enrollments",
                 json={"enrollment_token": tok1.enrollment_token, "display_name": "Old PC"},
-            ).json()
+            )
+            assert enr1_res.status_code == 201, enr1_res.text
+            enr1 = enr1_res.json()
             dev1, sec1 = enr1["device_id"], decode_device_secret(enr1["hmac_secret"])
             status1 = device_service.inspect_enrollment_token_status(
                 engine, token_id=tok1.token_id, now_utc=clock.current
@@ -670,31 +689,40 @@ class TestStage33EndToEndIntegration:
             assert str(status1.redeemed_device_id) == dev1
 
             # Active session + lease + Stop command -> revoke as decommission.
-            s1 = client.post(
+            s1_res = client.post(
                 "/api/v1/entertainment-sessions",
                 headers=BROWSER_MUT_HEADERS,
                 json={"device_id": dev1, "activity_label": "Decomm Session"},
-            ).json()["id"]
-            l1 = _agent_call(
+            )
+            assert s1_res.status_code == 201, s1_res.text
+            s1 = s1_res.json()["id"]
+            l1_res = _agent_call(
                 client, method="POST", path="/api/v1/agent/leases/renew",
                 device_id=dev1, secret=sec1, clock=clock,
                 json_body={}, idempotency_key=str(uuid4()),
-            ).json()["next_lease"]
-            cmd1 = client.post(
+            )
+            assert l1_res.status_code == 200, l1_res.text
+            l1 = l1_res.json()["next_lease"]
+            assert l1 is not None, l1_res.text
+            cmd1_res = client.post(
                 f"/api/v1/entertainment-sessions/{s1}/stop",
                 headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
-            ).json()["command_id"]
-            assert client.post(
+            )
+            assert cmd1_res.status_code == 202, cmd1_res.text
+            cmd1 = cmd1_res.json()["command_id"]
+            rev1_res = client.post(
                 f"/api/v1/devices/{dev1}/revoke",
                 headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
                 json={"reason": "decommission"},
-            ).status_code == 200
+            )
+            assert rev1_res.status_code == 200, rev1_res.text
 
             # Ordinary agent state/renew rejected; exact pre-revocation final completion + same-key retry allowed.
-            assert _agent_call(
+            state1_res = _agent_call(
                 client, method="GET", path="/api/v1/agent/state",
                 device_id=dev1, secret=sec1, clock=clock,
-            ).status_code == 403
+            )
+            assert state1_res.status_code == 403, state1_res.text
             comp_key = str(uuid4())
             comp_body = {
                 "command_id": cmd1,
@@ -708,25 +736,29 @@ class TestStage33EndToEndIntegration:
                     "reported_active_seconds": 7,
                 },
             }
-            assert _agent_call(
+            comp1_res = _agent_call(
                 client, method="POST", path=f"/api/v1/agent/commands/{cmd1}/complete",
                 device_id=dev1, secret=sec1, clock=clock,
                 json_body=comp_body, idempotency_key=comp_key,
-            ).status_code == 200
-            assert _agent_call(
+            )
+            assert comp1_res.status_code == 200, comp1_res.text
+            comp1_retry = _agent_call(
                 client, method="POST", path=f"/api/v1/agent/commands/{cmd1}/complete",
                 device_id=dev1, secret=sec1, clock=clock,
                 json_body=comp_body, idempotency_key=comp_key,
-            ).status_code == 200
+            )
+            assert comp1_retry.status_code == 200, comp1_retry.text
 
             # Re-enroll replacement device 2 preserving provenance (D4).
             tok2 = device_service.create_enrollment_token(
                 engine, created_by="owner", replaces_device_id=dev1, now_utc=clock.current
             )
-            enr2 = client.post(
+            enr2_res = client.post(
                 "/api/v1/agent/enrollments",
                 json={"enrollment_token": tok2.enrollment_token, "display_name": "New PC"},
-            ).json()
+            )
+            assert enr2_res.status_code == 201, enr2_res.text
+            enr2 = enr2_res.json()
             dev2, sec2 = enr2["device_id"], decode_device_secret(enr2["hmac_secret"])
             assert dev2 != dev1 and enr2["replaced_device_id"] == dev1
             with Session(engine) as s:
@@ -735,26 +767,34 @@ class TestStage33EndToEndIntegration:
                 assert any(a.device_id == UUID(dev2) and a.replaced_device_id == UUID(dev1) for a in audits)
 
             # Device 2 revoked as compromise -> even final completion hard-blocked -> owner waiver resolves.
-            s2 = client.post(
+            s2_res = client.post(
                 "/api/v1/entertainment-sessions",
                 headers=BROWSER_MUT_HEADERS,
                 json={"device_id": dev2, "activity_label": "Compromise Session"},
-            ).json()["id"]
-            l2 = _agent_call(
+            )
+            assert s2_res.status_code == 201, s2_res.text
+            s2 = s2_res.json()["id"]
+            l2_res = _agent_call(
                 client, method="POST", path="/api/v1/agent/leases/renew",
                 device_id=dev2, secret=sec2, clock=clock,
                 json_body={}, idempotency_key=str(uuid4()),
-            ).json()["next_lease"]
-            cmd2 = client.post(
+            )
+            assert l2_res.status_code == 200, l2_res.text
+            l2 = l2_res.json()["next_lease"]
+            assert l2 is not None, l2_res.text
+            cmd2_res = client.post(
                 f"/api/v1/entertainment-sessions/{s2}/stop",
                 headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
-            ).json()["command_id"]
-            assert client.post(
+            )
+            assert cmd2_res.status_code == 202, cmd2_res.text
+            cmd2 = cmd2_res.json()["command_id"]
+            rev2_res = client.post(
                 f"/api/v1/devices/{dev2}/revoke",
                 headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
                 json={"reason": "compromise"},
-            ).status_code == 200
-            assert _agent_call(
+            )
+            assert rev2_res.status_code == 200, rev2_res.text
+            comp2_res = _agent_call(
                 client, method="POST", path=f"/api/v1/agent/commands/{cmd2}/complete",
                 device_id=dev2, secret=sec2, clock=clock,
                 json_body={
@@ -770,8 +810,9 @@ class TestStage33EndToEndIntegration:
                     },
                 },
                 idempotency_key=str(uuid4()),
-            ).status_code == 403
-            assert client.post(
+            )
+            assert comp2_res.status_code == 403, comp2_res.text
+            waive2_res = client.post(
                 f"/api/v1/entertainment-sessions/{s2}/recovery/waive",
                 headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
                 json={
@@ -781,7 +822,8 @@ class TestStage33EndToEndIntegration:
                     "confirm_unknown_usage": True,
                     "review_note": "Compromised replacement device waived.",
                 },
-            ).status_code == 200
+            )
+            assert waive2_res.status_code == 200, waive2_res.text
 
             # Multiple idle reconciler ticks are no-ops; read-only scan passes.
             assert recovery_service.run_reconciler_tick(engine, now_utc=clock.current).wrote is False
@@ -803,19 +845,23 @@ class TestStage33EndToEndIntegration:
             engine = client.app.state.db_engine  # type: ignore[attr-defined]
             _seed_credits(engine, clock, 60)
             tok = device_service.create_enrollment_token(engine, created_by="owner", now_utc=clock.current)
-            enr = client.post(
+            enr_res = client.post(
                 "/api/v1/agent/enrollments",
                 json={"enrollment_token": tok.enrollment_token, "display_name": "Audit PC"},
-            ).json()
+            )
+            assert enr_res.status_code == 201, enr_res.text
+            enr = enr_res.json()
             dev_id, secret = enr["device_id"], decode_device_secret(enr["hmac_secret"])
-            sess_id = client.post(
+            sess_res = client.post(
                 "/api/v1/entertainment-sessions",
                 headers=BROWSER_MUT_HEADERS,
                 json={"device_id": dev_id, "activity_label": "Audit"},
-            ).json()["id"]
+            )
+            assert sess_res.status_code == 201, sess_res.text
+            sess_id = sess_res.json()["id"]
             dummy_id = str(uuid4())
 
-            # ALL 11 strict Stage 3.3 owner endpoints reject non-browser & agent HMAC callers even with trusted-local-services=True.
+            # All 12 strict Stage 3.3 owner operations (across 10 paths) reject non-browser & agent HMAC callers even with trusted-local-services=True.
             strict_owner_calls = [
                 ("GET", "/api/v1/devices", None),
                 ("POST", f"/api/v1/devices/{dev_id}/revoke", {"reason": "decommission"}),
@@ -854,7 +900,8 @@ class TestStage33EndToEndIntegration:
                 res = client.request(method, path, headers=BROWSER_MUT_HEADERS, json=body)
                 assert res.status_code in (401, 403), f"Expected 401/403 for browser on agent {method} {path}, got {res.status_code}"
 
-            # Verify zero sensitive fields appear in owner-facing read endpoints.
+            # Verify the inspected FORBIDDEN_SECRET_KEYS are absent from the sampled owner-facing read responses
+            # (does not claim exhaustive proof over untested endpoints or arbitrary response values).
             for path in (
                 "/api/v1/devices",
                 f"/api/v1/devices/{dev_id}/targets",

@@ -33,7 +33,7 @@
 - **Integration suite:** `tests/test_stage_3_3_integration.py` passed **`4 passed, 0 failed`** (`3.19s`, `exit 0`).
 - **Full backend regression:** Single-process `pytest -q` passed **`502 passed, 0 failed`** (`754 warnings`, `139.24s`, `exit 0`). See [TEST_RESULTS.md](../testing/TEST_RESULTS.md), Run #26.
 - **Migration & dependencies:** Zero production code, migration, or dependency changes (reuses Migration `0007` verbatim). Alembic `upgrade head -> check -> downgrade -1 -> upgrade head -> check` exited `0` (`No new upgrade operations detected.`), `PRAGMA foreign_key_check == []`, `table_count=29`, `python -m pip check` clean (`exit 0`).
-- **Security & release audit:** Verified zero committed keys/secrets/DB files, zero secrets in `logger.*` calls, exact 33 OpenAPI paths matching frozen contracts, complete owner/agent route isolation even with `TYMORA_ALLOW_TRUSTED_LOCAL_SERVICES=true`, and zero forbidden secret keys in owner-facing or `agent/state` payloads.
+- **Security & release audit:** Checked zero tracked `.pem`/`.key`/`.db`/`.sqlite`/`.env`/`.pfx`/`.p12` files, checked `logger.*` call sites for secret material, confirmed exact 33 OpenAPI paths matching frozen contracts, verified route isolation across the 12 strict Stage 3.3 owner operations (10 paths) and 6 HMAC agent operations even with `TYMORA_ALLOW_TRUSTED_LOCAL_SERVICES=true`, and checked that `FORBIDDEN_SECRET_KEYS` (`hmac_secret`, `credential_ciphertext`, `credential_key_id`, `token_verifier`, `signing_private_key`, `enrollment_token`) are absent from `GET /api/v1/agent/state` and the 5 owner-facing read responses tested (not an exhaustive proof over untested payloads/values).
 
 ### Previous PR G T7 Verification Snapshot (`2026-12-25`, Local)
 
