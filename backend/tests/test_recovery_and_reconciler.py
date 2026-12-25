@@ -709,6 +709,247 @@ class TestRecoveryWaiverAndAccounting:
             )
             assert missing_target.status_code == 422
 
+    def test_command_bound_post_7d_replay_requires_exact_target_action(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client, clock, _url = _setup_env(tmp_path, monkeypatch)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            dev_id, secret = _enroll_device(client, clock)
+            _seed_credits(engine, clock, 60)
+            sess = _start_session(client, dev_id)
+            l1 = _issue_lease(client, dev_id, secret, clock)
+
+            clock.advance(41)
+            cmd_id = client.post(
+                f"/api/v1/entertainment-sessions/{sess['id']}/pause",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+            ).json()["command_id"]
+
+            waive_key = str(uuid4())
+            waive_path = f"/api/v1/entertainment-sessions/{sess['id']}/recovery/waive"
+            payload = {
+                "lease_id": l1["lease_id"],
+                "command_id": cmd_id,
+                "target_action": "pause",
+                "confirm_unknown_usage": True,
+                "review_note": "Command-bound pause waiver.",
+            }
+            fresh = client.post(
+                waive_path,
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": waive_key},
+                json=payload,
+            )
+            assert fresh.status_code == 200, fresh.text
+            assert fresh.json()["metrics_available"] is True
+
+            # Prune 7-day idempotency cache.
+            with immediate_transaction(engine) as tx:
+                tx.execute(text("DELETE FROM idempotency_records"))
+
+            # Exact command-bound replay succeeds with explicit null metrics.
+            exact = client.post(
+                waive_path,
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": waive_key},
+                json=payload,
+            )
+            assert exact.status_code == 200, exact.text
+            assert exact.json()["replayed"] is True
+            assert exact.json()["metrics_available"] is False
+            assert exact.json()["released_reservation_seconds"] is None
+
+            # Omitting target_action on command-bound permanent replay MUST fail with 409!
+            omitted = client.post(
+                waive_path,
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": waive_key},
+                json={k: v for k, v in payload.items() if k != "target_action"},
+            )
+            assert omitted.status_code == 409
+            assert omitted.json()["error"]["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+
+            # Changing target_action on command-bound permanent replay MUST fail with 409!
+            changed = client.post(
+                waive_path,
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": waive_key},
+                json={**payload, "target_action": "stop"},
+            )
+            assert changed.status_code == 409
+            assert changed.json()["error"]["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+
+    @pytest.mark.parametrize("command_type", ["pause", "stop"])
+    def test_zero_lease_command_waiver_audit_idempotency_and_no_accounting_mutation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command_type: str
+    ) -> None:
+        client, clock, _url = _setup_env(tmp_path, monkeypatch)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            ctx = client.app.state.crypto_context  # type: ignore[attr-defined]
+            dev_id, secret = _enroll_device(client, clock)
+            _seed_credits(engine, clock, 10)
+            sess = _start_session(client, dev_id)
+            l1 = _issue_lease(client, dev_id, secret, clock)
+            clock.advance(10)
+            assert _agent_request(
+                client,
+                method="POST",
+                path=f"/api/v1/agent/leases/{l1['lease_id']}/report",
+                device_id=dev_id,
+                secret=secret,
+                clock=clock,
+                json_body={
+                    "entertainment_session_id": sess["id"],
+                    "sequence_number": 1,
+                    "entitlement_type": "wallet",
+                    "reported_active_seconds": 10,
+                },
+                idempotency_key=str(uuid4()),
+            ).status_code == 200
+            # Wallet is now zero and no unsettled lease exists; confirm an unused extension auth.
+            auth_id = _confirm_extension(engine, sess["id"], 60)
+
+            # Create zero-lease command (prior wallet lease is already settled; no extension lease issued).
+            cmd_id = client.post(
+                f"/api/v1/entertainment-sessions/{sess['id']}/{command_type}",
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+            ).json()["command_id"]
+            waive_path = f"/api/v1/entertainment-sessions/{sess['id']}/recovery/waive"
+
+            # Verify command is indeed zero-lease (lease_id IS NULL).
+            with Session(engine) as s:
+                cmd_row = s.get(SessionCommand, UUID(cmd_id))
+                assert cmd_row is not None and cmd_row.lease_id is None
+                leases_before = len(s.execute(select(EntertainmentSessionLease)).scalars().all())
+                reports_before = len(s.execute(select(EntertainmentLeaseReport)).scalars().all())
+                spends_before = len(
+                    s.execute(
+                        select(WalletTransaction).where(WalletTransaction.transaction_type == "spend")
+                    ).scalars().all()
+                )
+
+            # Missing both lease_id and command_id -> 422.
+            assert client.post(
+                waive_path,
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+                json={
+                    "target_action": command_type,
+                    "confirm_unknown_usage": True,
+                    "review_note": "Missing identifiers.",
+                },
+            ).status_code == 422
+
+            # Not yet eligible before ack deadline / recovery_required / revocation -> 409.
+            assert client.post(
+                waive_path,
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+                json={
+                    "command_id": cmd_id,
+                    "target_action": command_type,
+                    "confirm_unknown_usage": True,
+                    "review_note": "Too early.",
+                },
+            ).status_code == 409
+
+            # Advance past 10s ack deadline -> reconciler moves command to recovery_required.
+            clock.advance(11)
+            tick = recovery_service.run_reconciler_tick(engine, now_utc=clock.current)
+            assert tick.pending_commands_moved == 1
+
+            # Contradicting target_action -> 409.
+            wrong_action = "stop" if command_type == "pause" else "pause"
+            assert client.post(
+                waive_path,
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+                json={
+                    "command_id": cmd_id,
+                    "target_action": wrong_action,
+                    "confirm_unknown_usage": True,
+                    "review_note": "Contradicts command.",
+                },
+            ).status_code == 409
+
+            # Execute zero-lease command waiver.
+            waive_key = str(uuid4())
+            payload = {
+                "command_id": cmd_id,
+                "target_action": command_type,
+                "confirm_unknown_usage": True,
+                "review_note": f"Zero-lease {command_type} waiver.",
+            }
+            res = client.post(
+                waive_path,
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": waive_key},
+                json=payload,
+            )
+            assert res.status_code == 200, res.text
+            body = res.json()
+            assert body["audit_id"] is None
+            assert body["lease_id"] is None
+            assert body["command_id"] == cmd_id
+            assert body["command_status"] == "waived"
+            assert body["target_action"] == command_type
+            assert body["session_status"] == ("completed" if command_type == "stop" else "paused")
+            assert body["replayed"] is False
+            assert body["metrics_available"] is True
+
+            # Verify zero new lease, zero LeaseRecoveryAudit, zero new report/spend/DebtLot.
+            with Session(engine) as s:
+                assert len(s.execute(select(EntertainmentSessionLease)).scalars().all()) == leases_before
+                assert len(s.execute(select(LeaseRecoveryAudit)).scalars().all()) == 0
+                assert len(s.execute(select(EntertainmentLeaseReport)).scalars().all()) == reports_before
+                assert len(s.execute(select(DebtLot)).scalars().all()) == 0
+                spends_after = len(
+                    s.execute(
+                        select(WalletTransaction).where(WalletTransaction.transaction_type == "spend")
+                    ).scalars().all()
+                )
+                assert spends_after == spends_before
+                auth = s.get(ExtensionAuthorization, auth_id)
+                assert auth is not None and auth.consumed_seconds == 0
+                if command_type == "pause":
+                    assert auth.status == "active"
+                else:
+                    assert auth.status == "released" and auth.released_seconds == 60
+                waived_events = s.execute(
+                    select(SessionCommandEvent).where(
+                        SessionCommandEvent.command_id == UUID(cmd_id),
+                        SessionCommandEvent.event_type == "waived",
+                    )
+                ).scalars().all()
+                assert len(waived_events) == 1
+                assert waived_events[0].actor_class == "owner"
+                assert waived_events[0].details["zero_lease"] is True
+                assert waived_events[0].details["idempotency_key"] == waive_key
+
+            # Post-7-day cache pruning permanent replay via session_command_events.
+            with immediate_transaction(engine) as tx:
+                tx.execute(text("DELETE FROM idempotency_records"))
+            replay = client.post(
+                waive_path,
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": waive_key},
+                json=payload,
+            )
+            assert replay.status_code == 200, replay.text
+            assert replay.json()["replayed"] is True
+            assert replay.json()["metrics_available"] is False
+            assert replay.json()["audit_id"] is None
+            assert replay.json()["lease_id"] is None
+            assert replay.json()["released_reservation_seconds"] is None
+
+            # Omitted or changed target_action after cache pruning -> 409 conflict.
+            assert client.post(
+                waive_path,
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": waive_key},
+                json={k: v for k, v in payload.items() if k != "target_action"},
+            ).status_code == 409
+            assert client.post(
+                waive_path,
+                headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": waive_key},
+                json={**payload, "target_action": wrong_action},
+            ).status_code == 409
+
+            # Read-only startup integrity scan passes cleanly.
+            recovery_service.run_startup_entertainment_integrity_scan(engine, crypto_context=ctx)
+
 
 # ---------------------------------------------------------------------------
 # F–I: Periodic reconciler ticks, idempotency, late completion, concurrency
@@ -1153,6 +1394,73 @@ class TestStartupIntegrityScan:
             recovery_service.run_startup_entertainment_integrity_scan(engine, crypto_context=ctx)
             assert _snapshot_all_tables(engine) == before
 
+    def test_scan_allows_retired_signing_key_on_settled_historical_lease_but_rejects_on_outstanding(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client, clock, db_url = _setup_env(tmp_path, monkeypatch)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            ctx = client.app.state.crypto_context  # type: ignore[attr-defined]
+            dev_id, secret = _enroll_device(client, clock)
+            _seed_credits(engine, clock, 120)
+            sess = _start_session(client, dev_id)
+            l1 = _issue_lease(client, dev_id, secret, clock)
+            clock.advance(10)
+            assert _agent_request(
+                client,
+                method="POST",
+                path=f"/api/v1/agent/leases/{l1['lease_id']}/report",
+                device_id=dev_id,
+                secret=secret,
+                clock=clock,
+                json_body={
+                    "entertainment_session_id": sess["id"],
+                    "sequence_number": 1,
+                    "entitlement_type": "wallet",
+                    "reported_active_seconds": 10,
+                },
+                idempotency_key=str(uuid4()),
+            ).status_code == 200
+            l2 = _issue_lease(client, dev_id, secret, clock)
+
+        import sqlite3
+
+        db_file = tmp_path / "pr_g.db"
+        raw_conn = sqlite3.connect(str(db_file))
+        try:
+            with raw_conn:
+                # Retired key on settled historical lease L1 -> MUST pass startup scan.
+                raw_conn.execute(
+                    "UPDATE entertainment_session_leases SET signing_key_id = 'retired-key-v0' WHERE id = ?",
+                    (UUID(l1["lease_id"]).hex,),
+                )
+        finally:
+            raw_conn.close()
+
+        eng1 = build_engine(db_url)
+        try:
+            recovery_service.run_startup_entertainment_integrity_scan(eng1, crypto_context=ctx)
+        finally:
+            eng1.dispose()
+
+        # Retired key on outstanding active lease L2 -> MUST fail closed.
+        raw_conn2 = sqlite3.connect(str(db_file))
+        try:
+            with raw_conn2:
+                raw_conn2.execute(
+                    "UPDATE entertainment_session_leases SET signing_key_id = 'retired-key-v0' WHERE id = ?",
+                    (UUID(l2["lease_id"]).hex,),
+                )
+        finally:
+            raw_conn2.close()
+
+        eng2 = build_engine(db_url)
+        try:
+            with pytest.raises(EntertainmentRecoveryIntegrityError):
+                recovery_service.run_startup_entertainment_integrity_scan(eng2, crypto_context=ctx)
+        finally:
+            eng2.dispose()
+
     @pytest.mark.parametrize(
         "corruption",
         [
@@ -1179,6 +1487,10 @@ class TestStartupIntegrityScan:
             "audit_mismatched_command_status",
             "audit_mismatched_command_lease",
             "audit_stop_non_completed_session",
+            "audit_evidence_unresolved_final_status",
+            "audit_evidence_settled_missing_report",
+            "audit_evidence_non_completed_command",
+            "audit_evidence_mismatched_target_action",
         ],
     )
     def test_scan_fails_closed_read_only_on_every_corruption(
@@ -1357,6 +1669,53 @@ class TestStartupIntegrityScan:
                     raw_conn.execute(
                         "INSERT INTO lease_recovery_audits (id, entertainment_session_id, lease_id, device_id, command_id, action, target_action, entitlement_type, previous_lease_status, final_lease_status, review_note, actor_reference, idempotency_key, resolved_at, created_at) "
                         "VALUES (?, ?, ?, ?, NULL, 'owner_waiver', 'stop', 'wallet', 'unsettled_missing', 'cancelled', 'Stop audit on active session', 'owner', ?, ?, ?)",
+                        (uuid4().hex, UUID(sess["id"]).hex, UUID(l1["lease_id"]).hex, UUID(dev_id).hex, str(uuid4()), clock.current.isoformat(), clock.current.isoformat()),
+                    )
+                elif corruption == "audit_evidence_unresolved_final_status":
+                    raw_conn.execute(
+                        "UPDATE entertainment_session_leases SET status = 'unsettled_missing' WHERE id = ?",
+                        (UUID(l1["lease_id"]).hex,),
+                    )
+                    raw_conn.execute(
+                        "INSERT INTO lease_recovery_audits (id, entertainment_session_id, lease_id, device_id, command_id, action, target_action, entitlement_type, previous_lease_status, final_lease_status, review_note, actor_reference, idempotency_key, resolved_at, created_at) "
+                        "VALUES (?, ?, ?, ?, NULL, 'evidence_reconciled', NULL, 'wallet', 'active', 'unsettled_missing', 'Still unresolved', 'reconciler', ?, ?, ?)",
+                        (uuid4().hex, UUID(sess["id"]).hex, UUID(l1["lease_id"]).hex, UUID(dev_id).hex, str(uuid4()), clock.current.isoformat(), clock.current.isoformat()),
+                    )
+                elif corruption == "audit_evidence_settled_missing_report":
+                    raw_conn.execute(
+                        "UPDATE entertainment_session_leases SET status = 'settled' WHERE id = ?",
+                        (UUID(l1["lease_id"]).hex,),
+                    )
+                    raw_conn.execute(
+                        "INSERT INTO lease_recovery_audits (id, entertainment_session_id, lease_id, device_id, command_id, action, target_action, entitlement_type, previous_lease_status, final_lease_status, review_note, actor_reference, idempotency_key, resolved_at, created_at) "
+                        "VALUES (?, ?, ?, ?, NULL, 'evidence_reconciled', NULL, 'wallet', 'unsettled_missing', 'settled', 'Settled without report', 'reconciler', ?, ?, ?)",
+                        (uuid4().hex, UUID(sess["id"]).hex, UUID(l1["lease_id"]).hex, UUID(dev_id).hex, str(uuid4()), clock.current.isoformat(), clock.current.isoformat()),
+                    )
+                elif corruption == "audit_evidence_non_completed_command":
+                    cmd_hex = uuid4().hex
+                    raw_conn.execute(
+                        "UPDATE entertainment_session_leases SET status = 'cancelled' WHERE id = ?",
+                        (UUID(l1["lease_id"]).hex,),
+                    )
+                    raw_conn.execute(
+                        "INSERT INTO session_commands (id, entertainment_session_id, device_id, lease_id, sequence_number, command_type, status, idempotency_key, request_hash, created_at) "
+                        "VALUES (?, ?, ?, ?, 1, 'pause', 'pending', ?, ?, ?)",
+                        (cmd_hex, UUID(sess["id"]).hex, UUID(dev_id).hex, UUID(l1["lease_id"]).hex, str(uuid4()), "a" * 64, clock.current.isoformat()),
+                    )
+                    raw_conn.execute(
+                        "INSERT INTO lease_recovery_audits (id, entertainment_session_id, lease_id, device_id, command_id, action, target_action, entitlement_type, previous_lease_status, final_lease_status, review_note, actor_reference, idempotency_key, resolved_at, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, 'evidence_reconciled', NULL, 'wallet', 'unsettled_missing', 'cancelled', 'Cmd still pending', 'reconciler', ?, ?, ?)",
+                        (uuid4().hex, UUID(sess["id"]).hex, UUID(l1["lease_id"]).hex, UUID(dev_id).hex, cmd_hex, str(uuid4()), clock.current.isoformat(), clock.current.isoformat()),
+                    )
+                elif corruption == "audit_evidence_mismatched_target_action":
+                    raw_conn.execute(
+                        "UPDATE entertainment_session_leases SET status = 'cancelled' WHERE id = ?",
+                        (UUID(l1["lease_id"]).hex,),
+                    )
+                    raw_conn.execute("PRAGMA ignore_check_constraints = ON")
+                    raw_conn.execute(
+                        "INSERT INTO lease_recovery_audits (id, entertainment_session_id, lease_id, device_id, command_id, action, target_action, entitlement_type, previous_lease_status, final_lease_status, review_note, actor_reference, idempotency_key, resolved_at, created_at) "
+                        "VALUES (?, ?, ?, ?, NULL, 'evidence_reconciled', 'pause', 'wallet', 'unsettled_missing', 'cancelled', 'Non-null target_action', 'reconciler', ?, ?, ?)",
                         (uuid4().hex, UUID(sess["id"]).hex, UUID(l1["lease_id"]).hex, UUID(dev_id).hex, str(uuid4()), clock.current.isoformat(), clock.current.isoformat()),
                     )
         finally:

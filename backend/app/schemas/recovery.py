@@ -19,7 +19,9 @@ class RecoveryWaiveRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    lease_id: UUID
+    # lease_id is required for lease-backed waivers. For a zero-lease command waiver
+    # (session_commands.lease_id IS NULL), omit lease_id and supply command_id.
+    lease_id: UUID | None = None
     command_id: UUID | None = None
     target_action: Literal["pause", "stop"] | None = None
     confirm_unknown_usage: Literal[True]
@@ -53,17 +55,21 @@ class RecoveryWaiveRequest(BaseModel):
 class RecoveryWaiveResponse(BaseModel):
     """Authoritative result of an audited owner recovery waiver."""
 
-    audit_id: UUID
+    # audit_id is populated for lease-backed waivers (lease_recovery_audits.id).
+    # For zero-lease command waivers (Migration 0007 requires non-NULL
+    # lease_recovery_audits.lease_id), audit_id is None and the durable owner
+    # waiver audit lives in append-only session_command_events (event_type='waived').
+    audit_id: UUID | None
     entertainment_session_id: UUID
-    lease_id: UUID
+    lease_id: UUID | None
     device_id: UUID
     command_id: UUID | None
     command_status: Literal["waived"] | None
     action: Literal["owner_waiver"]
     target_action: Literal["pause", "stop"]
-    entitlement_type: Literal["wallet", "extension"]
-    previous_lease_status: Literal["active", "unsettled_missing"]
-    final_lease_status: Literal["cancelled"]
+    entitlement_type: Literal["wallet", "extension"] | None
+    previous_lease_status: Literal["active", "unsettled_missing"] | None
+    final_lease_status: Literal["cancelled"] | None
     session_status: Literal["paused", "completed"]
     released_reservation_seconds: int | None
     expired_lot_count: int | None

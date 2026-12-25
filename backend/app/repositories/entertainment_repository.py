@@ -320,3 +320,22 @@ def list_overdue_active_lease_ids(
         .limit(limit)
     )
     return list(session.execute(stmt).scalars().all())
+
+
+def find_waived_event_by_idempotency_key(
+    session: Session, idempotency_key: str
+) -> SessionCommandEvent | None:
+    """Locate a zero-lease owner waiver event by its recorded idempotency_key."""
+    stmt = (
+        select(SessionCommandEvent)
+        .where(
+            SessionCommandEvent.event_type == "waived",
+            SessionCommandEvent.actor_class == "owner",
+        )
+        .order_by(SessionCommandEvent.occurred_at.desc(), SessionCommandEvent.id.desc())
+    )
+    for event in session.execute(stmt).scalars().all():
+        details = event.details
+        if isinstance(details, dict) and details.get("idempotency_key") == idempotency_key:
+            return event
+    return None

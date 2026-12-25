@@ -40,8 +40,13 @@ from app.models.enforcement import (
     EnforcementTargetSnapshot,
     LeaseRecoveryAudit,
     SessionCommand,
+    SessionCommandEvent,
 )
-from app.models.entertainment import EntertainmentSession, EntertainmentSessionLease
+from app.models.entertainment import (
+    EntertainmentLeaseReport,
+    EntertainmentSession,
+    EntertainmentSessionLease,
+)
 from app.repositories import (
     debt_repository,
     enforcement_repository,
@@ -149,6 +154,245 @@ def _build_replay_from_audit(
     )
 
 
+def _build_replay_from_waived_event(
+    tx: Session,
+    event: SessionCommandEvent,
+) -> RecoveryWaiveResponse:
+    cmd = entertainment_repository.get_command_by_id(tx, event.command_id)
+    if cmd is None:
+        raise InternalError("Waived command event references missing session command.")
+    details = event.details if isinstance(event.details, dict) else {}
+    target_action: Literal["pause", "stop"] = (
+        "stop" if details.get("target_action") == "stop" else "pause"
+    )
+    return RecoveryWaiveResponse(
+        audit_id=None,
+        entertainment_session_id=cmd.entertainment_session_id,
+        lease_id=None,
+        device_id=cmd.device_id,
+        command_id=cmd.id,
+        command_status="waived",
+        action="owner_waiver",
+        target_action=target_action,
+        entitlement_type=None,
+        previous_lease_status=None,
+        final_lease_status=None,
+        session_status="completed" if target_action == "stop" else "paused",
+        released_reservation_seconds=None,
+        expired_lot_count=None,
+        expired_lot_seconds=None,
+        released_extension_authorization_id=None,
+        released_extension_seconds=None,
+        closed_segment_id=None,
+        closed_segment_duration_seconds=None,
+        review_note=str(details.get("review_note", "")),
+        actor_reference=str(details.get("actor_reference", "owner")),
+        resolved_at=coerce_utc(event.occurred_at),
+        replayed=True,
+        metrics_available=False,
+    )
+
+
+def _waive_zero_lease_command_in_tx(
+    tx: Session,
+    *,
+    parsed_session_id: UUID,
+    request: RecoveryWaiveRequest,
+    normalized_key: str,
+    request_hash: str,
+    resolved_now: datetime,
+) -> RecoveryWaiveResponse:
+    """Resolve an overdue/revoked zero-lease command (lease_id IS NULL) via owner waiver.
+
+    Migration 0007 requires non-NULL lease_recovery_audits.lease_id, so this path
+    never creates a fake lease, fake LeaseRecoveryAudit, report, spend, or DebtLot.
+    Instead it durably records the owner waiver in append-only session_command_events
+    (event_type='waived', actor_class='owner') with the idempotency_key and review metadata.
+    """
+    if request.command_id is None:
+        raise ValidationError(
+            "Either lease_id or command_id (for a zero-lease command) must be provided."
+        )
+
+    ent_session = entertainment_repository.get_session_by_id(tx, parsed_session_id)
+    if ent_session is None:
+        raise NotFoundError(
+            code="ENTERTAINMENT_SESSION_NOT_FOUND",
+            message="Entertainment session was not found.",
+        )
+    if ent_session.device_id is None:
+        raise ConflictError(
+            code="INVALID_STATE_TRANSITION",
+            message="Entertainment session has no bound device.",
+        )
+    device = enforcement_repository.get_device_by_id(tx, ent_session.device_id)
+    if device is None:
+        raise NotFoundError(
+            code="DEVICE_NOT_FOUND",
+            message="Bound enforcement device was not found.",
+        )
+
+    bound_cmd = entertainment_repository.get_command_by_id(tx, request.command_id)
+    if bound_cmd is None:
+        raise NotFoundError(
+            code="COMMAND_NOT_FOUND",
+            message="Referenced session command was not found.",
+        )
+    if bound_cmd.entertainment_session_id != ent_session.id:
+        raise ConflictError(
+            code="INVALID_STATE_TRANSITION",
+            message="Command does not belong to the specified entertainment session.",
+        )
+    if bound_cmd.device_id != ent_session.device_id:
+        raise ConflictError(
+            code="INVALID_STATE_TRANSITION",
+            message="Command device binding does not match session device.",
+        )
+    if bound_cmd.lease_id is not None:
+        raise ConflictError(
+            code="INVALID_STATE_TRANSITION",
+            message="Command is bound to a lease; supply its exact lease_id for recovery waiver.",
+            details={"command_id": str(bound_cmd.id), "lease_id": str(bound_cmd.lease_id)},
+        )
+    if bound_cmd.status not in entertainment_repository.UNRESOLVED_COMMAND_STATUSES:
+        raise ConflictError(
+            code="INVALID_STATE_TRANSITION",
+            message=f"Cannot waive command in terminal status {bound_cmd.status!r}.",
+            details={"command_id": str(bound_cmd.id), "status": bound_cmd.status},
+        )
+    if request.target_action is not None and request.target_action != bound_cmd.command_type:
+        raise ConflictError(
+            code="INVALID_STATE_TRANSITION",
+            message=(
+                f"Requested target_action {request.target_action!r} contradicts "
+                f"active command type {bound_cmd.command_type!r}."
+            ),
+            details={
+                "command_id": str(bound_cmd.id),
+                "command_type": bound_cmd.command_type,
+                "target_action": request.target_action,
+            },
+        )
+    effective_target_action: Literal["pause", "stop"] = bound_cmd.command_type  # type: ignore[assignment]
+
+    # Ensure no unsettled lease actually exists on this session.
+    unsettled_lease = wallet_repository.get_unsettled_lease_for_session(tx, ent_session.id)
+    if unsettled_lease is not None:
+        raise ConflictError(
+            code="LEASE_UNRECONCILED",
+            message="Session has an unsettled lease; cannot execute zero-lease command waiver.",
+            details={"lease_id": str(unsettled_lease.id)},
+        )
+
+    # Eligibility: recovery_required, revoked device, or elapsed ack/completion deadline.
+    is_device_revoked = device.status == "revoked" and device.revoked_at is not None
+    is_recovery_required = bound_cmd.status == "recovery_required"
+    is_deadline_elapsed = (
+        bound_cmd.status == "pending"
+        and resolved_now
+        >= coerce_utc(bound_cmd.created_at)
+        + timedelta(seconds=command_service.COMMAND_ACK_DEADLINE_SECONDS)
+    ) or (
+        bound_cmd.status == "acknowledged"
+        and bound_cmd.acknowledged_at is not None
+        and resolved_now
+        >= coerce_utc(bound_cmd.acknowledged_at)
+        + timedelta(seconds=command_service.COMMAND_COMPLETION_DEADLINE_SECONDS)
+    )
+    if not (is_recovery_required or is_device_revoked or is_deadline_elapsed):
+        raise ConflictError(
+            code="INVALID_STATE_TRANSITION",
+            message=(
+                "Zero-lease command is not yet eligible for owner waiver; must be "
+                "recovery_required, past its ack/completion deadline, or belong to a revoked device."
+            ),
+            details={"command_id": str(bound_cmd.id), "status": bound_cmd.status},
+        )
+
+    # Release unused active extension auth on Stop; preserve on Pause. Zero lease/debt/wallet mutation.
+    released_ext_auth_id: UUID | None = None
+    released_ext_seconds: int | None = None
+    if effective_target_action == "stop":
+        released_ext_auth_id, released_ext_seconds = (
+            command_service._release_unused_extension_if_active(
+                tx, entertainment_session_id=ent_session.id
+            )
+        )
+
+    closed_seg_id, closed_seg_duration = (
+        command_service._close_open_segments_with_accepted_usage(
+            tx, ent_session=ent_session, resolved_now=resolved_now
+        )
+    )
+
+    bound_cmd.status = "waived"
+    bound_cmd.resolved_at = resolved_now
+    bound_cmd.failure_code = "owner_waiver"
+    tx.flush()
+    command_service._append_event(
+        tx,
+        command_id=bound_cmd.id,
+        event_type="waived",
+        actor_class="owner",
+        occurred_at=resolved_now,
+        details={
+            "zero_lease": True,
+            "idempotency_key": normalized_key,
+            "target_action": effective_target_action,
+            "review_note": request.review_note,
+            "actor_reference": request.actor_reference,
+            "confirm_unknown_usage": True,
+        },
+    )
+
+    if effective_target_action == "pause":
+        ent_session.status = "paused"
+        ent_session.paused_at = resolved_now
+        ent_session.updated_at = resolved_now
+    else:
+        ent_session.status = "completed"
+        ent_session.ended_at = resolved_now
+        ent_session.updated_at = resolved_now
+    tx.flush()
+
+    resp = RecoveryWaiveResponse(
+        audit_id=None,
+        entertainment_session_id=ent_session.id,
+        lease_id=None,
+        device_id=device.id,
+        command_id=bound_cmd.id,
+        command_status="waived",
+        action="owner_waiver",
+        target_action=effective_target_action,
+        entitlement_type=None,
+        previous_lease_status=None,
+        final_lease_status=None,
+        session_status=ent_session.status,  # type: ignore[arg-type]
+        released_reservation_seconds=0,
+        expired_lot_count=0,
+        expired_lot_seconds=0,
+        released_extension_authorization_id=released_ext_auth_id,
+        released_extension_seconds=released_ext_seconds,
+        closed_segment_id=closed_seg_id,
+        closed_segment_duration_seconds=closed_seg_duration,
+        review_note=request.review_note,
+        actor_reference=request.actor_reference,
+        resolved_at=resolved_now,
+        replayed=False,
+        metrics_available=True,
+    )
+    idempotency_service.store_cached_response(
+        tx,
+        operation=OP_RECOVERY_WAIVE,
+        idempotency_key=normalized_key,
+        request_hash=request_hash,
+        response_status=200,
+        response_body=resp.model_dump_json(),
+        now_utc=resolved_now,
+    )
+    return resp
+
+
 def waive_lease_recovery(
     engine: Engine,
     *,
@@ -182,7 +426,9 @@ def waive_lease_recovery(
                 update={"replayed": True}
             )
 
-        # 2. Permanent idempotency check via lease_recovery_audits (survives 7d cache pruning).
+        # 2. Permanent idempotency checks (survive 7d cache pruning):
+        #    (a) lease_recovery_audits for lease-backed waivers.
+        #    (b) session_command_events ('waived', actor_class='owner') for zero-lease command waivers.
         existing_audit_by_key = enforcement_repository.get_recovery_audit_by_idempotency_key(
             tx, normalized_key
         )
@@ -195,10 +441,7 @@ def waive_lease_recovery(
                 existing_audit_by_key.entertainment_session_id == parsed_session_id
                 and existing_audit_by_key.lease_id == request.lease_id
                 and existing_audit_by_key.command_id == request.command_id
-                and (
-                    request.target_action is None
-                    or existing_audit_by_key.target_action == request.target_action
-                )
+                and existing_audit_by_key.target_action == request.target_action
                 and existing_audit_by_key.review_note == request.review_note
                 and existing_audit_by_key.actor_reference == request.actor_reference
             )
@@ -209,6 +452,44 @@ def waive_lease_recovery(
                     details={"idempotency_key": normalized_key},
                 )
             return _build_replay_from_audit(tx, existing_audit_by_key)
+
+        existing_waived_event = entertainment_repository.find_waived_event_by_idempotency_key(
+            tx, normalized_key
+        )
+        if existing_waived_event is not None:
+            cmd = entertainment_repository.get_command_by_id(tx, existing_waived_event.command_id)
+            details = (
+                existing_waived_event.details
+                if isinstance(existing_waived_event.details, dict)
+                else {}
+            )
+            same_zero_target = (
+                cmd is not None
+                and cmd.entertainment_session_id == parsed_session_id
+                and request.lease_id is None
+                and request.command_id == existing_waived_event.command_id
+                and details.get("target_action") == request.target_action
+                and details.get("review_note") == request.review_note
+                and details.get("actor_reference") == request.actor_reference
+            )
+            if not same_zero_target:
+                raise ConflictError(
+                    code="IDEMPOTENCY_KEY_CONFLICT",
+                    message="Idempotency-Key was already used for a different recovery waiver.",
+                    details={"idempotency_key": normalized_key},
+                )
+            return _build_replay_from_waived_event(tx, existing_waived_event)
+
+        # Zero-lease command waiver path (lease_id IS NULL).
+        if request.lease_id is None:
+            return _waive_zero_lease_command_in_tx(
+                tx,
+                parsed_session_id=parsed_session_id,
+                request=request,
+                normalized_key=normalized_key,
+                request_hash=request_hash,
+                resolved_now=resolved_now,
+            )
 
         existing_audit_by_lease = enforcement_repository.get_recovery_audit_by_lease_id(
             tx, request.lease_id
@@ -945,6 +1226,9 @@ def run_startup_entertainment_integrity_scan(
                         violations.append(
                             f"Outstanding lease {lease.id} target_snapshot_hash mismatches snapshot hash."
                         )
+            # Per Architecture Resolution §8.6, signing_key_id resolvability is required ONLY for
+            # outstanding (active / unsettled_missing) leases. Terminal/historical leases
+            # (settled / cancelled) may legitimately reference retired keys from earlier rotations.
             if lease.signing_key_id is not None:
                 if crypto_context is None or lease.signing_key_id != crypto_context.signing_key_id:
                     violations.append(
@@ -1030,10 +1314,33 @@ def run_startup_entertainment_integrity_scan(
                             f"Pause owner waiver audit {audit.id} references session in invalid status {ent.status!r}."
                         )
             elif audit.action == "evidence_reconciled":
+                # Current T7 creates only owner_waiver audits; evidence_reconciled is reserved
+                # in the frozen schema. Validate strictly schema-supported invariants below.
                 if audit.target_action is not None:
                     violations.append(
                         f"Evidence-reconciled audit {audit.id} must have NULL target_action."
                     )
+                if audit.previous_lease_status not in ("active", "unsettled_missing"):
+                    violations.append(
+                        f"Evidence-reconciled audit {audit.id} has invalid previous_lease_status {audit.previous_lease_status!r}."
+                    )
+                if audit.final_lease_status not in ("settled", "cancelled"):
+                    violations.append(
+                        f"Evidence-reconciled audit {audit.id} has unresolved final_lease_status {audit.final_lease_status!r}."
+                    )
+                if audit.final_lease_status == "settled" and lease is not None:
+                    has_report = (
+                        session.execute(
+                            select(EntertainmentLeaseReport.id).where(
+                                EntertainmentLeaseReport.lease_id == lease.id
+                            )
+                        ).scalar_one_or_none()
+                        is not None
+                    )
+                    if not has_report:
+                        violations.append(
+                            f"Evidence-reconciled audit {audit.id} claims settled lease {lease.id} with no EntertainmentLeaseReport."
+                        )
             else:
                 violations.append(
                     f"Recovery audit {audit.id} has invalid action {audit.action!r}."
@@ -1070,6 +1377,15 @@ def run_startup_entertainment_integrity_scan(
                         if cmd.resolved_at is None:
                             violations.append(
                                 f"Owner waiver audit {audit.id} waived command {cmd.id} has NULL resolved_at."
+                            )
+                    elif audit.action == "evidence_reconciled":
+                        if cmd.status != "completed":
+                            violations.append(
+                                f"Evidence-reconciled audit {audit.id} command {cmd.id} is in status {cmd.status!r} (expected 'completed')."
+                            )
+                        if cmd.resolved_at is None or cmd.completed_at is None:
+                            violations.append(
+                                f"Evidence-reconciled audit {audit.id} completed command {cmd.id} is missing resolved_at/completed_at."
                             )
 
     if violations:
