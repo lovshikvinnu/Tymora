@@ -307,13 +307,13 @@ class TestEntertainmentSessionCreationAndReads:
                 ).status_code
                 == 422
             )
-            # PR G recovery waiver route MUST NOT exist yet.
+            # PR G recovery waiver route exists and requires Idempotency-Key + valid payload (422 when empty).
             assert (
                 client.post(
                     f"/api/v1/entertainment-sessions/{ent_id}/recovery/waive",
                     headers=BROWSER_MUT_HEADERS,
                 ).status_code
-                == 404
+                == 422
             )
 
     def test_start_rejections_device_entitlement_adr010_and_concurrency(self, tmp_path: Path) -> None:

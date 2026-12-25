@@ -3,6 +3,7 @@
 All functions flush only; services own BEGIN IMMEDIATE transaction boundaries.
 """
 
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -273,3 +274,68 @@ def list_closed_segments(
         .order_by(EntertainmentSessionSegment.segment_index.asc())
     )
     return list(session.execute(stmt).scalars().all())
+
+
+def list_overdue_pending_command_ids(
+    session: Session, *, created_cutoff: datetime, limit: int = 50
+) -> list[UUID]:
+    stmt = (
+        select(SessionCommand.id)
+        .where(
+            SessionCommand.status == "pending",
+            SessionCommand.created_at <= created_cutoff,
+        )
+        .order_by(SessionCommand.created_at.asc(), SessionCommand.id.asc())
+        .limit(limit)
+    )
+    return list(session.execute(stmt).scalars().all())
+
+
+def list_overdue_acknowledged_command_ids(
+    session: Session, *, acknowledged_cutoff: datetime, limit: int = 50
+) -> list[UUID]:
+    stmt = (
+        select(SessionCommand.id)
+        .where(
+            SessionCommand.status == "acknowledged",
+            SessionCommand.acknowledged_at.is_not(None),
+            SessionCommand.acknowledged_at <= acknowledged_cutoff,
+        )
+        .order_by(SessionCommand.acknowledged_at.asc(), SessionCommand.id.asc())
+        .limit(limit)
+    )
+    return list(session.execute(stmt).scalars().all())
+
+
+def list_overdue_active_lease_ids(
+    session: Session, *, expires_cutoff: datetime, limit: int = 50
+) -> list[UUID]:
+    stmt = (
+        select(EntertainmentSessionLease.id)
+        .where(
+            EntertainmentSessionLease.status == "active",
+            EntertainmentSessionLease.expires_at <= expires_cutoff,
+        )
+        .order_by(EntertainmentSessionLease.expires_at.asc(), EntertainmentSessionLease.id.asc())
+        .limit(limit)
+    )
+    return list(session.execute(stmt).scalars().all())
+
+
+def find_waived_event_by_idempotency_key(
+    session: Session, idempotency_key: str
+) -> SessionCommandEvent | None:
+    """Locate a zero-lease owner waiver event by its recorded idempotency_key."""
+    stmt = (
+        select(SessionCommandEvent)
+        .where(
+            SessionCommandEvent.event_type == "waived",
+            SessionCommandEvent.actor_class == "owner",
+        )
+        .order_by(SessionCommandEvent.occurred_at.desc(), SessionCommandEvent.id.desc())
+    )
+    for event in session.execute(stmt).scalars().all():
+        details = event.details
+        if isinstance(details, dict) and details.get("idempotency_key") == idempotency_key:
+            return event
+    return None
