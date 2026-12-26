@@ -4,6 +4,16 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 3 Stage 3.4 — Implementation Batch 04: Slices L + M (2026-12-26, open for review)
+
+- **Branch / Baseline:** `feat/m3-stage-3-4-app-discovery-monitoring-pair-lm` (from merged `main` at `4bf72238af2b60aac6b5365324855da74eb1da6449e784ff610c82ad6f292b69`, `PR #38`).
+- **Slice L (Installed App Discovery & Identity):** Added `windows_agent/tymora_agent/discovery/{paths,authenticode,lnk_parser,identity,catalogue}.py`. Implements pure-Python bounds-checked MS-SHLLINK `.lnk` parsing (zero execution), read-only `winreg` Uninstall scanning (`HKCU`/`HKLM`/`WOW6432Node`), manual executable fallback, Win32 `GetFinalPathNameByHandleW` symlink/junction canonicalization, Authenticode `WinVerifyTrust` + `CryptQueryObject` (`WTD_UI_NONE`, `WTD_CACHE_ONLY_URL_RETRIEVAL`), and versioned `ApplicationIdentity` (`schema_version=1`) detecting replacement, canonical path mismatch, install-identity change, signer change, and signature loss (never filename-only or unsigned publisher trust).
+- **Slice M (Windows Process Monitoring Foundation):** Added `windows_agent/tymora_agent/monitoring/{models,win32_process,monitor}.py`. Selected standard-user Win32 `CreateToolhelp32Snapshot` + `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` (`15s` periodic reconciliation) + kernel `WaitForMultipleObjects` on `SYNCHRONIZE` handles for matched target process exit notifications. Enforces PID-reuse-safe `ProcessInstanceKey(pid, creation_filetime_100ns, session_id)`, interactive-session isolation, unrelated child rejection, duplicate/out-of-order event filtering, failure degradation/recovery, and read-only `ActiveAppSnapshot` (multiple processes per app count once; 60s transition grace aid only).
+- **Tests & Real Windows Benchmarks (Run #36):** `windows_agent/` `pytest -v` → **`58 passed in 6.80s`**; full `backend/tests` `pytest -q` → **`579 passed, 1291 warnings in 358.58s (0:05:58)`**; `pip check` clean; `git diff --check` clean. Real Windows benchmarks (counts only): process scan `68.29 ms` (`297` procs, `126` accessible, `65.5 KiB` peak); cold app discovery `26.46 s` (`190` entries, `876.1 KiB` peak — on-demand only).
+- **Out of Scope / Deferred:** Lease renewal/usage accounting, shared entertainment clock, report outbox delivery, app blocking/termination, Named Pipe IPC, installer/updater/Task Scheduler, and Stage 3.5 dashboard.
+
+---
+
 ## Milestone 3 Stage 3.4 — Implementation Batch 03: Slices J + K (2026-12-26, merged PR #38 at `4bf7223`)
 
 - **Branch / Merge:** `feat/m3-stage-3-4-crypto-reconciliation-pair-jk` (from `f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79`, `PR #37`); **merged** into `main` via `PR #38` at `4bf72238af2b60aac6b5365324855da74eb1da6449e784ff610c82ad6f292b69`.

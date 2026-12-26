@@ -2,7 +2,7 @@
 
 Standalone per-user Windows background enforcement agent package for **Tymora** (Milestone 3, Stage 3.4).
 
-## Implemented Scope (Batches 01–03 — Slices F, G, H, I, J, K)
+## Implemented Scope (Batches 01–04 — Slices F, G, H, I, J, K, L, M)
 
 - **Slice F — Bootstrap & Lifecycle:**
   - Explicit lifecycle state machine (`NEW`, `STARTING`, `RUNNING`, `STOPPING`, `STOPPED`, `FAILED`) with strict transition validation and no duplicate initialization.
@@ -33,10 +33,19 @@ Standalone per-user Windows background enforcement agent package for **Tymora** 
   - Authenticated `BackendHttpClient.get_agent_state()` calling `GET /api/v1/agent/state`.
   - Strict `AgentStateResponse` schema parser (`parse_agent_state`), canonical JCS target snapshot SHA-256 + UTF-16 order + `effective_target_keys` + temporary-exclusion consistency verification, ±60s clock-skew validation, KRL anti-rollback persistence (`last_verified_krl_version` in `agent_metadata`), optional signed-lease verification, and append-only `recovery_journal` recording inside `BEGIN IMMEDIATE`.
   - Fail-closed outcomes (`reconciled`, `recovering`, `needs_attention`); never estimates usage, never invents lease time, never writes wallet/debt tables, and keeps `health_state='recovering'` until monitoring/enforcement are implemented.
+- **Slice L — Installed Application Discovery & Identity (`tymora_agent/discovery/`):**
+  - Read-only discovery over current-user/all-users Start Menu `.lnk` shortcuts (pure-Python bounds-checked MS-SHLLINK parser; zero target execution) and Windows Registry Uninstall keys (`HKCU`, `HKLM`, `WOW6432Node`).
+  - Manual executable-path fallback (`select_manual_executable`) with real Win32 `GetFinalPathNameByHandleW` symlink/junction canonicalization, strict `.exe` validation, and UNC/relative/wildcard rejection.
+  - Windows Authenticode verification (`WinVerifyTrust` + `CryptQueryObject`, `WTD_UI_NONE`, `WTD_CACHE_ONLY_URL_RETRIEVAL`); unsigned/invalid executables are never trusted, and registry publisher text is strictly discovery metadata.
+  - Versioned `ApplicationIdentity` (`schema_version=1`) detecting replacement, canonical path mismatch, install-identity change, signer change, and signature loss (never filename-only matching).
+- **Slice M — Windows Process Monitoring Foundation (`tymora_agent/monitoring/`):**
+  - Standard-user detection strategy: Win32 `CreateToolhelp32Snapshot` + `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` for initial scan and low-frequency periodic reconciliation (default `15s`) + kernel `WaitForMultipleObjects` on `SYNCHRONIZE` handles for matched target process exit notifications.
+  - PID-reuse-safe `ProcessInstanceKey(pid, creation_filetime_100ns, session_id)`, interactive-session isolation, unrelated child rejection, duplicate/out-of-order event rejection, failure degradation/recovery, and read-only `ActiveAppSnapshot` (multiple processes for one app count once; 60s transition grace aid only — never grants allowance or charges time).
+  - Real Windows benchmarks (counts only, zero app names logged): process scan `297` processes (`126` accessible) in `68.29 ms` (`65.5 KiB` peak heap); cold full app discovery `190` entries (`101` available, `82` verified, `17` unsigned, `7` ambiguous, `82` unavailable) in `26.46 s` (`876.1 KiB` peak heap — run on-demand only, never inside the monitoring loop).
 
 ## Explicitly Out of Scope (Later Slices)
 
-Lease issuance/renewal, usage accounting, report-outbox delivery, process discovery/monitoring, app closing/blocking, Named Pipe IPC, notifications, dashboard, installer, and Task Scheduler registration.
+Lease issuance/renewal, usage accounting, shared entertainment clock, report-outbox delivery, app closing/blocking/termination, enforcement exhaustion UX, Named Pipe IPC, notifications, dashboard, installer/updater/uninstall, and Task Scheduler registration.
 
 ## Running Tests
 
