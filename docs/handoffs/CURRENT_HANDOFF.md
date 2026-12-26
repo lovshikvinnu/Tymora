@@ -2,9 +2,9 @@
 
 **Handoff Date:** 2026-12-26  
 **Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Architecture Baseline (implementation not authorized)**  
-**Latest Merged `main` Commit:** `f91ec9f04f58801e0760f8dc7d00cd85f9cded0b35d6620334d56ac98f9b35f3` (`PR #27` Stage 3.3 T7 recovery and reconciler merge; prior `PR #26` T6 at `d1e6a2a`, `PR #25` T5 at `09c2c85`, `PR #24` T4 at `0e96818`, `PR #23` T2/T3 at `b0cb31d`, `PR #22` T1 at `a230614`, `PR #21` T0 at `e7026ddd`)  
-**Active Implementation Branch:** None. Stage 3.3 PR H (#28) was closed without merge; Stage 3.4 architecture documentation is on `docs/m3-stage-3-4-architecture` and is documentation-only.  
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–G (`PRs #21`–`#27`) are merged into `main`. PR H (#28) was closed without merge and is not part of `main`. Stage 3.4 architecture planning is authorized and recorded in ADR-019; Stage 3.4 implementation is not authorized. Stage 3.5 (Dashboard) remains separately gated.** No GitHub Actions CI is configured; all reported tests ran locally.
+**Latest Merged `main` Commit:** `948e5dd691fa11202454e819cbc4930105c6e87e4fcaac02557a9554991d9151` (`PR #28` Stage 3.3 T8 integration/release gate; PRs #21–#27 are the preceding merged Stage 3.3 tasks)  
+**Active Implementation Branch:** None. Stage 3.3 PR H (#28) is merged. Stage 3.4 architecture documentation is on `docs/m3-stage-3-4-architecture` and is documentation-only.  
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–G (`PRs #21`–`#27`) are merged into `main`. PR H (#28) is merged as `948e5dd` and is part of `main`. Stage 3.4 architecture planning is authorized and recorded in ADR-019; Stage 3.4 implementation is not authorized. Stage 3.5 (Dashboard) remains separately gated.** No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
