@@ -27,7 +27,7 @@ Implement only the backend heartbeat/status reporting foundation for the Stage 3
 **API and authentication**
 - Add POST /api/v1/agent/heartbeat, protected by the existing require_authenticated_device dependency and exact Stage 3.3 HMAC-SHA256 canonical request/replay protection. Do not invent a second authentication scheme or alter D1–D7.
 - No Idempotency-Key is required for heartbeat: each request is authenticated with a unique persisted HMAC nonce. Do not add a plaintext credential or replay cache.
-- Strict request schema (extra=forbid): reported health state healthy | recovering | needs_attention, non-negative strict integer pending_report_count with a documented defensive upper bound, and a bounded list of active configured target UUIDs. Reject duplicates and malformed values.
+- Strict request schema (extra=forbid): reported health state healthy | recovering | needs_attention, non-negative strict integer pending_report_count as strict integer 0–100000, and a bounded list of at most 256 active configured target UUIDs. Reject duplicates and malformed values.
 - Validate every reported active target belongs to this device and is enabled/configured for it. Do not accept arbitrary process names, executable paths, or free-form app metadata.
 - Server owns the heartbeat timestamp; never trust a client-supplied timestamp. Persist heartbeat snapshot atomically under BEGIN IMMEDIATE.
 
@@ -57,7 +57,7 @@ Implement only the backend heartbeat/status reporting foundation for the Stage 3
 
 Open a PR titled feat(m3): add authenticated device heartbeat and health reporting. Report exact head/commit SHA, changed files, tests, migration evidence, and limitations. Do not merge.
 
-## 3. Baseline facts to verify
+## 4. Baseline facts to verify
 
 - Stage 3.3 PRs #21–#28 are merged (latest merge commit `948e5dd`).
 - PR #28 (T8 integration/release gate), PR #30 (atomic active-device cap), and PR #31 (audited friendly-name management) are merged. Latest main is `a7627d122c694550b9b6c0b40f35280517c09a0461104a621f3f6e46bb26a532`. PR #28's reported 502-test result is documented in `docs/testing/TEST_RESULTS.md` Run #26. No GitHub Actions CI is configured.
@@ -69,7 +69,7 @@ Open a PR titled feat(m3): add authenticated device heartbeat and health reporti
 - Backend permits one non-terminal entertainment session bound to one device. Do not implement simultaneous multi-device sessions or device switching.
 - Normal wallet use and debt are distinct. Debt requires exact explicit extension confirmation and actual accepted use on a valid extension lease.
 
-## 3. Implementation work breakdown (for a later authorization)
+## 5. Implementation work breakdown (for later authorization)
 
 ### Workstream A — Backend extensions
 - Atomic configurable five-active-device cap checked before enrollment token consumption.
@@ -114,7 +114,7 @@ Open a PR titled feat(m3): add authenticated device heartbeat and health reporti
 - Independent security review and release-readiness review.
 - No release on unresolved accounting, credential, lease, recovery, or privacy defects.
 
-## 4. Hard prohibitions
+## 6. Hard prohibitions
 
 - No weakening or bypassing HMAC, Ed25519, JCS, replay protection, KRL, DPAPI, or device revocation.
 - No local lease extension, wallet/debt writes, automatic debt from grace periods, or inferred usage.
@@ -126,7 +126,7 @@ Open a PR titled feat(m3): add authenticated device heartbeat and health reporti
 - No claims that user-space enforcement is tamper-proof.
 - No auto-merge with unresolved findings or unreviewed changes.
 
-## 5. Expected delivery structure after authorization
+## 7. Expected delivery structure after PR C
 
 Propose a task/PR sequence after rechecking the repository. Do not assume the exact split below is mandatory; preserve the architecture and risk gates:
 1. Backend schema/API foundation and migration.
