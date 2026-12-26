@@ -79,6 +79,29 @@ class DeviceCredentialAudit(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+class DeviceManagementAudit(Base):
+    """Append-only audit record for non-credential owner device management actions."""
+
+    __tablename__ = "device_management_audits"
+    __table_args__ = (
+        CheckConstraint("action IN ('display_name_changed')", name="ck_device_management_audits_action"),
+        CheckConstraint("length(trim(previous_display_name)) BETWEEN 1 AND 120", name="ck_device_management_audits_prev_name"),
+        CheckConstraint("length(trim(new_display_name)) BETWEEN 1 AND 120", name="ck_device_management_audits_new_name"),
+        CheckConstraint("length(trim(actor_reference)) BETWEEN 1 AND 120", name="ck_device_management_audits_actor"),
+        CheckConstraint("length(trim(idempotency_key)) BETWEEN 1 AND 64", name="ck_device_management_audits_idempotency_key"),
+        UniqueConstraint("idempotency_key", name="uq_device_management_audits_idempotency"),
+        Index("ix_device_management_audits_device_created", "device_id", "created_at"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    device_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    previous_display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    new_display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    actor_reference: Mapped[str] = mapped_column(String(120), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class EnforcementTarget(Base):
     __tablename__ = "enforcement_targets"
     __table_args__ = (

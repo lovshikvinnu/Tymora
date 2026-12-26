@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.models.enforcement import (
     DeviceCredentialAudit,
+    DeviceManagementAudit,
     DeviceRequestNonce,
     EnforcementDevice,
     EnforcementEnrollmentToken,
@@ -75,6 +76,27 @@ def create_credential_audit(session: Session, audit: DeviceCredentialAudit) -> D
     session.add(audit)
     session.flush()
     return audit
+
+
+def create_management_audit(
+    session: Session, audit: DeviceManagementAudit
+) -> DeviceManagementAudit:
+    """Append a non-credential device management audit record (append-only)."""
+    session.add(audit)
+    session.flush()
+    return audit
+
+
+def list_management_audits_for_device(
+    session: Session, device_id: UUID
+) -> list[DeviceManagementAudit]:
+    """Return device management audit rows ordered deterministically by created_at ASC, id ASC."""
+    stmt = (
+        select(DeviceManagementAudit)
+        .where(DeviceManagementAudit.device_id == device_id)
+        .order_by(DeviceManagementAudit.created_at.asc(), DeviceManagementAudit.id.asc())
+    )
+    return list(session.execute(stmt).scalars().all())
 
 
 def insert_request_nonce(session: Session, nonce_row: DeviceRequestNonce) -> DeviceRequestNonce:

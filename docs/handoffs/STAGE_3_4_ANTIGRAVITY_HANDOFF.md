@@ -2,7 +2,7 @@
 
 - **Feature:** FEAT-103
 - **Stage:** Milestone 3 Stage 3.4
-- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. Current authorized slice: PR A — atomic active-device enrollment cap.
+- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. PR A (atomic active-device enrollment cap) merged in PR #30 (`e016e4d`). PR B (`PATCH /api/v1/devices/{device_id}/display-name`, dedicated append-only `DeviceManagementAudit` / `device_management_audits`, and Migration `0008_device_management_audits`) implemented and open for independent review (not merged; `542` local backend tests passed).
 - **Architecture source of truth:** [MILESTONE_3_STAGE_3_4_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_3_4_ARCHITECTURE.md)
 - **Repository:** `lovshikvinnu/Tymora`
 - **Expected baseline:** Current `main` after Stage 3.3 PR #28 merge (`948e5dd691fa11202454e819cbc4930105c6e87e4fcaac02557a9554991d9151`); verify current HEAD before implementation.
@@ -10,7 +10,7 @@
 
 ## 1. Mandatory instruction to Antigravity
 
-Stage 3.4 implementation is authorized. This handoff does not authorize all work at once: execute only the current PR A slice (configurable active-device enrollment cap) unless a later slice is explicitly opened in the current handoff.
+Stage 3.4 implementation is authorized. This handoff does not authorize all work at once: execute only the current PR B slice (owner-managed device friendly-name changes and dedicated audit) unless a later slice is explicitly opened in the current handoff.
 
 Implementation execution rules:
 1. Fetch current `main` and verify its exact HEAD; do not assume it is still the baseline SHA above.
@@ -20,9 +20,9 @@ Implementation execution rules:
 5. Keep Stage 3.4 separate from Stage 3.5 dashboard implementation.
 6. Work in small, reviewable PRs with exact scope, tests, migration evidence, security review, and release gates. Do not merge with blocking findings or unreviewed head changes.
 
-## 2. Current authorized slice — PR A
+## 2. Current authorized slice — PR B
 
-Implement only the server-configurable maximum active Windows device count (default 5) and enforce it atomically inside the existing `BEGIN IMMEDIATE` enrollment-token redemption transaction, before token consumption or device creation. Count only `status='active'` devices; revoked historical rows do not count. When the cap is reached, return a clear conflict (`DEVICE_LIMIT_REACHED`) and leave the enrollment token pending/unconsumed. Never auto-revoke or replace another active device. Preserve D7: no enrollment Idempotency-Key, no plaintext secret replay cache, and the HMAC secret is returned only once on initial HTTP 201. Add focused service/API tests, concurrent redemption tests proving the cap cannot be exceeded, and settings validation tests. No migration is expected for this slice unless repository inspection demonstrates a necessary persisted server policy; default/config is environment-backed. Do not implement device rename, heartbeat, preferences, target exclusions, agent runtime, IPC, installer, or dashboard in PR A.
+Implement only owner-managed friendly display-name changes for an existing enrolled device, plus a dedicated append-only device-management audit record. Add a browser/owner mutation endpoint following existing owner-route security conventions and require the established `Idempotency-Key` behavior for the mutation. Validate trimmed names with the existing 1–120 character rule. Preserve immutable `device_id`, HMAC credential material/version, enrollment-token history, replacement provenance, target state, and session/lease bindings. Never modify `DeviceCredentialAudit` to represent a display-name change; create a semantically separate audit model/table and Alembic migration if required. Audit old name, new name, device ID, actor reference consistent with existing local-owner conventions, and trusted UTC timestamp. Make update plus audit insertion atomic under `BEGIN IMMEDIATE`; idempotent replay must return the original successful outcome without duplicate audit rows, and mismatched key reuse must conflict. Add service/API/schema/repository/migration tests including missing device, invalid names, replay, mismatch, rollback, and immutable security identity. Do not implement heartbeat/health reporting, synchronized preferences, temporary exclusions, process monitoring, Windows runtime, Named Pipe IPC, installer/updater, dashboard, or simultaneous multi-device sessions.
 
 ## 3. Baseline facts to verify
 

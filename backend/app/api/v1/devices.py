@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.exceptions import BadRequestError
 from app.database.dependencies import get_db_engine, get_session_factory
 from app.schemas.enforcement import (
+    DeviceDisplayNameUpdateRequest,
+    DeviceDisplayNameUpdateResponse,
     DeviceListResponse,
     DeviceResponse,
     DeviceRevokeRequest,
@@ -56,3 +58,21 @@ def revoke_device(
         idempotency_key=required_key,
     )
     return DeviceRevokeResponse.model_validate(result)
+
+
+@router.patch("/{device_id}/display-name", response_model=DeviceDisplayNameUpdateResponse)
+def update_device_display_name(
+    device_id: str,
+    payload: DeviceDisplayNameUpdateRequest,
+    engine: Annotated[Engine, Depends(get_db_engine)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> DeviceDisplayNameUpdateResponse:
+    """Owner-only device friendly-name update with append-only management audit."""
+    required_key = _require_idempotency_key(idempotency_key)
+    result = device_service.update_device_display_name(
+        engine,
+        device_id=device_id,
+        display_name=payload.display_name,
+        idempotency_key=required_key,
+    )
+    return DeviceDisplayNameUpdateResponse.model_validate(result)
