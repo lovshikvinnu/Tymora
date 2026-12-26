@@ -9,9 +9,15 @@ Invariants:
   session bound to this device with an unsettled lease or unresolved command).
 - All state transitions run inside BEGIN IMMEDIATE and append immutable audit rows.
 - Read-only GETs never mutate database state.
-- Idempotency falls back to permanent audit records (idempotency_key + request_hash)
-  after the 7-day idempotency cache expires so retries replay cleanly and mismatches
-  return 409 IDEMPOTENCY_KEY_CONFLICT instead of permanent IntegrityErrors.
+- Idempotency falls back to permanent audit records scoped by
+  (operation, idempotency_key, request_hash, device_id/resource_id) after the
+  7-day idempotency cache expires so retries replay only matching requests and
+  mismatches or cross-resource reuses return 409 IDEMPOTENCY_KEY_CONFLICT instead
+  of colliding or raising permanent IntegrityErrors.
+- Expiry semantics: ``expires_at`` is the earliest server UTC time at which an
+  active exclusion becomes eligible for expiration/restoration. If a bound
+  session is not at a safe boundary, the target stays ``effectively_excluded=True``
+  with ``expiry_elapsed=True`` until safe-boundary reconciliation completes.
 """
 
 from __future__ import annotations
@@ -80,6 +86,7 @@ def _append_audit(
     new_status: str,
     actor_reference: str,
     occurred_at: datetime,
+    operation: str | None = None,
     idempotency_key: str | None = None,
     request_hash: str | None = None,
     details: dict[str, Any] | None = None,
@@ -97,6 +104,7 @@ def _append_audit(
             previous_status=previous_status,
             new_status=new_status,
             actor_reference=actor_reference,
+            operation=operation,
             idempotency_key=idempotency_key,
             request_hash=request_hash,
             details=details,
@@ -348,14 +356,24 @@ def _lookup_audit_idempotency_fallback(
     idempotency_key: str,
     request_hash: str,
     resolved_now: datetime,
+    expected_exclusion_id: UUID | None = None,
 ) -> ExclusionMutationResult | None:
-    """Fallback after 7-day idempotency cache pruning using immutable audit records."""
-    prior_audit = target_exclusion_repository.get_first_audit_by_idempotency_key(
-        session, idempotency_key
+    """Fallback after 7-day idempotency cache pruning using operation-scoped immutable audits."""
+    prior_audit = target_exclusion_repository.get_first_audit_by_operation_and_idempotency_key(
+        session,
+        operation=operation,
+        idempotency_key=idempotency_key,
     )
     if prior_audit is None:
         return None
-    if prior_audit.request_hash != request_hash:
+    if (
+        prior_audit.request_hash != request_hash
+        or prior_audit.device_id != device.id
+        or (
+            expected_exclusion_id is not None
+            and prior_audit.exclusion_id != expected_exclusion_id
+        )
+    ):
         raise ConflictError(
             code="IDEMPOTENCY_KEY_CONFLICT",
             message="Idempotency-Key has already been used with a different request payload or target resource.",
@@ -364,7 +382,7 @@ def _lookup_audit_idempotency_fallback(
     prior_exclusion = target_exclusion_repository.get_exclusion_by_id(
         session, prior_audit.exclusion_id
     )
-    if prior_exclusion is None:
+    if prior_exclusion is None or prior_exclusion.device_id != device.id:
         raise NotFoundError(code="EXCLUSION_NOT_FOUND", message="Exclusion was not found.")
     return ExclusionMutationResult(
         response=TargetExclusionMutationResponse(
@@ -539,6 +557,7 @@ def request_exclusion(
             new_status=excl.status,
             actor_reference=ACTOR_OWNER,
             occurred_at=resolved_now,
+            operation=OP_TARGET_EXCLUSION_CREATE,
             idempotency_key=normalized_key,
             request_hash=request_hash,
             details={"duration_seconds": TEMPORARY_EXCLUSION_DURATION_SECONDS},
@@ -622,6 +641,7 @@ def restore_exclusion(
             idempotency_key=normalized_key,
             request_hash=request_hash,
             resolved_now=resolved_now,
+            expected_exclusion_id=parsed_exclusion_id,
         )
         if audit_replay is not None:
             return audit_replay
@@ -694,6 +714,7 @@ def restore_exclusion(
             new_status=excl.status,
             actor_reference=ACTOR_OWNER,
             occurred_at=resolved_now,
+            operation=OP_TARGET_EXCLUSION_RESTORE,
             idempotency_key=normalized_key,
             request_hash=request_hash,
             details=details,

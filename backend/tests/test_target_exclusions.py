@@ -1091,3 +1091,352 @@ def test_owner_browser_only_security_agent_isolation_and_zero_accounting_mutatio
             assert s.execute(select(func.count(DebtLot.id))).scalar_one() == debt_before
             assert s.execute(select(func.count(WalletTransaction.id))).scalar_one() == tx_before
             assert s.execute(select(func.count(ExtensionAuthorization.id))).scalar_one() == auth_before
+
+
+        # Zero wallet, debt, tx, or extension auth mutations.
+        with client.app.state.db_session_factory() as s:  # type: ignore[attr-defined]
+            assert s.execute(select(func.sum(CreditLot.remaining_seconds))).scalar_one() == lots_before
+            assert s.execute(select(func.count(DebtLot.id))).scalar_one() == debt_before
+            assert s.execute(select(func.count(WalletTransaction.id))).scalar_one() == tx_before
+            assert s.execute(select(func.count(ExtensionAuthorization.id))).scalar_one() == auth_before
+
+
+def test_post_prune_idempotency_operation_and_resource_isolation_and_audit_triggers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #34 review fix: operation-scoped durable idempotency + DB-level audit immutability."""
+    from sqlalchemy.exc import DatabaseError
+
+    client, _settings, _root_priv, clock = _build_env(tmp_path, monkeypatch, db_name="idem_scoped.db")
+    with client:
+        dev1_id, _ = _enroll_device(client, clock, "PC 1")
+        dev2_id, _ = _enroll_device(client, clock, "PC 2")
+        s1 = _seed_targets(
+            client,
+            dev1_id,
+            [
+                {"target_key": "a.exe", "display_name": "A", "enabled": True, "force_terminate": False},
+                {"target_key": "b.exe", "display_name": "B", "enabled": True, "force_terminate": False},
+            ],
+        )
+        s2 = _seed_targets(
+            client,
+            dev2_id,
+            [{"target_key": "c.exe", "display_name": "C", "enabled": True, "force_terminate": False}],
+        )
+        a_id = next(t["id"] for t in s1["targets"] if t["target_key"] == "a.exe")
+        b_id = next(t["id"] for t in s1["targets"] if t["target_key"] == "b.exe")
+        c_id = s2["targets"][0]["id"]
+
+        shared_key = str(uuid4())
+        create_res = client.post(
+            f"/api/v1/devices/{dev1_id}/target-exclusions",
+            headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": shared_key},
+            json={"target_id": a_id},
+        )
+        assert create_res.status_code == 201
+        excl_id = create_res.json()["exclusion"]["id"]
+
+        # Prune the 7-day idempotency cache.
+        clock.advance(8 * 86400)
+        engine = client.app.state.db_engine  # type: ignore[attr-defined]
+        with immediate_transaction(engine) as tx:
+            tx.execute(text("DELETE FROM idempotency_records"))
+
+        # 1. Same key + same operation (create) + same target/device after pruning -> replay!
+        create_replay = client.post(
+            f"/api/v1/devices/{dev1_id}/target-exclusions",
+            headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": shared_key},
+            json={"target_id": a_id},
+        )
+        assert create_replay.status_code == 200
+        assert create_replay.json()["replayed"] is True
+        assert create_replay.json()["exclusion"]["id"] == excl_id
+
+        # 2. Same key + same operation (create) + different target after pruning -> 409 conflict!
+        diff_target = client.post(
+            f"/api/v1/devices/{dev1_id}/target-exclusions",
+            headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": shared_key},
+            json={"target_id": b_id},
+        )
+        assert diff_target.status_code == 409
+        assert diff_target.json()["error"]["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+
+        # 3. Same key + same operation (create) + different device after pruning -> 409, NO cross-device replay!
+        diff_device = client.post(
+            f"/api/v1/devices/{dev2_id}/target-exclusions",
+            headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": shared_key},
+            json={"target_id": c_id},
+        )
+        assert diff_device.status_code == 409
+        assert diff_device.json()["error"]["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+
+        # 4. Same key reused for RESTORE operation after pruning -> independent operation behavior!
+        restore_res = client.post(
+            f"/api/v1/devices/{dev1_id}/target-exclusions/{excl_id}/restore",
+            headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": shared_key},
+            json={},
+        )
+        assert restore_res.status_code == 200, restore_res.text
+        assert restore_res.json()["replayed"] is False
+        assert restore_res.json()["exclusion"]["id"] == excl_id
+        assert restore_res.json()["exclusion"]["status"] == "expired"
+
+        # Create a second exclusion on dev2 to verify cross-resource restore conflict.
+        other_excl_res = client.post(
+            f"/api/v1/devices/{dev2_id}/target-exclusions",
+            headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+            json={"target_id": c_id},
+        )
+        assert other_excl_res.status_code == 201
+        other_excl_id = other_excl_res.json()["exclusion"]["id"]
+
+        # Prune again and test restore replay + cross-resource restore conflict!
+        clock.advance(8 * 86400)
+        with immediate_transaction(engine) as tx:
+            tx.execute(text("DELETE FROM idempotency_records"))
+
+        # 5. Restore replay after pruning -> clean replay, zero duplicate audits/state transitions.
+        restore_replay = client.post(
+            f"/api/v1/devices/{dev1_id}/target-exclusions/{excl_id}/restore",
+            headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": shared_key},
+            json={},
+        )
+        assert restore_replay.status_code == 200
+        assert restore_replay.json()["replayed"] is True
+        assert restore_replay.json()["exclusion"]["id"] == excl_id
+
+        # Same key on restore for a DIFFERENT exclusion/device -> 409 conflict!
+        restore_cross = client.post(
+            f"/api/v1/devices/{dev2_id}/target-exclusions/{other_excl_id}/restore",
+            headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": shared_key},
+            json={},
+        )
+        assert restore_cross.status_code == 409
+        assert restore_cross.json()["error"]["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+
+        # 6. Verify exact audit count (dev1 create + dev1 restore + dev2 create = 3) and DB immutability.
+        with client.app.state.db_session_factory() as s:  # type: ignore[attr-defined]
+            audits = s.execute(select(TargetExclusionAudit)).scalars().all()
+            assert len(audits) == 3
+            assert sorted(a.operation for a in audits) == [
+                "target_exclusion_create",
+                "target_exclusion_create",
+                "target_exclusion_restore",
+            ]
+            audit_hex = audits[0].id.hex
+
+        with engine.begin() as conn:
+            with conn.begin_nested(), pytest.raises(DatabaseError, match="append-only; UPDATE is prohibited"):
+                conn.execute(
+                    text("UPDATE target_exclusion_audits SET actor_reference = 'evil' WHERE id = :id"),
+                    {"id": audit_hex},
+                )
+            with conn.begin_nested(), pytest.raises(DatabaseError, match="append-only; DELETE is prohibited"):
+                conn.execute(
+                    text("DELETE FROM target_exclusion_audits WHERE id = :id"),
+                    {"id": audit_hex},
+                )
+
+
+def test_expiry_elapsed_during_unsettled_lease_remains_excluded_until_safe_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #34 review fix: expires_at is earliest eligibility; expiry_elapsed=True != restored."""
+    client, _settings, _root_priv, clock = _build_env(tmp_path, monkeypatch, db_name="expiry_unsafe.db")
+    with client:
+        dev_id, secret = _enroll_device(client, clock)
+        seeded = _seed_targets(
+            client,
+            dev_id,
+            [
+                {"target_key": "media.exe", "display_name": "Media", "enabled": True, "force_terminate": False},
+                {"target_key": "game.exe", "display_name": "Game", "enabled": True, "force_terminate": False},
+            ],
+        )
+        media_id = next(t["id"] for t in seeded["targets"] if t["target_key"] == "media.exe")
+        v1_hash = seeded["target_hash"]
+
+        created = client.post(
+            f"/api/v1/devices/{dev_id}/target-exclusions",
+            headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+            json={"target_id": media_id},
+        )
+        assert created.status_code == 201
+        excl_id = created.json()["exclusion"]["id"]
+        v2_hash = created.json()["target_hash"]
+
+        # Advance to 1790s and start a session + issue a 30s lease (covers 1790s..1820s, crossing expires_at=1800s).
+        clock.advance(1790)
+        _seed_wallet_and_active_session(client, dev_id, clock, credits_seconds=300)
+        lease1 = _agent_request(
+            client,
+            method="POST",
+            path="/api/v1/agent/leases/renew",
+            device_id=dev_id,
+            secret=secret,
+            clock=clock,
+            json_body={},
+            idempotency_key=str(uuid4()),
+        ).json()["next_lease"]
+        assert lease1["target_snapshot_hash"] == v2_hash
+
+        # Advance 15s -> now past expires_at (1805s > 1800s), yet lease1 is still unsettled!
+        clock.advance(15)
+        owner_view = client.get(
+            f"/api/v1/devices/{dev_id}/target-exclusions", headers=BROWSER_GET_HEADERS
+        ).json()["exclusions"][0]
+        assert owner_view["status"] == "active"
+        assert owner_view["expiry_elapsed"] is True
+        assert owner_view["remaining_seconds"] == 0
+        assert owner_view["effectively_excluded"] is True  # STILL excluded until safe boundary!
+
+        agent_state = _agent_request(
+            client, method="GET", path="/api/v1/agent/state", device_id=dev_id, secret=secret, clock=clock
+        ).json()
+        assert agent_state["targets"]["effective_target_keys"] == ["game.exe"]
+        assert agent_state["targets"]["target_hash"] == v2_hash
+        assert agent_state["target_exclusions"][0]["expiry_elapsed"] is True
+        assert agent_state["target_exclusions"][0]["effectively_excluded"] is True
+
+        # Requesting restore during elapsed-but-unsafe boundary queues pending_restoration (reason='expired').
+        rest = client.post(
+            f"/api/v1/devices/{dev_id}/target-exclusions/{excl_id}/restore",
+            headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+            json={},
+        )
+        assert rest.status_code == 202
+        rb = rest.json()["exclusion"]
+        assert rb["status"] == "pending_restoration"
+        assert rb["restoration_reason"] == "expired"
+        assert rb["expiry_elapsed"] is True
+        assert rb["effectively_excluded"] is True
+
+        # Settle lease1 via report -> safe boundary completes restoration and updates snapshot!
+        clock.advance(15)
+        rep = _agent_request(
+            client,
+            method="POST",
+            path=f"/api/v1/agent/leases/{lease1['lease_id']}/report",
+            device_id=dev_id,
+            secret=secret,
+            clock=clock,
+            json_body={
+                "entertainment_session_id": lease1["entertainment_session_id"],
+                "sequence_number": lease1["sequence_number"],
+                "entitlement_type": "wallet",
+                "reported_active_seconds": 30,
+            },
+            idempotency_key=str(uuid4()),
+        )
+        assert rep.status_code == 200, rep.text
+
+        after = client.get(f"/api/v1/devices/{dev_id}/target-exclusions", headers=BROWSER_GET_HEADERS).json()
+        assert after["target_version"] == 3
+        assert after["target_hash"] == v1_hash
+        assert after["exclusions"][0]["status"] == "expired"
+        assert after["exclusions"][0]["effectively_excluded"] is False
+
+        # Lease1 stayed completely immutable with v2_hash.
+        with client.app.state.db_session_factory() as s:  # type: ignore[attr-defined]
+            l1 = s.get(EntertainmentSessionLease, UUID(lease1["lease_id"]))
+            assert l1 is not None and l1.target_snapshot_hash == v2_hash
+
+
+def test_target_put_during_active_session_preserves_signed_lease_and_snapshot_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Prove frozen Stage 3.3 immediate PUT /targets preserves issued leases, snapshots, and commands."""
+    client, _settings, _root_priv, clock = _build_env(tmp_path, monkeypatch, db_name="put_active.db")
+    with client:
+        dev_id, secret = _enroll_device(client, clock)
+        seeded = _seed_targets(
+            client,
+            dev_id,
+            [
+                {"target_key": "keep.exe", "display_name": "Keep", "enabled": True, "force_terminate": False},
+                {"target_key": "rm.exe", "display_name": "Remove", "enabled": True, "force_terminate": False},
+            ],
+        )
+        rm_id = next(t["id"] for t in seeded["targets"] if t["target_key"] == "rm.exe")
+        keep_id = next(t["id"] for t in seeded["targets"] if t["target_key"] == "keep.exe")
+
+        # Exclude keep.exe (active) so v2 has [rm.exe].
+        ex_keep = client.post(
+            f"/api/v1/devices/{dev_id}/target-exclusions",
+            headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+            json={"target_id": keep_id},
+        )
+        assert ex_keep.status_code == 201
+        v2_hash = ex_keep.json()["target_hash"]
+
+        session_id = _seed_wallet_and_active_session(client, dev_id, clock, credits_seconds=300)
+        lease1 = _agent_request(
+            client,
+            method="POST",
+            path="/api/v1/agent/leases/renew",
+            device_id=dev_id,
+            secret=secret,
+            clock=clock,
+            json_body={},
+            idempotency_key=str(uuid4()),
+        ).json()["next_lease"]
+        lease1_snap_id = lease1["target_snapshot_id"]
+        assert lease1["target_snapshot_hash"] == v2_hash
+
+        # Queue a pending exclusion on rm.exe while lease1 is unsettled.
+        pend_rm = client.post(
+            f"/api/v1/devices/{dev_id}/target-exclusions",
+            headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+            json={"target_id": rm_id},
+        )
+        assert pend_rm.status_code == 202
+
+        # Create an unresolved Pause command too.
+        pause_res = client.post(
+            f"/api/v1/entertainment-sessions/{session_id}/pause",
+            headers={**BROWSER_MUT_HEADERS, "Idempotency-Key": str(uuid4())},
+        )
+        assert pause_res.status_code == 202
+        cmd_id = pause_res.json()["command_id"]
+
+        # Owner calls PUT /targets immediately during active lease + unresolved command:
+        # keeps keep.exe (still excluded!), removes rm.exe (cancels pending exclusion), adds new.exe.
+        put_res = client.put(
+            f"/api/v1/devices/{dev_id}/targets",
+            headers=BROWSER_MUT_HEADERS,
+            json={
+                "targets": [
+                    {"target_key": "keep.exe", "display_name": "Keep", "enabled": True, "force_terminate": False},
+                    {"target_key": "new.exe", "display_name": "New", "enabled": True, "force_terminate": False},
+                ]
+            },
+        )
+        assert put_res.status_code == 200
+        _, expected_v3_hash = target_service.compute_canonical_target_snapshot(
+            [TargetInputSpec("new.exe", "New", True, False)]
+        )
+        assert put_res.json()["target_version"] == 3
+        assert put_res.json()["target_hash"] == expected_v3_hash
+
+        # Existing signed lease, snapshot row, command, and session remain strictly unchanged!
+        with client.app.state.db_session_factory() as s:  # type: ignore[attr-defined]
+            l1_row = s.get(EntertainmentSessionLease, UUID(lease1["lease_id"]))
+            assert l1_row is not None
+            assert str(l1_row.target_snapshot_id) == lease1_snap_id
+            assert l1_row.target_snapshot_hash == v2_hash
+            snap_v2 = s.get(EnforcementTargetSnapshot, UUID(lease1_snap_id))
+            assert snap_v2 is not None and snap_v2.hash == v2_hash
+            cmd_row = s.get(SessionCommand, UUID(cmd_id))
+            assert cmd_row is not None and cmd_row.status == "pending"
+            ex_rm_row = s.get(TargetTemporaryExclusion, UUID(pend_rm.json()["exclusion"]["id"]))
+            assert ex_rm_row is not None and ex_rm_row.status == "cancelled"
+            assert ex_rm_row.end_reason == "target_removed"
+
+        # Agent state clearly differentiates current_lease's immutable hash from latest targets hash.
+        st = _agent_request(
+            client, method="GET", path="/api/v1/agent/state", device_id=dev_id, secret=secret, clock=clock
+        ).json()
+        assert st["current_lease"]["target_snapshot_hash"] == v2_hash
+        assert st["targets"]["target_hash"] == expected_v3_hash
+        assert st["targets"]["effective_target_keys"] == ["new.exe"]

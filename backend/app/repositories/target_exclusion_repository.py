@@ -129,13 +129,19 @@ def list_audits_for_exclusion(
     return list(session.execute(stmt).scalars().all())
 
 
-def get_first_audit_by_idempotency_key(
-    session: Session, idempotency_key: str
+def get_first_audit_by_operation_and_idempotency_key(
+    session: Session,
+    *,
+    operation: str,
+    idempotency_key: str,
 ) -> TargetExclusionAudit | None:
-    """Lookup an audit event by idempotency_key for post-cache-expiry replay/conflict checks."""
+    """Lookup an audit event scoped to (operation, idempotency_key) for post-cache-expiry checks."""
     stmt = (
         select(TargetExclusionAudit)
-        .where(TargetExclusionAudit.idempotency_key == idempotency_key)
+        .where(
+            TargetExclusionAudit.operation == operation,
+            TargetExclusionAudit.idempotency_key == idempotency_key,
+        )
         .order_by(TargetExclusionAudit.occurred_at.asc(), TargetExclusionAudit.id.asc())
         .limit(1)
     )

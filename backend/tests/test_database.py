@@ -160,7 +160,7 @@ class TestDatabaseInfrastructureAndMigrations:
             "ix_target_exclusions_device_target",
             "ix_target_exclusion_audits_exclusion_occurred",
             "ix_target_exclusion_audits_device_occurred",
-            "ix_target_exclusion_audits_idempotency",
+            "ix_target_exclusion_audits_op_idempotency",
             "uq_session_commands_single_unresolved",
             "ix_session_commands_device_status",
             "ix_session_command_events_command_occurred",

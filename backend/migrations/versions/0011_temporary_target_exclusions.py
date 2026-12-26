@@ -162,6 +162,7 @@ def upgrade() -> None:
         sa.Column("previous_status", sa.String(24), nullable=True),
         sa.Column("new_status", sa.String(24), nullable=False),
         sa.Column("actor_reference", sa.String(120), nullable=False),
+        sa.Column("operation", sa.String(64), nullable=True),
         sa.Column("idempotency_key", sa.String(64), nullable=True),
         sa.Column("request_hash", sa.String(64), nullable=True),
         sa.Column("details", sa.JSON(), nullable=True),
@@ -196,11 +197,12 @@ def upgrade() -> None:
             name="ck_target_exclusion_audits_target_display_name",
         ),
         sa.CheckConstraint(
-            "(idempotency_key IS NULL AND request_hash IS NULL) OR "
-            "(idempotency_key IS NOT NULL AND length(trim(idempotency_key)) BETWEEN 1 AND 64 "
+            "(operation IS NULL AND idempotency_key IS NULL AND request_hash IS NULL) OR "
+            "(operation IS NOT NULL AND operation IN ('target_exclusion_create', 'target_exclusion_restore') "
+            "AND idempotency_key IS NOT NULL AND length(trim(idempotency_key)) BETWEEN 1 AND 64 "
             "AND request_hash IS NOT NULL AND length(request_hash) = 64 "
             "AND request_hash NOT GLOB '*[^0-9a-f]*')",
-            name="ck_target_exclusion_audits_idempotency_pair",
+            name="ck_target_exclusion_audits_idempotency_tuple",
         ),
     )
     op.create_index(
@@ -214,9 +216,28 @@ def upgrade() -> None:
         ["device_id", "occurred_at"],
     )
     op.create_index(
-        "ix_target_exclusion_audits_idempotency",
+        "ix_target_exclusion_audits_op_idempotency",
         "target_exclusion_audits",
-        ["idempotency_key"],
+        ["operation", "idempotency_key"],
+    )
+    # Enforce database-level append-only immutability on target_exclusion_audits.
+    op.execute(
+        sa.text(
+            "CREATE TRIGGER trg_target_exclusion_audits_no_update "
+            "BEFORE UPDATE ON target_exclusion_audits "
+            "BEGIN "
+            "SELECT RAISE(ABORT, 'target_exclusion_audits is append-only; UPDATE is prohibited'); "
+            "END"
+        )
+    )
+    op.execute(
+        sa.text(
+            "CREATE TRIGGER trg_target_exclusion_audits_no_delete "
+            "BEFORE DELETE ON target_exclusion_audits "
+            "BEGIN "
+            "SELECT RAISE(ABORT, 'target_exclusion_audits is append-only; DELETE is prohibited'); "
+            "END"
+        )
     )
 
 
@@ -224,7 +245,9 @@ def downgrade() -> None:
     if context.is_offline_mode():
         raise RuntimeError("Migration 0011 is online-only and cannot run in Alembic offline mode.")
     _preflight_downgrade(op.get_bind())
-    op.drop_index("ix_target_exclusion_audits_idempotency", table_name="target_exclusion_audits")
+    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_target_exclusion_audits_no_update"))
+    op.execute(sa.text("DROP TRIGGER IF EXISTS trg_target_exclusion_audits_no_delete"))
+    op.drop_index("ix_target_exclusion_audits_op_idempotency", table_name="target_exclusion_audits")
     op.drop_index("ix_target_exclusion_audits_device_occurred", table_name="target_exclusion_audits")
     op.drop_index("ix_target_exclusion_audits_exclusion_occurred", table_name="target_exclusion_audits")
     op.drop_table("target_exclusion_audits")

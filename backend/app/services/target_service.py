@@ -7,7 +7,15 @@ Invariants:
 - Unchanged-current-hash PUT is a strict zero-write no-op (version unchanged, no snapshot row).
 - Changed PUT increments enforcement_devices.target_version, updates target_hash, and appends
   an immutable enforcement_target_snapshots row inside BEGIN IMMEDIATE.
-- Reverting to an older hash is permitted and creates a NEW version and snapshot row.
+- Reverting to an older hash at a new version is permitted and creates a NEW version and snapshot row.
+- Stage 3.3 contract note: PUT /api/v1/devices/{device_id}/targets applies target
+  configuration updates immediately even when an entertainment session has an unsettled
+  lease or unresolved command, without mutating any already-issued signed lease or
+  historical snapshot (each signed lease embeds its own immutable target_snapshot_id and
+  target_snapshot_hash). Temporary app exclusions (Stage 3.4 PR E) are separately
+  safe-boundary gated per Stage 3.4 architecture §8.2; when PUT removes or disables a
+  target with a non-terminal exclusion, that exclusion is cancelled with an audit row
+  so no orphaned exclusion can reference a removed/disabled target.
 """
 
 from __future__ import annotations

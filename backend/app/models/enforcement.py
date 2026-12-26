@@ -402,8 +402,11 @@ class TargetTemporaryExclusion(Base):
 class TargetExclusionAudit(Base):
     """Append-only audit trail for temporary target exclusion lifecycle transitions (Stage 3.4 PR E).
 
-    idempotency_key uses a non-unique index paired with request_hash so post-7-day cache
-    pruning can replay or conflict cleanly instead of triggering permanent unique errors.
+    Immutability is enforced both in repository/service code and at the SQLite level via
+    BEFORE UPDATE / BEFORE DELETE triggers created in Migration 0011.
+    Durable idempotency uses (operation, idempotency_key) with a non-unique index paired
+    with request_hash so post-7-day cache pruning replays only matching operation/key/
+    fingerprint/resource requests and conflicts cleanly instead of raising unique errors.
     """
 
     __tablename__ = "target_exclusion_audits"
@@ -429,15 +432,16 @@ class TargetExclusionAudit(Base):
             name="ck_target_exclusion_audits_target_display_name",
         ),
         CheckConstraint(
-            "(idempotency_key IS NULL AND request_hash IS NULL) OR "
-            "(idempotency_key IS NOT NULL AND length(trim(idempotency_key)) BETWEEN 1 AND 64 "
+            "(operation IS NULL AND idempotency_key IS NULL AND request_hash IS NULL) OR "
+            "(operation IS NOT NULL AND operation IN ('target_exclusion_create', 'target_exclusion_restore') "
+            "AND idempotency_key IS NOT NULL AND length(trim(idempotency_key)) BETWEEN 1 AND 64 "
             "AND request_hash IS NOT NULL AND length(request_hash) = 64 "
             "AND request_hash NOT GLOB '*[^0-9a-f]*')",
-            name="ck_target_exclusion_audits_idempotency_pair",
+            name="ck_target_exclusion_audits_idempotency_tuple",
         ),
         Index("ix_target_exclusion_audits_exclusion_occurred", "exclusion_id", "occurred_at"),
         Index("ix_target_exclusion_audits_device_occurred", "device_id", "occurred_at"),
-        Index("ix_target_exclusion_audits_idempotency", "idempotency_key"),
+        Index("ix_target_exclusion_audits_op_idempotency", "operation", "idempotency_key"),
     )
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
     exclusion_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("target_temporary_exclusions.id"), nullable=False)
@@ -449,6 +453,7 @@ class TargetExclusionAudit(Base):
     previous_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
     new_status: Mapped[str] = mapped_column(String(24), nullable=False)
     actor_reference: Mapped[str] = mapped_column(String(120), nullable=False)
+    operation: Mapped[str | None] = mapped_column(String(64), nullable=True)
     idempotency_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
     request_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     details: Mapped[dict | list | None] = mapped_column(JSON, nullable=True)

@@ -10,7 +10,7 @@ from alembic import command
 from alembic.config import Config
 import pytest
 from sqlalchemy import inspect, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DatabaseError, IntegrityError
 
 from app.database.session import build_engine
 
@@ -90,8 +90,15 @@ def test_0011_upgrade_creates_tables_indexes_and_preserves_0010_data(
             "ix_target_exclusions_device_target",
             "ix_target_exclusion_audits_exclusion_occurred",
             "ix_target_exclusion_audits_device_occurred",
-            "ix_target_exclusion_audits_idempotency",
+            "ix_target_exclusion_audits_op_idempotency",
         }.issubset(indexes)
+        triggers = set(
+            conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'trigger'")).scalars().all()
+        )
+        assert {
+            "trg_target_exclusion_audits_no_update",
+            "trg_target_exclusion_audits_no_delete",
+        }.issubset(triggers)
         assert conn.exec_driver_sql("PRAGMA foreign_key_check").fetchall() == []
         assert conn.exec_driver_sql("PRAGMA journal_mode").scalar_one() == "wal"
         assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
@@ -124,18 +131,31 @@ def test_0011_check_constraints_partial_unique_and_target_deletion_survival(
             ),
             {"id": excl_id, "dev": dev_id, "tgt": target_id, "ts": TS, "exp": TS_LATER},
         )
-        # Valid audit with non-unique idempotency key
+        # Valid audit with operation-scoped non-unique idempotency tuple
+        audit_id = uuid4().hex
         conn.execute(
             text(
                 "INSERT INTO target_exclusion_audits "
                 "(id, exclusion_id, device_id, target_id, target_key, target_display_name, "
-                "event_type, previous_status, new_status, actor_reference, idempotency_key, "
+                "event_type, previous_status, new_status, actor_reference, operation, idempotency_key, "
                 "request_hash, occurred_at) "
                 "VALUES (:id, :excl, :dev, :tgt, 'vlc.exe', 'VLC', 'activated', NULL, 'active', "
-                "'owner', 'idem-1', :hash, :ts)"
+                "'owner', 'target_exclusion_create', 'idem-1', :hash, :ts)"
             ),
-            {"id": uuid4().hex, "excl": excl_id, "dev": dev_id, "tgt": target_id, "hash": "b" * 64, "ts": TS},
+            {"id": audit_id, "excl": excl_id, "dev": dev_id, "tgt": target_id, "hash": "b" * 64, "ts": TS},
         )
+
+        # Database-level append-only triggers reject UPDATE and DELETE on audit rows.
+        with conn.begin_nested(), pytest.raises(DatabaseError, match="append-only; UPDATE is prohibited"):
+            conn.execute(
+                text("UPDATE target_exclusion_audits SET actor_reference = 'tampered' WHERE id = :id"),
+                {"id": audit_id},
+            )
+        with conn.begin_nested(), pytest.raises(DatabaseError, match="append-only; DELETE is prohibited"):
+            conn.execute(
+                text("DELETE FROM target_exclusion_audits WHERE id = :id"),
+                {"id": audit_id},
+            )
 
         # Second non-terminal exclusion for same (device, target) blocked.
         with conn.begin_nested(), pytest.raises(IntegrityError):
@@ -185,18 +205,30 @@ def test_0011_check_constraints_partial_unique_and_target_deletion_survival(
                 {"id": uuid4().hex, "dev": dev_id, "tgt": uuid4().hex, "ts": TS, "exp": TS_LATER},
             )
 
-        # Invalid request_hash pair on audit blocked.
+        # Invalid idempotency tuple (missing operation / hash) blocked.
         with conn.begin_nested(), pytest.raises(IntegrityError):
             conn.execute(
                 text(
                     "INSERT INTO target_exclusion_audits "
                     "(id, exclusion_id, device_id, target_id, target_key, target_display_name, "
-                    "event_type, previous_status, new_status, actor_reference, idempotency_key, "
+                    "event_type, previous_status, new_status, actor_reference, operation, idempotency_key, "
                     "request_hash, occurred_at) "
                     "VALUES (:id, :excl, :dev, :tgt, 'vlc.exe', 'VLC', 'expired', 'active', 'expired', "
-                    "'system', 'idem-no-hash', NULL, :ts)"
+                    "'system', NULL, 'idem-no-op', :hash, :ts)"
                 ),
-                {"id": uuid4().hex, "excl": excl_id, "dev": dev_id, "tgt": target_id, "ts": TS},
+                {"id": uuid4().hex, "excl": excl_id, "dev": dev_id, "tgt": target_id, "hash": "c" * 64, "ts": TS},
+            )
+        with conn.begin_nested(), pytest.raises(IntegrityError):
+            conn.execute(
+                text(
+                    "INSERT INTO target_exclusion_audits "
+                    "(id, exclusion_id, device_id, target_id, target_key, target_display_name, "
+                    "event_type, previous_status, new_status, actor_reference, operation, idempotency_key, "
+                    "request_hash, occurred_at) "
+                    "VALUES (:id, :excl, :dev, :tgt, 'vlc.exe', 'VLC', 'expired', 'active', 'expired', "
+                    "'system', 'unknown_op', 'idem-bad-op', :hash, :ts)"
+                ),
+                {"id": uuid4().hex, "excl": excl_id, "dev": dev_id, "tgt": target_id, "hash": "c" * 64, "ts": TS},
             )
 
         # Deleting the underlying target row preserves exclusion and audit history intact.
@@ -223,6 +255,11 @@ def test_0011_downgrade_reupgrade_and_refuses_history_loss(
     with engine.connect() as conn:
         assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == REV_0010
         assert conn.exec_driver_sql("PRAGMA foreign_key_check").fetchall() == []
+        remaining_triggers = set(
+            conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'trigger'")).scalars().all()
+        )
+        assert "trg_target_exclusion_audits_no_update" not in remaining_triggers
+        assert "trg_target_exclusion_audits_no_delete" not in remaining_triggers
     engine.dispose()
 
     command.upgrade(cfg, "head")
