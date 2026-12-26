@@ -11,6 +11,7 @@ from tymora_agent.application import TymoraAgentApp
 from tymora_agent.config import AgentConfig
 from tymora_agent.platform.windows_acl import protect_directory_current_user
 from tymora_agent.platform.windows_instance import AlreadyRunningError
+from tymora_agent.security.credential_store import CredentialStore
 from tymora_agent.storage import AgentDatabase
 
 
@@ -61,6 +62,13 @@ def main(argv: list[str] | None = None) -> int:
             protect_directory_current_user(cfg.log_dir)
         version = database.initialize()
         logger.info("event=local_db_initialized schema_version=%d", version)
+        leftover_backups = CredentialStore(cfg.data_dir, enforce_windows_acl=False).list_backup_files()
+        if leftover_backups:
+            logger.warning(
+                "event=credential_leftover_backup_detected count=%d backup_paths=%s",
+                len(leftover_backups),
+                ",".join(str(p) for p in leftover_backups),
+            )
 
     def _on_stop(logger) -> None:
         database.close()

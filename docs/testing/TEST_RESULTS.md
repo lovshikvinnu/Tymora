@@ -679,3 +679,76 @@
   - `python -m pip check` → `No broken requirements found.` (exit `0`).
   - `git diff --check` → clean (exit `0`).
 - **Limitations:** Only `ACCESS_ALLOWED_ACE_TYPE` (`0x00`) and `ACCESS_DENIED_ACE_TYPE` (`0x01`) are supported; any other ACE type fails closed with `AclProtectionError`. NTFS owner-only ACLs restrict other standard users and do not protect against the same interactive user account, local Administrators, or SYSTEM.
+
+## Run #30 — Milestone 3 Stage 3.4 Implementation Batch 02: Slices H + I (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-dpapi-auth-client-pair-hi` (based on merged `main` commit `decd08df02e3cd9b9b37c9525b7638c239cfba87938c14ca17515bea6e023ba1`, `PR #36`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v tests/test_slice_h_dpapi.py; Pop-Location
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -v backend/tests/test_agent_batch_02_compat.py
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Slice H (`windows_agent/tests/test_slice_h_dpapi.py`): **`6 passed in 0.76s`** (incl. real Win32 DPAPI round-trip, tamper rejection with preserved file, and real Win32 owner-only DACL verification).
+  - Full Windows agent suite (`windows_agent/`, Slices F + G + H + I): **`33 passed in 1.89s`** (exit `0`).
+  - Cross-implementation compatibility (`backend/tests/test_agent_batch_02_compat.py`): **`2 passed, 4 warnings in 3.22s`** (byte-for-byte ADR-018 HMAC canonicalization & signature match + real end-to-end enrollment, heartbeat, wrong-secret `401`, and revoked-device `403` against FastAPI backend).
+  - Full backend regression suite (`backend/tests`): **`577 passed, 1288 warnings in 196.77s`** (exit `0`; up from `575`, `+2` new compat tests; zero backend production files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+- **Dependencies:** Zero third-party runtime dependencies added (`windows_agent/requirements.txt` unchanged).
+
+## Run #31 — PR #37 Independent Review Corrections (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-dpapi-auth-client-pair-hi` (review corrections for `PR #37`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`): **`37 passed in 2.87s`** (exit `0`; up from `33`, `+4` new regression tests covering real Windows post-replace ACL failure rollback, unusable HTTP `201`/`5xx` ambiguous enrollment errors, `HeartbeatWorker.stop(timeout)` timeout reporting, and real TCP loopback timeout/redirect/response-size tests).
+  - Full backend regression suite (`backend/tests`): **`577 passed, 1288 warnings in 195.63s`** (exit `0`; zero backend files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+
+## Run #32 — PR #37 Rollback-Failure Backup Preservation Fix (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-dpapi-auth-client-pair-hi` (P1 rollback-failure blocker fix for `PR #37`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`): **`38 passed in 6.02s`** (exit `0`; up from `37`, `+1` new Windows-native double-fault test verifying that when both post-replace ACL verification and rollback `os.replace()` fail, `CredentialRollbackFailedError` is raised, the `.bak-*` file is preserved with exact original bytes, `inspect_metadata().leftover_backup_files` and `load_credential()` surface it, `python -m tymora_agent --once` logs `event=credential_leftover_backup_detected`, diagnostic logs contain zero secrets, and restoring the backup decrypts via real DPAPI).
+  - Full backend regression suite (`backend/tests`): **`577 passed, 1288 warnings in 388.52s (0:06:28)`** (exit `0`; zero backend files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+
+## Run #33 — PR #37 Final Credential Recovery Hardening (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-dpapi-auth-client-pair-hi` (fail-closed `load_credential()` hardening for `PR #37`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`): **`39 passed in 5.46s`** (exit `0`; up from `38`, `+1` new Windows-native test `test_windows_load_credential_fails_closed_when_any_backup_exists` covering normal replacement backup cleanup, normal load without backups, primary + single backup refusal, primary + multiple backups refusal, primary missing + backups refusal, no secret/raw-byte leakage in errors or logs, and recovery once backups are explicitly removed).
+  - Full backend regression suite (`backend/tests`): **`577 passed, 1288 warnings in 404.32s (0:06:44)`** (exit `0`; zero backend files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
