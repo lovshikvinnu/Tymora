@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-26  
 **Current Release Target:** Tymora v0.1 (`Unreleased`)  
-**Current Phase:** Milestones 1–2, Stage 0, Stage 3.1, Stage 3.2, Stage 3.3 architecture baseline, and Stage 3.3 PR A–G (`#21`–`#27`, latest `f91ec9f`) are merged. Stage 3.3 PR H (#28) was closed without merge and is not part of `main`. Stage 3.4 architecture is accepted (ADR-019) but implementation is not authorized; Stage 3.5 remains separately gated. No GitHub Actions CI is configured.
+**Current Phase:** Milestones 1–2, Stage 0, Stage 3.1, Stage 3.2, Stage 3.3 architecture baseline, and Stage 3.3 PR A–H (`#21`–`#28`, latest merge `948e5dd`) are merged. Stage 3.3 PR H (#28) merged as `948e5dd` and completed the T8 integration/release gate. Stage 3.4 architecture is accepted (ADR-019) but implementation is not authorized; Stage 3.5 remains separately gated. No GitHub Actions CI is configured.
 
 ---
 
