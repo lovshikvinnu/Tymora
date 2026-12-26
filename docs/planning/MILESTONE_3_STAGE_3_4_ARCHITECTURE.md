@@ -405,4 +405,4 @@ Engineering defaults adopted under the owner's delegated architecture authority:
 - Temporary exclusions use backend UTC expiry and immutable target snapshot/versioning.
 - No new background service, floating overlay, or agent-version display.
 
-These decisions freeze the Stage 3.4 architecture boundary. Implementation still requires a separate explicit owner authorization after architecture review.
+These decisions freeze the Stage 3.4 architecture boundary. Following PR #34's merge, the owner has authorized proceeding with Windows runtime implementation in batches of two slices, beginning with the source-tree/ADR preflight and first-pair scope recorded in the current engineering handoff. Stage 3.5 remains separately gated.

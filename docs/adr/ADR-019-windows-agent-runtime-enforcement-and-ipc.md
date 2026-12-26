@@ -93,4 +93,4 @@ The agent must remain independent of the foreground UI without becoming a privil
 - Target changes may remain pending until a safe lease/session boundary.
 - The five-device cap and device-management UI require backend API/database extensions; the dashboard remains a later stage.
 - Cross-device simultaneous sessions and remote Hub deployment remain deferred until their backend/security contracts are separately approved.
-- Stage 3.4 implementation requires a separate explicit owner authorization after review of the architecture and implementation plan.
+- Following PR #34's merge, the owner authorized the Windows runtime work to proceed in batches of two slices. The current engineering handoff records the implementation sequence and preflight; Stage 3.5 remains separately gated.

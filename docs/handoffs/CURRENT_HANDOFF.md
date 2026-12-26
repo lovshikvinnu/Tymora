@@ -1,10 +1,11 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-26  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Implementation (PR A, PR B, PR C, and PR D merged; PR E implemented and open for review: auditable temporary app exclusions)**
-**Latest Merged `main` Commit:** `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b` (`PR #33` backend-synchronized enforcement preferences).
-**Active Implementation Branch:** `feat/m3-stage-3-4-temporary-app-exclusions` (created from `main` at `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`). Current slice: PR E — `GET`/`POST /api/v1/devices/{device_id}/target-exclusions`, `POST /api/v1/devices/{device_id}/target-exclusions/{exclusion_id}/restore`, read-only exclusion exposure in `GET /api/v1/agent/state`, safe-boundary snapshot integration, `TargetTemporaryExclusion`/`TargetExclusionAudit`, and online-only Migration `0011_temporary_target_exclusions` (open for independent review, not merged).
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–H (`PRs #21`–`#28`) are merged into `main`. PR H (#28) is merged as `948e5dd` and is part of `main`. Stage 3.4 architecture is accepted in ADR-019 and PR #29 is merged as `70bc581`. The owner explicitly authorized Stage 3.4 implementation on 2026-12-26. PR A (PR #30) is merged as `e016e4d`; PR B (PR #31) is merged as `a7627d1`; PR C (PR #32) is merged as `bfcd979`; PR D (PR #33) is merged as `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`. PR E is implemented and open for independent review (not merged). Windows runtime, Stage 3.5 (Dashboard), and all subsequent slices remain separately gated.** No GitHub Actions CI is configured; all reported tests ran locally.
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4: backend support PRs A–E merged; Windows enforcement runtime is the next workstream.**
+**Latest Merged `main` Commit:** `b0252d351c07370b4a1301fe1984f762ce7e56f4381fbd247d77a4d284f8986c` (PR #34 — auditable temporary app exclusions; Migration `0011_temporary_target_exclusions`).
+**Active Work Branch:** `docs/m3-stage-3-4-post-pr34-reconciliation` (documentation-only reconciliation; not an implementation branch). No Windows runtime implementation branch is active yet.
+**Next Workstream:** Complete repository source-tree and normative ADR audit, then prepare the first two implementation slices for scope review. Stage 3.5 remains separately gated.
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and Stage 3.3 PR A–H (`PRs #21`–`#28`) are merged. Stage 3.4 architecture PR #29 and backend support PRs A–E (#30–#34) are merged; PR #34 is `b0252d3` and includes Migration `0011_temporary_target_exclusions`. The next workstream is the Windows runtime, to be prepared in pairs of two slices after source-tree/ADR preflight. Stage 3.5 dashboard remains separately gated. No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
@@ -27,7 +28,7 @@
 
 ---
 
-## 2. Stage 3.4 PR E Verification Snapshot (`2026-12-26`, Local)
+## 2. Stage 3.4 PR E Verification Snapshot (`2026-12-26`, Local; merged in PR #34)
 
 - **Endpoints & contracts:**
   - Owner read: `GET /api/v1/devices/{device_id}/target-exclusions` (strict browser-only, `Cache-Control: no-store`, `Pragma: no-cache`, strictly read-only — never mutates DB state).
@@ -56,7 +57,7 @@
   - Full backend `pytest -q` → **`559 passed, 1234 warnings in 179.27s`** (exit `0`; up from `550`, `+9` new tests).
   - Temporary-DB Alembic lifecycle `upgrade head -> check -> downgrade -1 -> upgrade head -> check` exited `0` (`No new upgrade operations detected.`, `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `fk_check=[]`, `table_count=32` incl. `alembic_version`, `rev=0010_enforcement_preferences`, `prefs_rows=1`, `ALEMBIC_LIFECYCLE_OK`).
   - `python -m pip check` → `No broken requirements found.` (exit `0`).
-- **Known limitations:** Python 3.12 sqlite3 default datetime adapter deprecation warnings increased due to passing an aware `datetime` to raw `bind.execute(...)` in Migration `0010`. PR E (temporary app exclusions) remains separately gated.
+- **Known limitations:** Python 3.12 sqlite3 default datetime adapter deprecation warnings increased due to passing an aware `datetime` to raw `bind.execute(...)` in Migration `0010`. PR E (temporary app exclusions) has since merged as PR #34; this is the pre-merge verification snapshot.
 
 ### Completed PR C Verification Snapshot (`2026-12-26`, Local)
 
@@ -135,16 +136,16 @@
 
 ---
 
-## 3. Current slice under review — PR E: Temporary App Exclusions (open, unmerged)
+## 3. Latest completed slice — PR E: Auditable Temporary App Exclusions (merged)
 
-PR D (`PR #33`, merge commit `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`, Migration `0010_enforcement_preferences`) is **merged** into `main`.
-
-PR E (branch `feat/m3-stage-3-4-temporary-app-exclusions`, baseline `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`) is **implemented and open for independent review (not merged)**. No further implementation is authorized while PR E remains unmerged.
+PR E was merged as **PR #34** at `b0252d351c07370b4a1301fe1984f762ce7e56f4381fbd247d77a4d284f8986c`.
 
 - Fixed 1,800-second (30-minute) per-device temporary target exclusions preserving `EnforcementTarget.enabled = True`.
 - Safe-boundary reconciliation hooks inside `BEGIN IMMEDIATE` in `lease_service.renew_lease`, `lease_service.report_lease`, and `command_service.complete_command`; signed leases and historical snapshots are immutable; read-only GETs never mutate DB state.
 - Migration: online-only `0011_temporary_target_exclusions` revising `0010_enforcement_preferences` (Migrations `0007`–`0010` unchanged).
-- **Next stage (separately gated, NOT authorized yet):** Windows enforcement agent runtime, Stage 3.5 dashboard, and subsequent slices.
+- Pre-merge local verification: 40 focused tests and 575 full backend tests passed; temporary-DB Alembic lifecycle and `pip check` passed. No GitHub Actions CI is configured.
+
+**Next workstream:** Windows enforcement runtime. Complete the source-tree and normative ADR preflight, then prepare and review two implementation slices together. Stage 3.5 dashboard remains separately gated.
 
 ## 4. Architectural Boundaries Now Active in Code
 
@@ -162,8 +163,7 @@ PR E (branch `feat/m3-stage-3-4-temporary-app-exclusions`, baseline `53e1a8a4a01
 
 1. **Completed:** Stage 3.2 T6 closeout (`PR #19`), Stage 3.3 architecture baseline (`PR #20`), and Stage 3.3 PR A–H (`PR #21`–`#28`, latest merge `948e5dd`).
 2. **Completed (PR H):** T8 — Integration and release gate merged as PR #28 (`948e5dd`), including four end-to-end cross-component tests and the release/security audit.
-3. **Current stage:** Stage 3.4 Windows desktop enforcement agent (`FEAT-103`, `ADR-013`) is in progress. Stage 3.5 Web dashboard UI (`FEAT-007`) remains separately gated.
-4. **Authorization:** Stage 3.4 implementation is authorized. PR A (#30 @ `e016e4d`), PR B (#31 @ `a7627d1`), PR C (#32 @ `bfcd979`), and PR D (#33 @ `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`) are merged. PR E (temporary app exclusions, Migration `0011_temporary_target_exclusions`) is implemented and open for independent review (not merged). Windows runtime, Stage 3.5, and production release remain separately gated.
+3. **Current stage:** Stage 3.4 backend support PRs A–E are merged. Windows enforcement runtime (`FEAT-103`, ADR-019) is the next workstream; Stage 3.5 dashboard (`FEAT-007`) remains separately gated.
+4. **Completed Stage 3.4 backend support:** PR A (#30), PR B (#31), PR C (#32), PR D (#33), and PR E (#34) are merged. PR #34 adds auditable temporary exclusions and Migration `0011_temporary_target_exclusions`.
 5. **Merged PR C contract (for reference):** 60-second heartbeat cadence; 120-second online threshold; server-owned `last_heartbeat_at`; HMAC + persistent nonce replay protection; privacy-minimal health state, pending report count, and active configured target IDs only (`last_seen_at` retains its all-authenticated-request meaning).
-6. **Current PR E status:** PR E is open for independent review (not merged). No further implementation is authorized while PR E remains unmerged; Windows runtime and Stage 3.5 stay separately gated.
 7. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.
