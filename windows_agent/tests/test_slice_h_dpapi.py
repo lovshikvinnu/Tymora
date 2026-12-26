@@ -19,6 +19,7 @@ from tymora_agent.security import (
     MAX_DPAPI_DATA_BYTES,
     CorruptCredentialError,
     CredentialPersistenceError,
+    CredentialRollbackFailedError,
     CredentialStore,
     CredentialStoreError,
     DeviceCredential,
@@ -297,3 +298,83 @@ def test_windows_post_replace_acl_failure_restores_previous_credential(
     # No lingering temp or backup files.
     assert list(agent_dir.glob(".cred-*.tmp")) == []
     assert list(agent_dir.glob("*.bak-*")) == []
+
+
+@pytest.mark.windows
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-native double-fault rollback-failure test")
+def test_windows_rollback_failure_preserves_backup_and_surfaces_recovery_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #37 P1 blocker fix: when post-replace ACL check AND rollback both fail, backup is preserved."""
+    import tymora_agent.security.credential_store as cs_mod
+    from tymora_agent.platform.windows_acl import AclProtectionError
+
+    agent_dir = tmp_path / "double_fault_agent"
+    cfg = AgentConfig.from_data_dir(agent_dir)
+    logger, _h = configure_logging(cfg)
+    try:
+        store = CredentialStore(agent_dir, enforce_windows_acl=True)
+        orig_id = str(uuid4())
+        orig_secret = os.urandom(32)
+        store.save_credential(device_id=orig_id, hmac_secret=orig_secret)
+        orig_bytes = store.path.read_bytes()
+
+        real_verify = cs_mod.verify_owner_only_acl
+        real_replace = cs_mod.os.replace
+
+        def _fail_dest_acl(path: Path, *, expected_sid: str, inspector=None) -> None:
+            if path == store.path:
+                raise AclProtectionError("simulated post-replace ACL failure")
+            real_verify(path, expected_sid=expected_sid, inspector=inspector)
+
+        def _fail_rollback_replace(src, dst) -> None:
+            if ".bak-" in str(src):
+                raise OSError("simulated rollback replace failure")
+            real_replace(src, dst)
+
+        monkeypatch.setattr(cs_mod, "verify_owner_only_acl", _fail_dest_acl)
+        monkeypatch.setattr(cs_mod.os, "replace", _fail_rollback_replace)
+
+        new_id = str(uuid4())
+        new_secret = os.urandom(32)
+        with pytest.raises(CredentialRollbackFailedError) as exc_info:
+            store.save_credential(device_id=new_id, hmac_secret=new_secret, display_name="Laptop")
+
+        preserved_backup = exc_info.value.backup_path
+        assert exc_info.value.device_id == new_id
+        assert exc_info.value.rollback_error_type == "OSError"
+        assert preserved_backup.exists()
+        assert preserved_backup.read_bytes() == orig_bytes
+        # Leftover backup MUST be surfaced (never silently ignored) by inspect_metadata().
+        assert preserved_backup in store.inspect_metadata().leftover_backup_files
+        assert list(agent_dir.glob(".cred-*.tmp")) == []
+
+        # Primary disappears while leftover backup exists -> load_credential() refuses to ignore it.
+        monkeypatch.setattr(cs_mod.os, "replace", real_replace)
+        store.path.unlink()
+        with pytest.raises(CorruptCredentialError, match="leftover recovery backup"):
+            store.load_credential()
+
+        # Startup entrypoint must also surface leftover recovery backup(s) rather than ignoring them.
+        from tymora_agent.__main__ import main as agent_main
+
+        rc = agent_main(["--once", "--data-dir", str(agent_dir)])
+        assert rc == 0
+
+        # Restoring the preserved backup succeeds and decrypts the original credential via real DPAPI!
+        real_replace(preserved_backup, store.path)
+        restored = store.load_credential()
+        assert restored.device_id == orig_id
+        assert restored.hmac_secret == orig_secret
+        assert store.inspect_metadata().leftover_backup_files == ()
+    finally:
+        close_logging(logger)
+
+    # Diagnostic log contains backup path and error type, zero secrets.
+    log_text = (cfg.log_dir / "agent.log").read_text(encoding="utf-8")
+    assert "event=credential_rollback_failed" in log_text
+    assert "event=credential_leftover_backup_detected" in log_text
+    assert str(preserved_backup) in log_text
+    assert "OSError" in log_text
+    assert orig_secret.hex() not in log_text
+    assert new_secret.hex() not in log_text

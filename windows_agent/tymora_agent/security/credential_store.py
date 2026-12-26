@@ -18,6 +18,7 @@ Never stores plaintext secrets in SQLite, config, env vars, CLI args, or logs.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -76,6 +77,27 @@ class CredentialPersistenceError(CredentialStoreError):
         self.display_name = display_name
 
 
+class CredentialRollbackFailedError(CredentialPersistenceError):
+    """Recovery-critical error raised when post-replacement failure AND backup rollback both fail.
+
+    The preserved backup file at ``backup_path`` is intentionally NOT deleted so the
+    previous valid credential remains recoverable.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        backup_path: Path,
+        rollback_error_type: str,
+        device_id: str | None = None,
+        display_name: str | None = None,
+    ) -> None:
+        super().__init__(message, device_id=device_id, display_name=display_name)
+        self.backup_path = backup_path
+        self.rollback_error_type = rollback_error_type
+
+
 class CredentialNotFoundError(CredentialStoreError):
     """Raised when loading a credential that has not been saved yet."""
 
@@ -120,6 +142,7 @@ class CredentialMetadata:
     file_size: int | None
     envelope_version: int | None
     protected_blob_size: int | None
+    leftover_backup_files: tuple[Path, ...] = ()
 
 
 def _validate_uuidv4(raw_id: str | UUID) -> UUID:
@@ -301,13 +324,23 @@ class CredentialStore:
                 backup_path = None
         except Exception as exc:
             # Roll back immediately if replacement occurred so the previous valid credential is preserved.
+            rollback_failed = False
+            rollback_error_type: str | None = None
+            backup_preserved_path: Path | None = None
             if replaced:
                 if backup_path is not None and backup_path.exists():
                     try:
                         os.replace(backup_path, self._path)
                         backup_path = None
-                    except OSError:
-                        pass
+                    except OSError as rb_exc:
+                        rollback_failed = True
+                        rollback_error_type = type(rb_exc).__name__
+                        backup_preserved_path = backup_path
+                        logging.getLogger("tymora_agent").error(
+                            "event=credential_rollback_failed backup_path=%s error_type=%s",
+                            backup_path,
+                            rollback_error_type,
+                        )
                 elif self._path.exists():
                     try:
                         self._path.unlink()
@@ -318,11 +351,21 @@ class CredentialStore:
                     tmp_path.unlink()
                 except OSError:
                     pass
-            if backup_path is not None and backup_path.exists():
+            # Never delete the backup file when rollback failed — it is the only remaining recovery copy!
+            if not rollback_failed and backup_path is not None and backup_path.exists():
                 try:
                     backup_path.unlink()
                 except OSError:
                     pass
+            if rollback_failed and backup_preserved_path is not None and rollback_error_type is not None:
+                raise CredentialRollbackFailedError(
+                    f"Credential replacement failed ({type(exc).__name__}) AND rollback failed "
+                    f"({rollback_error_type}); previous credential backup preserved at {backup_preserved_path}.",
+                    backup_path=backup_preserved_path,
+                    rollback_error_type=rollback_error_type,
+                    device_id=cred.device_id,
+                    display_name=display_name,
+                ) from exc
             raise CredentialPersistenceError(
                 f"Failed to atomically persist device credential: {type(exc).__name__}.",
                 device_id=cred.device_id,
@@ -335,13 +378,32 @@ class CredentialStore:
             file_size=len(envelope),
             envelope_version=ENVELOPE_VERSION,
             protected_blob_size=len(dpapi_blob),
+            leftover_backup_files=self.list_backup_files(),
         )
+
+    def list_backup_files(self) -> tuple[Path, ...]:
+        """Return any leftover ``.<filename>.bak-*`` recovery files for explicit recovery inspection."""
+        if not self._data_dir.exists():
+            return ()
+        pattern = f".{self._path.name}.bak-*"
+        return tuple(sorted(p for p in self._data_dir.glob(pattern) if p.is_file()))
 
     def load_credential(self) -> DeviceCredential:
         """Load, validate, and DPAPI-unprotect the persisted device credential."""
+        backups = self.list_backup_files()
         if not self._path.exists():
+            if backups:
+                raise CorruptCredentialError(
+                    f"Primary credential file is missing but leftover recovery backup(s) exist: "
+                    f"{', '.join(str(p) for p in backups)}. Refusing to ignore recovery copy."
+                )
             raise CredentialNotFoundError(
                 f"Device credential file does not exist: {self._path}"
+            )
+        if backups:
+            logging.getLogger("tymora_agent").warning(
+                "event=credential_leftover_backup_detected count=%d",
+                len(backups),
             )
         max_file_size = _HEADER_STRUCT.size + MAX_DPAPI_DATA_BYTES
         size = self._path.stat().st_size
@@ -360,7 +422,8 @@ class CredentialStore:
         return _decode_payload(plaintext)
 
     def inspect_metadata(self) -> CredentialMetadata:
-        """Inspect non-secret envelope metadata without invoking DPAPI unprotect."""
+        """Inspect non-secret envelope metadata and leftover backup files without invoking DPAPI."""
+        backups = self.list_backup_files()
         if not self._path.exists():
             return CredentialMetadata(
                 path=self._path,
@@ -368,6 +431,7 @@ class CredentialStore:
                 file_size=None,
                 envelope_version=None,
                 protected_blob_size=None,
+                leftover_backup_files=backups,
             )
         max_file_size = _HEADER_STRUCT.size + MAX_DPAPI_DATA_BYTES
         size = self._path.stat().st_size
@@ -383,6 +447,7 @@ class CredentialStore:
             file_size=size,
             envelope_version=version,
             protected_blob_size=len(dpapi_blob),
+            leftover_backup_files=backups,
         )
 
     def delete_credential(self, *, authorized_by_owner: bool = False) -> bool:
