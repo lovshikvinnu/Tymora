@@ -829,3 +829,121 @@
   - Full backend regression suite (`backend/tests`): **`579 passed, 1291 warnings in 359.14s (0:05:59)`** (exit `0`; zero backend files modified).
   - `python -m pip check` → `No broken requirements found.` (exit `0`).
   - `git diff --check` → clean (exit `0`).
+
+## Run #38 — Milestone 3 Stage 3.4 Implementation Batch 05: Slices N + O (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-clock-accounting-pair-no` (based on merged `main` commit `48832d74894de023a0810b509210cf1c5df43fafa33c0c74bca0c0c2f762e0cb`, `PR #39`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -v backend/tests/test_agent_batch_05_compat.py
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`, Slices F–O): **`71 passed in 8.97s`** (exit `0`; up from `62`, `+3` Slice N clock/outbox tests + `+6` Slice O preference/cutoff/Win32-adapter tests).
+  - Cross-implementation compatibility (`backend/tests/test_agent_batch_05_compat.py`): **`1 passed, 4 warnings in 9.72s`** (exit `0`; real FastAPI enrollment, synchronized enforcement preferences, Ed25519/JCS signed lease, shared clock, immutable `report_outbox` persistence, real delivery to `POST /api/v1/agent/leases/{lease_id}/report`, and exact idempotent replay with `available_balance_seconds=588` = `600 - 12`, zero debt).
+  - Full backend regression suite (`backend/tests`): **`580 passed, 1294 warnings in 356.56s (0:05:56)`** (exit `0`; up from `579`, `+1` new compat test; zero backend production files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+- **Migrations / Dependencies:** Zero backend migrations, zero local agent SQLite migrations (`agent.db` remains v1), zero new runtime dependencies (`cryptography==51.0.1`).
+
+## Run #39 — PR #40 Independent Review Corrections (Batch 05: Slices N + O) (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-clock-accounting-pair-no` (review fixes for `PR #40`, addressing all 5 findings in comment `#8096692421`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -v backend/tests/test_agent_batch_05_compat.py
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  Select-String -Path windows_agent\tymora_agent\**\*.py -Pattern "json\.loads"
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`, Slices F–O): **`77 passed in 7.91s`** (exit `0`; up from `71`, `+6` new regression tests covering active lease-expiry interval accounting + drift/degradation/sleep/backward-jump/cap, persisted `CREDENTIAL_UNAVAILABLE` backoff surviving DB restart without touching DPAPI during backoff, ordinary `4xx` vs `5xx` classification + audited `requeue_needs_attention_report()` recovery, distinct contract fields for all 3 exhaustion modes, `ProcessInstanceKey` PID-reuse tracking + bare-PID rejection, helper-process `#32770` dialog detection via `GW_OWNER` / `related_instances`, prompt-check→exit/replace race guard, and fail-closed `Win32WindowActionAdapter` force termination).
+  - Cross-implementation compatibility (`backend/tests/test_agent_batch_05_compat.py`): **`1 passed, 4 warnings in 8.18s`** (exit `0`).
+  - Full backend regression suite (`backend/tests`): **`580 passed, 1294 warnings in 219.58s (0:03:39)`** (exit `0`; zero backend production files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+  - `json.loads` audit → exactly 1 match (`windows_agent/tymora_agent/security/jcs.py:146`, inside `loads_json_strict()`).
+- **Migrations / Dependencies:** Zero backend migrations, zero local agent SQLite migrations (`agent.db` remains v1), zero new runtime dependencies (`cryptography==51.0.1`).
+
+## Run #40 — PR #40 Follow-Up Review Corrections (Comment `#8096925130`) (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-clock-accounting-pair-no` (follow-up review fixes for `PR #40`, addressing comment `#8096925130`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -v backend/tests/test_agent_batch_05_compat.py
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`, Slices F–O): **`78 passed in 7.48s`** (exit `0`; up from `77`, `+1` new comprehensive `apply_verified_lease()` freshness/reconciliation/binding/stale-sequence test + explicit `WALL_CLOCK_BACKWARD_JUMP` normal-tick and expiry-branch tests).
+  - Cross-implementation compatibility (`backend/tests/test_agent_batch_05_compat.py`): **`1 passed, 4 warnings in 8.08s`** (exit `0`).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+  - Backend suite not re-run in this follow-up (zero backend files touched; last full backend regression run is Run #39: `580 passed, 1294 warnings in 219.58s`).
+- **Migrations / Dependencies:** Zero backend migrations, zero local agent SQLite migrations (`agent.db` remains v1), zero new runtime dependencies (`cryptography==51.0.1`).
+
+## Run #41 — PR #40 Stale-Reconciliation & Mandatory Device Binding Fix (`#8097032471`) (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-clock-accounting-pair-no` (addressing comment `#8097032471` on `PR #40`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -v backend/tests/test_agent_batch_05_compat.py
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`, Slices F–O): **`78 passed in 5.09s`** (exit `0`; expanded `apply_verified_lease()` assertions for mandatory `expected_device_id`, stale `state.server_time` > `30s`, future-skewed `state.server_time`, invalid `max_reconciliation_age_seconds`, and single-use reconciliation snapshot anti-replay).
+  - Cross-implementation compatibility (`backend/tests/test_agent_batch_05_compat.py`): **`1 passed, 4 warnings in 2.86s`** (exit `0`).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+  - Backend suite not re-run (zero backend files touched; last full backend regression run is Run #39: `580 passed, 1294 warnings in 219.58s`).
+- **Migrations / Dependencies:** Zero backend migrations, zero local agent SQLite migrations (`agent.db` remains v1), zero new runtime dependencies (`cryptography==51.0.1`).
+
+## Run #42 — PR #40 `math.isfinite()` Fix & Bounded-Staleness Docs (`#8097106227`) (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-clock-accounting-pair-no` (addressing comment `#8097106227` on `PR #40`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -v backend/tests/test_agent_batch_05_compat.py
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`, Slices F–O): **`78 passed in 5.02s`** (exit `0`; added `NaN`, `+inf`, and `-inf` rejection tests for `max_reconciliation_age_seconds`).
+  - Cross-implementation compatibility (`backend/tests/test_agent_batch_05_compat.py`): **`1 passed, 4 warnings in 2.97s`** (exit `0`).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+  - Backend suite not re-run (zero backend files touched; last full backend regression run is Run #39: `580 passed, 1294 warnings in 219.58s`).
+- **Migrations / Dependencies:** Zero backend migrations, zero local agent SQLite migrations (`agent.db` remains v1), zero new runtime dependencies (`cryptography==51.0.1`).
+
+## Run #43 — PR #40 Large-Integer `OverflowError` Hardening (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-clock-accounting-pair-no` (defensive hardening for `PR #40` after Run #42 review).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -v backend/tests/test_agent_batch_05_compat.py
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`, Slices F–O): **`78 passed in 5.11s`** (exit `0`; guarded `float(max_reconciliation_age_seconds)` against `OverflowError` before `math.isfinite()` and added regression assertions for `10**400` and `-(10**400)`).
+  - Cross-implementation compatibility (`backend/tests/test_agent_batch_05_compat.py`): **`1 passed, 4 warnings in 2.58s`** (exit `0`).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+  - Backend suite not re-run (zero backend files touched; last full backend regression run is Run #39: `580 passed, 1294 warnings in 219.58s`).
+- **Migrations / Dependencies:** Zero backend migrations, zero local agent SQLite migrations (`agent.db` remains v1), zero new runtime dependencies (`cryptography==51.0.1`).
