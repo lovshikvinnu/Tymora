@@ -101,21 +101,21 @@ All features follow Tymora's permanent documentation rules.
 
 ---
 
-## Milestone 3 Planned & Staged Features (`Stage 3.1` & `Stage 3.2 T1–T6` Merged; `PR #20` Architecture Baseline Merged; Stage `3.3` PR A Contract Freeze Active; `PR B–H` & Stages `3.4+` Unimplemented)
+## Milestone 3 Planned & Staged Features (Stages 3.1–3.3 merged; Stage 3.4 backend support PR A–E merged; Windows runtime next)
 
 | ID | Feature | Priority | Stage | Status |
 | --- | --- | --- | --- | --- |
 | `FEAT-005` | Wallet FIFO Spending & Reservation-Aware Credit Expiry | `P0` | `3.1` | `Completed (Merged PR #12 @ ebeda64)` |
 | `FEAT-006` | Debt Accounting, Explicit Extensions & Focus Reward Settlement (Stage 3.2 Subset) | `P1` | `3.2` | `Implemented & Verified (T1–T6 Merged PRs #14–#19 @ be07da5)` |
 | `FEAT-006` | Controlled Entertainment Lifecycle & Leases | `P1` | `3.3` | `Approved (PR #20 merged @ 11798bc; PR A freezes D1–D7; PRs B–H merged (latest `948e5dd`))` |
-| `FEAT-103` | Windows Desktop App Enforcement Agent | `P1` | `3.4` | `Architecture accepted (ADR-019); PR A (#30 @ e016e4d), PR B (#31 @ a7627d1), PR C (#32 @ bfcd979), PR D (#33 @ 53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b) merged; PR E implemented & open for review (temporary app exclusions, Migration 0011_temporary_target_exclusions; 575 local tests passed); Windows runtime gated` |
+| `FEAT-103` | Windows Desktop App Enforcement Agent | `P1` | `3.4` | `Backend support PR A–E (#30–#34) merged, latest PR #34 @ b0252d3 (Migration 0011); Windows runtime is next` |
 | `FEAT-007` | Dashboard with Wallet, Debt, App Configuration & Timers | `P1` | `3.5` | `Approved (Per-Stage Gate — Unimplemented)` |
 
 ### Stage 3.4 Architecture Record
 
 - **Architecture:** [Milestone 3 Stage 3.4 Windows Enforcement Agent](MILESTONE_3_STAGE_3_4_ARCHITECTURE.md) and [ADR-019](../adr/ADR-019-windows-agent-runtime-enforcement-and-ipc.md).
 - **Antigravity handoff:** [STAGE_3_4_ANTIGRAVITY_HANDOFF.md](../handoffs/STAGE_3_4_ANTIGRAVITY_HANDOFF.md).
-- **Implementation status:** Authorized 2026-12-26. PR A — configurable active-device cap — merged in PR #30 (`e016e4d`). PR B — audited `PATCH /api/v1/devices/{device_id}/display-name` and Migration `0008_device_management_audits` — merged in PR #31 (`a7627d1`). PR C — `POST /api/v1/agent/heartbeat`, extended `GET /api/v1/devices` health metadata, and Migration `0009_device_heartbeat_health` — merged in PR #32 (`bfcd979`). PR D — backend-synchronized enforcement preferences (`GET`/`PUT /api/v1/enforcement-preferences`, `GET /api/v1/agent/enforcement-preferences`, Migration `0010_enforcement_preferences`) — merged in PR #33 (`53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`). PR E — auditable fixed 30-minute temporary app exclusions (`GET`/`POST /api/v1/devices/{device_id}/target-exclusions`, `POST .../restore`, extended `GET /api/v1/agent/state`, Migration `0011_temporary_target_exclusions`) — is implemented and open for independent review (not merged). Windows runtime and subsequent slices remain governed by the Stage 3.4 architecture and PR review gates.
+- **Implementation status:** Authorized 2026-12-26. PR A — configurable active-device cap — merged in PR #30 (`e016e4d`). PR B — audited `PATCH /api/v1/devices/{device_id}/display-name` and Migration `0008_device_management_audits` — merged in PR #31 (`a7627d1`). PR C — `POST /api/v1/agent/heartbeat`, extended `GET /api/v1/devices` health metadata, and Migration `0009_device_heartbeat_health` — merged in PR #32 (`bfcd979`). PR D — backend-synchronized enforcement preferences (`GET`/`PUT /api/v1/enforcement-preferences`, `GET /api/v1/agent/enforcement-preferences`, Migration `0010_enforcement_preferences`) — merged in PR #33 (`53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`). PR E — auditable fixed 30-minute temporary app exclusions (`GET`/`POST /api/v1/devices/{device_id}/target-exclusions`, `POST .../restore`, extended `GET /api/v1/agent/state`, Migration `0011_temporary_target_exclusions`) — merged as PR #34 at `b0252d3`. Windows runtime is the next Stage 3.4 workstream; prepare and deliver two slices per implementation batch after source-tree/ADR preflight and scope review.
 
 ## Deferred Post-v0.1 Features
 
