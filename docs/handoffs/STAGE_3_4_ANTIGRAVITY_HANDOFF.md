@@ -1,0 +1,111 @@
+# Antigravity Handoff — Tymora Stage 3.4 Windows Enforcement Agent
+
+- **Feature:** FEAT-103
+- **Stage:** Milestone 3 Stage 3.4
+- **Status:** Architecture prepared; **implementation is NOT authorized by this handoff**
+- **Architecture source of truth:** [MILESTONE_3_STAGE_3_4_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_3_4_ARCHITECTURE.md)
+- **Repository:** `lovshikvinnu/Tymora`
+- **Expected baseline:** Current `main` after Stage 3.3 PR #28 merge (`948e5dd691fa11202454e819cbc4930105c6e87e4fcaac02557a9554991d9151`); verify current HEAD before implementation.
+- **PR #28:** Merged as `948e5dd`; its T8 tests and audit work are part of the Stage 3.3 baseline.
+
+## 1. Mandatory instruction to Antigravity
+
+Do not write, modify, generate, or delete application code, tests, migrations, installers, workflows, or runtime configuration until the repository owner explicitly authorizes Stage 3.4 implementation after reviewing the architecture. This handoff is a planning artifact only.
+
+When implementation is authorized:
+1. Fetch current `main` and verify its exact HEAD; do not assume it is still the baseline SHA above.
+2. Read the Stage 3.4 architecture end-to-end and all normative predecessors: ADR-010–ADR-018, Stage 3.3 resolution, API addendum, security addendum, database addendum, current handoff, roadmap, and known issues.
+3. Treat Stage 3.3 contracts D1–D7 and all merged implementation behavior as immutable unless a separately reviewed architecture change explicitly supersedes them.
+4. Create a new implementation branch from current `main`; never work on `main` or reuse the docs-only architecture branch.
+5. Keep Stage 3.4 separate from Stage 3.5 dashboard implementation.
+6. Work in small, reviewable PRs with exact scope, tests, migration evidence, security review, and release gates. Do not merge with blocking findings or unreviewed head changes.
+
+## 2. Baseline facts to verify
+
+- Stage 3.3 PRs #21–#28 are merged (latest merge commit `948e5dd`).
+- PR #28 (T8 integration/release gate) is merged; its reported 502-test result is documented in `docs/testing/TEST_RESULTS.md` Run #26. No GitHub Actions CI is configured.
+- Existing backend is FastAPI + Python 3.12, synchronous SQLAlchemy 2.x, SQLite WAL, Alembic, and explicit `BEGIN IMMEDIATE` write discipline.
+- Existing Stage 3.3 API includes enrollment, owner device reads/revocation, per-device targets, agent state, sequential lease renewal/report, durable Pause/Stop commands, and recovery.
+- Agent request auth is per-device HMAC-SHA256 with byte-exact canonicalization, ±60-second timestamp skew, 10-minute persistent nonce retention, and distinct idempotency keys.
+- Lease contracts use Ed25519, RFC 8785 JCS, pinned offline root public key, root-signed online signing certificates and key-revocation list.
+- Agent stores HMAC credential using Windows DPAPI; backend stores AES-256-GCM ciphertext under OS-protected master-key custody.
+- Backend permits one non-terminal entertainment session bound to one device. Do not implement simultaneous multi-device sessions or device switching.
+- Normal wallet use and debt are distinct. Debt requires exact explicit extension confirmation and actual accepted use on a valid extension lease.
+
+## 3. Implementation work breakdown (for a later authorization)
+
+### Workstream A — Backend extensions
+- Atomic configurable five-active-device cap checked before enrollment token consumption.
+- Owner-authorized device friendly-name update; immutable device ID.
+- HMAC-authenticated heartbeat/status endpoint and owner-facing stale/health metadata.
+- Backend-synchronized normal enforcement preferences.
+- Auditable 30-minute per-device temporary target exclusions with independent expiries, multiple concurrent exclusions, and target snapshot/hash integration.
+- Migration lifecycle and transaction/concurrency tests.
+- Preserve owner/browser CSRF boundary and agent HMAC boundary.
+
+### Workstream B — Windows agent foundation
+- Current-user background process; logon startup; single-instance guard; bounded crash restart.
+- Private local data directory, SQLite WAL, local schema integrity, durable outbox and recovery journal.
+- DPAPI device credential custody; no secret in logs, CLI args, IPC, config, or UI.
+- Startup/restart reconciliation before entertainment permission.
+- Signed lease and KRL verification using exact Stage 3.3 contracts.
+
+### Workstream C — Process discovery and enforcement
+- Installed-app picker data source and advanced executable-path fallback.
+- Canonical executable/publisher/package identity validation.
+- Verified process grouping; no filename-only matching or unrelated child inheritance.
+- Windows process start/exit notifications plus initial/periodic reconciliation; benchmark standard-user operation and idle resource use.
+- Shared one-clock accounting across all configured apps.
+- Graceful exhaustion flow: 30-second save warning, 30-second close wait, no force-kill when a save prompt is active.
+- No unauthorized usage/debt beyond a valid lease. Do not create debt because the app refuses to close.
+
+### Workstream D — Local IPC
+- Named Pipe with restrictive ACL, client SID/token validation, schema/version checks, bounded messages, timeouts and rate limits.
+- Read-only status/app data and authorized settings/target refresh operations.
+- Agent independently validates every sensitive request.
+- No credential access and no enforcement bypass through IPC.
+
+### Workstream E — Installer, updates, uninstall
+- Signed current-user installer where possible; no Windows Service.
+- Logon startup registration and clean removal.
+- Security-critical auto-update only; normal/bug-fix updates require approval and wait for safe session boundary.
+- Preserve local state; verify signatures; rollback safely; reconcile after restart.
+- Owner-authorized uninstall; fresh device ID/credential on reinstall.
+
+### Workstream F — Verification and release
+- Unit, integration, Windows compatibility, security, privacy, migration, recovery, and installer tests listed in the architecture specification.
+- Independent security review and release-readiness review.
+- No release on unresolved accounting, credential, lease, recovery, or privacy defects.
+
+## 4. Hard prohibitions
+
+- No weakening or bypassing HMAC, Ed25519, JCS, replay protection, KRL, DPAPI, or device revocation.
+- No local lease extension, wallet/debt writes, automatic debt from grace periods, or inferred usage.
+- No forced process termination when a save prompt is active.
+- No window-title, URL/domain, screenshot, keystroke, document, message, clipboard, or browsing-content collection.
+- No Windows Service, kernel driver, silent elevation, stealth, unkillable process, or public backend listener.
+- No Stage 3.5 dashboard implementation in Stage 3.4.
+- No simultaneous cross-device entertainment sessions until a separately approved backend redesign.
+- No claims that user-space enforcement is tamper-proof.
+- No auto-merge with unresolved findings or unreviewed changes.
+
+## 5. Expected delivery structure after authorization
+
+Propose a task/PR sequence after rechecking the repository. Do not assume the exact split below is mandatory; preserve the architecture and risk gates:
+1. Backend schema/API foundation and migration.
+2. Agent lifecycle, persistence, credential custody, and reconciliation.
+3. Process discovery/identity and event monitoring.
+4. Lease accounting and enforcement/cutoff.
+5. Named Pipe IPC and integration.
+6. Installer/update/uninstall and release gate.
+
+Every PR must state:
+- Exact scope and explicit out-of-scope list.
+- Files and migrations changed.
+- Threat-model/security impact.
+- Tests run and exact results.
+- Migration upgrade/downgrade/re-upgrade evidence.
+- Failure/recovery behavior.
+- Whether the next task is authorized or remains gated.
+
+**Stop after architecture review. Wait for explicit owner authorization before implementation.**

@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-26  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.3 PR H (T8 — Integration & Release Gate)**  
-**Latest Merged `main` Commit:** `f91ec9f04f58801e0760f8dc7d00cd85f9cded0b35d6620334d56ac98f9b35f3` (`PR #27` Stage 3.3 T7 recovery and reconciler merge; prior `PR #26` T6 at `d1e6a2a`, `PR #25` T5 at `09c2c85`, `PR #24` T4 at `0e96818`, `PR #23` T2/T3 at `b0cb31d`, `PR #22` T1 at `a230614`, `PR #21` T0 at `e7026ddd`)  
-**Active Implementation Branch:** `feat/m3-stage-3-3-pr-h-integration-release-gate` — Stage 3.3 PR H (T8: cross-component end-to-end integration tests, release/security audit, and documentation closeout; zero production code, migration, or dependency changes).  
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–G (`PRs #21`–`#27`) are merged into `main`. PR H (T8) is authorized and implemented pending review/merge. Stage 3.4 (Windows Enforcement Agent) and Stage 3.5 (Dashboard) remain gated and are not authorized.** No GitHub Actions CI is configured; all reported tests ran locally.
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Architecture Baseline (implementation not authorized)**  
+**Latest Merged `main` Commit:** `948e5dd691fa11202454e819cbc4930105c6e87e4fcaac02557a9554991d9151` (`PR #28` Stage 3.3 T8 integration/release gate; PRs #21–#27 are the preceding merged Stage 3.3 tasks)  
+**Active Implementation Branch:** None. Stage 3.3 PR H (#28) is merged. Stage 3.4 architecture documentation is on `docs/m3-stage-3-4-architecture` and is documentation-only.  
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–H (`PRs #21`–`#28`) are merged into `main`. PR H (#28) is merged as `948e5dd` and is part of `main`. Stage 3.4 architecture planning is authorized and recorded in ADR-019; Stage 3.4 implementation is not authorized. Stage 3.5 (Dashboard) remains separately gated.** No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
@@ -96,10 +96,10 @@
 
 ## 4. Current Authorized Gate
 
-1. **Completed:** Stage 3.2 T6 closeout (`PR #19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–G** (`PR #21` `e7026ddd`, `PR #22` `a230614`, `PR #23` `b0cb31d`, `PR #24` `0e96818`, `PR #25` `09c2c85`, `PR #26` `d1e6a2a`, `PR #27` `f91ec9f`).
-2. **Active (PR H):** T8 — Integration and release gate (end-to-end cross-component integration tests, release/security audit, and Stage 3.3 documentation closeout; pending review/merge).
+1. **Completed:** Stage 3.2 T6 closeout (`PR #19`), Stage 3.3 architecture baseline (`PR #20`), and Stage 3.3 PR A–H (`PR #21`–`#28`, latest merge `948e5dd`).
+2. **Completed (PR H):** T8 — Integration and release gate merged as PR #28 (`948e5dd`), including four end-to-end cross-component tests and the release/security audit.
 3. **Next Stages (separately gated; not authorized yet):**
    - **Stage 3.4:** Windows desktop enforcement agent (`FEAT-103`, `ADR-013`)
    - **Stage 3.5:** Web dashboard UI (`FEAT-007`)
-4. **Authorization:** PR H (T8) is authorized. This does **not** authorize Stage 3.4, Stage 3.5, or any production release tag.
+4. **Authorization:** Stage 3.4 architecture planning is authorized and complete. This does **not** authorize Stage 3.4 implementation, Stage 3.5, or any production release tag.
 5. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.

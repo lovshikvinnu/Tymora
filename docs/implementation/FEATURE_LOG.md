@@ -4,9 +4,9 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
-## Milestone 3 Stage 3.3 PR H (T8) — Integration & Release Gate (2026-12-26)
+## Milestone 3 Stage 3.3 PR H (T8) — Integration & Release Gate (2026-12-26, merged PR #28 at `948e5dd`)
 
-- **Branch / Baseline:** `feat/m3-stage-3-3-pr-h-integration-release-gate` (from merged `main` at `f91ec9f04f58801e0760f8dc7d00cd85f9cded0b35d6620334d56ac98f9b35f3`, `PR #27` T7 recovery and reconciler merge).
+- **Branch / Baseline:** `feat/m3-stage-3-3-pr-h-integration-release-gate` (from merged `main` at `f91ec9f04f58801e0760f8dc7d00cd85f9cded0b35d6620334d56ac98f9b35f3`, `PR #27`); merged to `main` by PR #28 at `948e5dd`.
 - **What Was Implemented (T8 Only — Zero Production Code, Migration, or Dependency Changes):**
   - `backend/tests/test_stage_3_3_integration.py` (`4` end-to-end cross-component tests): exercises complete enrollment → target snapshot → session → `agent/state` → Ed25519+JCS+root-cert lease verification → Pause (`202` + ADR-010 block) → poll/ack/complete → focus → resume → Stop → wallet reconciliation; natural-expiry D2 `INSUFFICIENT_CREDITS` cutoff → HTTP extension quote/confirm → extension lease → Pause-to-Stop supersession → reconciler `recovery_required`/`unsettled_missing` → owner Stop waiver → late report/completion `409` → `+8d` cache prune & permanent replay (`metrics_available: false`); `decommission` final-report grace vs `compromise` hard-block + D7 token inspection + D4 replacement provenance + clean reconciler shutdown before `engine.dispose()`; and 12 strict owner operations (10 paths) + 6 HMAC agent operations route-isolation matrix with `allow_trusted_local_services=True` + scoped `FORBIDDEN_SECRET_KEYS` absence check across `GET /api/v1/agent/state` and the 5 tested owner-facing read responses.
   - Release/security audit checked: zero tracked `.pem`/`.key`/`.db`/`.sqlite`/`.env`/`.pfx`/`.p12` files, inspected `logger.*` call sites for secret material, and exact 33 OpenAPI paths matching frozen contracts.

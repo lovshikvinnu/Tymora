@@ -2,7 +2,7 @@
 
 - **Decision ID:** ADR-016
 - **Date:** 2026-12-23
-- **Status:** accepted (architecture contract frozen in PR A; Stage 3.3 backend implemented through PRs #21–#27, with PR #28 completing integration/release gate pending review; Stage 3.4 Windows enforcement agent not implemented; Stage 3.5 dashboard not implemented)
+- **Status:** accepted (architecture contract frozen in PR A; Stage 3.3 backend implemented through PRs #21–#27, PR #28 T8 integration/release gate merged on 2026-12-25 (`948e5dd`); Stage 3.4 Windows enforcement agent not implemented; Stage 3.5 dashboard not implemented)
 
 ## Context and Problem
 
