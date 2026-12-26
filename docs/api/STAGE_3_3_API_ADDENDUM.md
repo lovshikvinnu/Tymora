@@ -1,6 +1,6 @@
-# API Specification Addendum — Stage 3.3 (PR A–G Merged; PR H T8 Integration Gate Pending Review)
+# API Specification Addendum — Stage 3.3 (PR A–G Merged; PR H #28 Closed Without Merge)
 
-This document is the Stage 3.3 addendum to [API_SPEC.md](API_SPEC.md). It does not change implemented Stage 3.1/3.2 endpoints. It reconciles the Stage 3.3 contract with the existing canonical route names in API_SPEC §5 and incorporates approved owner decisions **D1–D7**. **PR A–G (`#21`–`#27`, latest `f91ec9f`) are merged** into `main`, implementing all 18 Stage 3.3 owner, enrollment, and agent endpoints. PR H (T8 — Integration & Release Gate, pending review/merge) adds end-to-end cross-component integration verification with zero route changes. **Stage 3.4 and Stage 3.5 remain unimplemented and separately gated.**
+This document is the Stage 3.3 addendum to [API_SPEC.md](API_SPEC.md). It does not change implemented Stage 3.1/3.2 endpoints. It reconciles the Stage 3.3 contract with the existing canonical route names in API_SPEC §5 and incorporates approved owner decisions **D1–D7**. **PR A–G (`#21`–`#27`, latest `f91ec9f`) are merged** into `main`, implementing all 18 Stage 3.3 owner, enrollment, and agent endpoints. PR H (#28, T8 — Integration & Release Gate) was closed without merge on 2026-12-25; its integration verification is not part of `main`. **Stage 3.4 and Stage 3.5 remain unimplemented and separately gated.**
 
 ## Authorization classes
 
