@@ -6,7 +6,7 @@
 - **Status:** Accepted architecture baseline; implementation separately gated
 - **Baseline:** `main` after Stage 3.3 PR #27, commit `f91ec9f04f58801e0760f8dc7d00cd85f9cded0b35d6620334d56ac98f9b35f3`
 - **Governance:** Documentation-only architecture record. This document does not authorize implementation.
-- **Normative predecessors:** ADR-010 through ADR-018, [Stage 3.3 Architecture Resolution](MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md), [Stage 3.3 API Addendum](../api/STAGE_3_3_API_ADDENDUM.md), and [Stage 3.3 Security Addendum](../architecture/STAGE_3_3_SECURITY_ADDENDUM.md).
+- **Normative predecessors:** ADR-010 through ADR-019, [Stage 3.3 Architecture Resolution](MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md), [Stage 3.3 API Addendum](../api/STAGE_3_3_API_ADDENDUM.md), and [Stage 3.3 Security Addendum](../architecture/STAGE_3_3_SECURITY_ADDENDUM.md).
 
 > **Repository status correction:** Stage 3.3 PRs #21–#27 are merged. PR #28 (T8 integration/release gate) was closed without merging on 2026-12-25. It is not part of the baseline. Its tests and audit claims may be consulted as unmerged review material, but must not be represented as merged or released. Stage 3.4 must branch from the actual current `main`, not PR #28's head.
 
