@@ -19,6 +19,7 @@ class TestSettings:
         assert settings.log_level == "INFO"
         assert settings.sqlite_busy_timeout_ms == 5000
         assert settings.allow_trusted_local_services is False
+        assert settings.max_active_enforcement_devices == 5
         assert "http://127.0.0.1:5173" in settings.cors_origins
 
     def test_env_overrides_and_csv_parsing(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -28,6 +29,7 @@ class TestSettings:
         monkeypatch.setenv("TYMORA_LOG_LEVEL", "debug")
         monkeypatch.setenv("TYMORA_CORS_ORIGINS", "http://localhost:5173, http://127.0.0.1:4173")
         monkeypatch.setenv("TYMORA_ALLOWED_HOSTS", "localhost:8081,127.0.0.1:8081")
+        monkeypatch.setenv("TYMORA_MAX_ACTIVE_ENFORCEMENT_DEVICES", "3")
 
         settings = Settings(_env_file=None)
         assert settings.env == "test"
@@ -36,6 +38,7 @@ class TestSettings:
         assert settings.log_level == "DEBUG"
         assert settings.cors_origins == ["http://localhost:5173", "http://127.0.0.1:4173"]
         assert settings.allowed_hosts == ["localhost:8081", "127.0.0.1:8081"]
+        assert settings.max_active_enforcement_devices == 3
 
     @pytest.mark.parametrize("bad_host", ["0.0.0.0", "192.168.1.10", "", "example.com"])
     def test_rejects_non_loopback_host(self, bad_host: str) -> None:
@@ -91,6 +94,22 @@ class TestSettings:
             Settings(_env_file=None, cors_origins=["*"])
         with pytest.raises(ValidationError):
             Settings(_env_file=None, allowed_hosts=["*"])
+
+    @pytest.mark.parametrize(
+        "bad_limit",
+        [0, -1, -100, True, False, 2.5, 5.0, "0", "-5", "abc", "2.5", "5.0", ""],
+    )
+    def test_rejects_invalid_max_active_enforcement_devices(self, bad_limit: object) -> None:
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, max_active_enforcement_devices=bad_limit)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("bad_env_limit", ["0", "-1", "abc", "2.5", "5.0", "true", ""])
+    def test_rejects_invalid_max_active_enforcement_devices_env(
+        self, monkeypatch: pytest.MonkeyPatch, bad_env_limit: str
+    ) -> None:
+        monkeypatch.setenv("TYMORA_MAX_ACTIVE_ENFORCEMENT_DEVICES", bad_env_limit)
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None)
 
 
 class TestTimeUtilities:

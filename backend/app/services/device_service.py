@@ -29,6 +29,7 @@ from uuid import UUID
 from sqlalchemy import Engine
 from sqlalchemy.exc import IntegrityError
 
+from app.core.config import DEFAULT_MAX_ACTIVE_ENFORCEMENT_DEVICES
 from app.core.crypto import (
     CryptoOperationError,
     CryptoVerificationError,
@@ -300,6 +301,7 @@ def redeem_enrollment_token(
     crypto_context: CryptoRuntimeContext | None,
     enrollment_token: str,
     display_name: str,
+    max_active_devices: int = DEFAULT_MAX_ACTIVE_ENFORCEMENT_DEVICES,
     now_utc: datetime | None = None,
 ) -> RedeemedEnrollmentResult:
     """Atomically redeem a one-time enrollment token under BEGIN IMMEDIATE (D4, D7).
@@ -312,6 +314,12 @@ def redeem_enrollment_token(
             code="CRYPTO_UNAVAILABLE",
             message="Cryptographic key context is not configured.",
         )
+    if (
+        isinstance(max_active_devices, bool)
+        or not isinstance(max_active_devices, int)
+        or max_active_devices < 1
+    ):
+        raise ValidationError("max_active_devices must be a positive integer.")
     if not isinstance(display_name, str):
         raise ValidationError("display_name must be a string.")
     trimmed_name = display_name.strip()
@@ -344,6 +352,20 @@ def redeem_enrollment_token(
             raise UnauthorizedError(
                 code="ENROLLMENT_TOKEN_EXPIRED",
                 message="Enrollment token has expired.",
+            )
+
+        active_device_count = enforcement_repository.count_active_devices(session)
+        if active_device_count >= max_active_devices:
+            raise ConflictError(
+                code="DEVICE_LIMIT_REACHED",
+                message=(
+                    f"Account has reached its active-device limit ({max_active_devices}). "
+                    "Revoke an existing active device before enrolling another."
+                ),
+                details={
+                    "active_device_count": active_device_count,
+                    "max_active_devices": max_active_devices,
+                },
             )
 
         replaces_id = token_row.replaces_device_id

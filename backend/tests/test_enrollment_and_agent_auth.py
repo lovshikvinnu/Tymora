@@ -59,6 +59,7 @@ def _setup_app(
     tmp_path: Path,
     *,
     allow_trusted_local_services: bool = False,
+    max_active_enforcement_devices: int | None = None,
 ) -> tuple[TestClient, str, bytes]:
     reset_enrollment_rate_limiters()
     db_path = tmp_path / "t2_t3.db"
@@ -112,19 +113,22 @@ def _setup_app(
         encoding="utf-8",
     )
 
-    settings = Settings(
-        _env_file=None,
-        env="test",
-        database_url=db_url,
-        allow_trusted_local_services=allow_trusted_local_services,
-        hmac_master_key_id="master-v1",
-        hmac_master_key_file=str(hmac_path),
-        signing_key_id="signing-v1",
-        signing_private_key_file=str(sign_path),
-        signing_certificate_file=str(cert_path),
-        root_public_key_file=str(root_path),
-        key_revocation_list_file=str(rev_path),
-    )
+    settings_kwargs: dict[str, object] = {
+        "_env_file": None,
+        "env": "test",
+        "database_url": db_url,
+        "allow_trusted_local_services": allow_trusted_local_services,
+        "hmac_master_key_id": "master-v1",
+        "hmac_master_key_file": str(hmac_path),
+        "signing_key_id": "signing-v1",
+        "signing_private_key_file": str(sign_path),
+        "signing_certificate_file": str(cert_path),
+        "root_public_key_file": str(root_path),
+        "key_revocation_list_file": str(rev_path),
+    }
+    if max_active_enforcement_devices is not None:
+        settings_kwargs["max_active_enforcement_devices"] = max_active_enforcement_devices
+    settings = Settings(**settings_kwargs)  # type: ignore[arg-type]
     app = create_app(settings)
 
     # Test-only probe routes exercising require_authenticated_device (no PR D–G routes added to app).
@@ -374,6 +378,323 @@ class TestEnrollmentAndDevicesContract:
             )
             assert r_browser.status_code == 403
             assert r_browser.json()["error"]["code"] == "ORIGIN_NOT_ALLOWED"
+
+
+class TestActiveDeviceEnrollmentCap:
+    def test_default_limit_of_five_rejects_sixth_keeps_token_pending_and_allows_retry_after_revoke(
+        self, tmp_path: Path
+    ) -> None:
+        client, _, _ = _setup_app(tmp_path)
+        with client:
+            assert client.app.state.settings.max_active_enforcement_devices == 5  # type: ignore[attr-defined]
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+
+            enrolled_ids: list[str] = []
+            for idx in range(5):
+                tok = device_service.create_enrollment_token(engine, created_by="owner")
+                resp = client.post(
+                    "/api/v1/agent/enrollments",
+                    headers={"Host": "127.0.0.1:8000"},
+                    json={"enrollment_token": tok.enrollment_token, "display_name": f"PC-{idx + 1}"},
+                )
+                assert resp.status_code == 201
+                enrolled_ids.append(resp.json()["device_id"])
+
+            # Sixth enrollment is rejected with 409 DEVICE_LIMIT_REACHED.
+            sixth_tok = device_service.create_enrollment_token(engine, created_by="owner")
+            rejected = client.post(
+                "/api/v1/agent/enrollments",
+                headers={"Host": "127.0.0.1:8000"},
+                json={"enrollment_token": sixth_tok.enrollment_token, "display_name": "PC-6"},
+            )
+            assert rejected.status_code == 409
+            err = rejected.json()["error"]
+            assert err["code"] == "DEVICE_LIMIT_REACHED"
+            assert "active-device limit" in err["message"].lower()
+            assert err["details"] == {"active_device_count": 5, "max_active_devices": 5}
+            assert "hmac_secret" not in rejected.text
+
+            # Token remains pending/unconsumed, no 6th device, no 6th audit, no idempotency record.
+            tok_status = device_service.inspect_enrollment_token_status(engine, token_id=sixth_tok.token_id)
+            assert tok_status.status == "pending"
+            assert tok_status.redeemed_at is None
+            assert tok_status.redeemed_device_id is None
+            with Session(engine) as orm_session:
+                assert len(orm_session.execute(select(EnforcementDevice)).scalars().all()) == 5
+                assert len(orm_session.execute(select(DeviceCredentialAudit)).scalars().all()) == 5
+                assert orm_session.execute(select(IdempotencyRecord)).all() == []
+
+            # Revoke one active device; the exact same pending token can now be redeemed.
+            rev = client.post(
+                f"/api/v1/devices/{enrolled_ids[0]}/revoke",
+                headers={**BROWSER_HEADERS, "Idempotency-Key": str(uuid4())},
+                json={"reason": "decommission", "review_note": "Free slot for PC-6."},
+            )
+            assert rev.status_code == 200
+
+            retried = client.post(
+                "/api/v1/agent/enrollments",
+                headers={"Host": "127.0.0.1:8000"},
+                json={"enrollment_token": sixth_tok.enrollment_token, "display_name": "PC-6"},
+            )
+            assert retried.status_code == 201
+            assert retried.json()["status"] == "active"
+            assert len(decode_device_secret(retried.json()["hmac_secret"])) == 32
+
+            # Revoked historical device does not count; total=6, active=5.
+            with Session(engine) as orm_session:
+                all_devices = orm_session.execute(select(EnforcementDevice)).scalars().all()
+                active_devices = [d for d in all_devices if d.status == "active"]
+                assert len(all_devices) == 6
+                assert len(active_devices) == 5
+                assert orm_session.execute(select(IdempotencyRecord).where(
+                    IdempotencyRecord.operation != "device_revoke"
+                )).all() == []
+
+    def test_custom_limit_env_setting_revoked_exclusion_and_token_validation_order(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from app.core.config import get_settings
+
+        monkeypatch.setenv("TYMORA_MAX_ACTIVE_ENFORCEMENT_DEVICES", "2")
+        get_settings.cache_clear()
+        try:
+            configured = Settings(_env_file=None, env="test")
+            assert configured.max_active_enforcement_devices == 2
+        finally:
+            get_settings.cache_clear()
+
+        client, _, _ = _setup_app(tmp_path, max_active_enforcement_devices=2)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            t1 = device_service.create_enrollment_token(engine, created_by="owner")
+            d1 = client.post(
+                "/api/v1/agent/enrollments",
+                headers={"Host": "127.0.0.1:8000"},
+                json={"enrollment_token": t1.enrollment_token, "display_name": "Dev-1"},
+            ).json()["device_id"]
+
+            # Revoke via compromise -> does not count toward active cap.
+            assert client.post(
+                f"/api/v1/devices/{d1}/revoke",
+                headers={**BROWSER_HEADERS, "Idempotency-Key": str(uuid4())},
+                json={"reason": "compromise"},
+            ).status_code == 200
+
+            t2 = device_service.create_enrollment_token(engine, created_by="owner")
+            d2 = client.post(
+                "/api/v1/agent/enrollments",
+                headers={"Host": "127.0.0.1:8000"},
+                json={"enrollment_token": t2.enrollment_token, "display_name": "Dev-2"},
+            )
+            assert d2.status_code == 201
+
+            t3 = device_service.create_enrollment_token(engine, created_by="owner")
+            d3 = client.post(
+                "/api/v1/agent/enrollments",
+                headers={"Host": "127.0.0.1:8000"},
+                json={"enrollment_token": t3.enrollment_token, "display_name": "Dev-3"},
+            )
+            assert d3.status_code == 201
+
+            # At cap (2 active, 1 revoked historical): invalid/used/expired token errors still fire first.
+            r_invalid = client.post(
+                "/api/v1/agent/enrollments",
+                headers={"Host": "127.0.0.1:8000"},
+                json={"enrollment_token": "not-a-valid-token", "display_name": "Bad"},
+            )
+            assert r_invalid.status_code == 401
+            assert r_invalid.json()["error"]["code"] == "ENROLLMENT_TOKEN_INVALID"
+
+            r_used = client.post(
+                "/api/v1/agent/enrollments",
+                headers={"Host": "127.0.0.1:8000"},
+                json={"enrollment_token": t3.enrollment_token, "display_name": "Reuse"},
+            )
+            assert r_used.status_code == 409
+            assert r_used.json()["error"]["code"] == "ENROLLMENT_TOKEN_USED"
+
+            expired_tok = device_service.create_enrollment_token(
+                engine, created_by="owner", ttl_seconds=60, now_utc=utc_now() - timedelta(hours=1)
+            )
+            r_expired = client.post(
+                "/api/v1/agent/enrollments",
+                headers={"Host": "127.0.0.1:8000"},
+                json={"enrollment_token": expired_tok.enrollment_token, "display_name": "Exp"},
+            )
+            assert r_expired.status_code == 401
+            assert r_expired.json()["error"]["code"] == "ENROLLMENT_TOKEN_EXPIRED"
+
+            # Valid pending token fails with 409 DEVICE_LIMIT_REACHED.
+            t4 = device_service.create_enrollment_token(engine, created_by="owner")
+            r_limit = client.post(
+                "/api/v1/agent/enrollments",
+                headers={"Host": "127.0.0.1:8000"},
+                json={"enrollment_token": t4.enrollment_token, "display_name": "Dev-4"},
+            )
+            assert r_limit.status_code == 409
+            assert r_limit.json()["error"]["code"] == "DEVICE_LIMIT_REACHED"
+            assert r_limit.json()["error"]["details"] == {
+                "active_device_count": 2,
+                "max_active_devices": 2,
+            }
+
+    def test_replacement_enrollment_never_auto_revokes_active_device(self, tmp_path: Path) -> None:
+        client, _, _ = _setup_app(tmp_path, max_active_enforcement_devices=1)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            t1 = device_service.create_enrollment_token(engine, created_by="owner")
+            resp1 = client.post(
+                "/api/v1/agent/enrollments",
+                headers={"Host": "127.0.0.1:8000"},
+                json={"enrollment_token": t1.enrollment_token, "display_name": "Primary"},
+            )
+            assert resp1.status_code == 201
+            primary_id = resp1.json()["device_id"]
+
+            # Create replacement token pointing at the active device.
+            repl_tok = device_service.create_enrollment_token(
+                engine, created_by="owner", replaces_device_id=primary_id
+            )
+            resp2 = client.post(
+                "/api/v1/agent/enrollments",
+                headers={"Host": "127.0.0.1:8000"},
+                json={"enrollment_token": repl_tok.enrollment_token, "display_name": "Replacement"},
+            )
+            assert resp2.status_code == 409
+            assert resp2.json()["error"]["code"] == "DEVICE_LIMIT_REACHED"
+            assert "hmac_secret" not in resp2.text
+
+            # Primary remains active; replacement token stays pending; only 1 device and 1 audit exist.
+            tok_status = device_service.inspect_enrollment_token_status(engine, token_id=repl_tok.token_id)
+            assert tok_status.status == "pending"
+            assert tok_status.redeemed_device_id is None
+            with Session(engine) as orm_session:
+                devices = orm_session.execute(select(EnforcementDevice)).scalars().all()
+                assert len(devices) == 1
+                assert str(devices[0].id) == primary_id
+                assert devices[0].status == "active"
+                assert devices[0].revoked_at is None
+                assert len(orm_session.execute(select(DeviceCredentialAudit)).scalars().all()) == 1
+
+    @pytest.mark.parametrize("bad_limit", [0, -1, True, False, 2.5])
+    def test_service_rejects_invalid_max_active_devices(
+        self, tmp_path: Path, bad_limit: object
+    ) -> None:
+        client, _, _ = _setup_app(tmp_path)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            tok = device_service.create_enrollment_token(engine, created_by="owner")
+            with pytest.raises(ValidationError):
+                device_service.redeem_enrollment_token(
+                    engine,
+                    crypto_context=client.app.state.crypto_context,  # type: ignore[attr-defined]
+                    enrollment_token=tok.enrollment_token,
+                    display_name="BadLimit",
+                    max_active_devices=bad_limit,  # type: ignore[arg-type]
+                )
+            tok_status = device_service.inspect_enrollment_token_status(engine, token_id=tok.token_id)
+            assert tok_status.status == "pending"
+
+    def test_concurrent_enrollment_across_separate_connections_enforces_cap(
+        self, tmp_path: Path
+    ) -> None:
+        cap = 2
+        workers = 6
+        client, db_url, _ = _setup_app(tmp_path, max_active_enforcement_devices=cap)
+        with client:
+            engine = client.app.state.db_engine  # type: ignore[attr-defined]
+            crypto_context = client.app.state.crypto_context  # type: ignore[attr-defined]
+            tokens = [
+                device_service.create_enrollment_token(engine, created_by="owner")
+                for _ in range(workers)
+            ]
+
+            # Build distinct SQLAlchemy engines (separate SQLite connections) per competing worker.
+            worker_engines = [build_engine(db_url, busy_timeout_ms=5000) for _ in range(workers)]
+            barrier = Barrier(workers)
+
+            def _attempt(idx: int) -> tuple[int, str | None]:
+                tok = tokens[idx]
+                worker_engine = worker_engines[idx]
+                barrier.wait()
+                try:
+                    result = device_service.redeem_enrollment_token(
+                        worker_engine,
+                        crypto_context=crypto_context,
+                        enrollment_token=tok.enrollment_token,
+                        display_name=f"Concurrent-{idx}",
+                        max_active_devices=cap,
+                    )
+                    assert len(decode_device_secret(result.hmac_secret)) == 32
+                    return 201, None
+                except ConflictError as exc:
+                    return 409, exc.code
+
+            try:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    results = list(pool.map(_attempt, range(workers)))
+            finally:
+                for we in worker_engines:
+                    we.dispose()
+
+            statuses = sorted(r[0] for r in results)
+            assert statuses == [201] * cap + [409] * (workers - cap)
+            error_codes = [r[1] for r in results if r[0] == 409]
+            assert error_codes == ["DEVICE_LIMIT_REACHED"] * (workers - cap)
+
+            # Inspect DB state: exactly `cap` active devices, `cap` audits, no idempotency rows.
+            with Session(engine) as orm_session:
+                devices = orm_session.execute(select(EnforcementDevice)).scalars().all()
+                audits = orm_session.execute(select(DeviceCredentialAudit)).scalars().all()
+                assert len(devices) == cap
+                assert sum(1 for d in devices if d.status == "active") == cap
+                assert len(audits) == cap
+                assert orm_session.execute(select(IdempotencyRecord)).all() == []
+
+            # Every rejected token remains pending/unconsumed; every winning token is redeemed.
+            pending_tokens = []
+            redeemed_count = 0
+            for idx, (http_status, _) in enumerate(results):
+                st = device_service.inspect_enrollment_token_status(
+                    engine, token_id=tokens[idx].token_id
+                )
+                if http_status == 201:
+                    assert st.status == "redeemed"
+                    assert st.redeemed_device_id is not None
+                    redeemed_count += 1
+                else:
+                    assert st.status == "pending"
+                    assert st.redeemed_at is None
+                    assert st.redeemed_device_id is None
+                    pending_tokens.append(tokens[idx])
+            assert redeemed_count == cap
+            assert len(pending_tokens) == workers - cap
+
+            # Revoke one active device and redeem one of the previously rejected pending tokens.
+            with Session(engine) as orm_session:
+                victim_id = orm_session.execute(
+                    select(EnforcementDevice.id).where(EnforcementDevice.status == "active")
+                ).scalars().first()
+            assert victim_id is not None
+            device_service.revoke_device(
+                engine,
+                device_id=victim_id,
+                reason="decommission",
+                idempotency_key=str(uuid4()),
+            )
+            retried = device_service.redeem_enrollment_token(
+                engine,
+                crypto_context=crypto_context,
+                enrollment_token=pending_tokens[0].enrollment_token,
+                display_name="Retry-After-Race",
+                max_active_devices=cap,
+            )
+            assert retried.status == "active"
+            with Session(engine) as orm_session:
+                devices_after = orm_session.execute(select(EnforcementDevice)).scalars().all()
+                assert len(devices_after) == cap + 1
+                assert sum(1 for d in devices_after if d.status == "active") == cap
 
 
 class TestRouteIsolationAndHMACAuth:

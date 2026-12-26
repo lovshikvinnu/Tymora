@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy import Engine
 
+from app.core.config import get_settings
 from app.core.crypto import CryptoOperationError, hash_enrollment_token
 from app.core.exceptions import TymoraError
 from app.database.dependencies import get_db_engine
@@ -143,12 +144,14 @@ def redeem_enrollment(
     except CryptoOperationError:
         pass
 
+    app_settings = getattr(request.app.state, "settings", None) or get_settings()
     crypto_context = getattr(request.app.state, "crypto_context", None)
     result = device_service.redeem_enrollment_token(
         engine,
         crypto_context=crypto_context,
         enrollment_token=payload.enrollment_token,
         display_name=payload.display_name,
+        max_active_devices=app_settings.max_active_enforcement_devices,
     )
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
