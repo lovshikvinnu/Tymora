@@ -42,6 +42,10 @@ from tymora_agent.monitoring.models import ProcessInstanceKey
 from tymora_agent.reconciliation.models import ReconciliationOutcome
 
 
+DEFAULT_MAX_RECONCILIATION_AGE_SECONDS = 30.0
+MAX_ALLOWED_RECONCILIATION_AGE_SECONDS = 60.0
+
+
 class LeaseAuthorizationError(ValueError):
     """Raised when a reconciliation/lease cannot authorize exiting the blocked/cutoff state."""
 
@@ -123,6 +127,7 @@ class ExhaustionController:
         self._last_authorized_lease_id: str | None = None
         self._last_authorized_session_id: str | None = None
         self._last_authorized_sequence: int | None = None
+        self._consumed_reconciliations: set[tuple[str, str, str, int, datetime]] = set()
 
     @property
     def state(self) -> EnforcementState:
@@ -140,18 +145,36 @@ class ExhaustionController:
         reconciliation: ReconciliationOutcome,
         *,
         now_utc: datetime,
-        expected_device_id: str | None = None,
+        expected_device_id: str,
         expected_session_id: str | None = None,
         expected_target_hash: str | None = None,
         min_sequence_number: int | None = None,
+        max_reconciliation_age_seconds: float = DEFAULT_MAX_RECONCILIATION_AGE_SECONDS,
     ) -> None:
-        """Return to ``authorized`` ONLY for a current, reconciled, validly-bound active lease.
+        """Return to ``authorized`` ONLY for a fresh, reconciled, locally-bound active lease.
 
         Cryptographic verification alone does not prove current applicability: this enforces
-        reconciled status, active device/session/current-lease bindings, target-hash match,
-        absence of active Pause/Stop commands, UTC validity (``issued_at <= now_utc < expires_at``),
-        and non-stale sequence ordering BEFORE mutating controller state.
+        reconciled status, bounded freshness of ``state.server_time`` vs ``now_utc`` (preventing
+        stale outcomes retained across Pause/Stop commands), single-use consumption of a
+        reconciliation snapshot, mandatory local ``expected_device_id`` binding, active
+        device/session/current-lease bindings, target-hash match, absence of active Pause/Stop
+        commands, UTC validity (``issued_at <= now_utc < expires_at``), and non-stale sequence
+        ordering BEFORE mutating controller state.
         """
+        if not isinstance(expected_device_id, str) or not expected_device_id.strip():
+            raise LeaseAuthorizationError(
+                "expected_device_id is mandatory and must be a non-empty device ID string."
+            )
+        if (
+            isinstance(max_reconciliation_age_seconds, bool)
+            or not isinstance(max_reconciliation_age_seconds, (int, float))
+            or max_reconciliation_age_seconds <= 0
+            or max_reconciliation_age_seconds > MAX_ALLOWED_RECONCILIATION_AGE_SECONDS
+        ):
+            raise LeaseAuthorizationError(
+                "max_reconciliation_age_seconds must be in "
+                f"(0, {MAX_ALLOWED_RECONCILIATION_AGE_SECONDS}]."
+            )
         if not isinstance(now_utc, datetime) or now_utc.tzinfo is None or now_utc.utcoffset() is None:
             raise LeaseAuthorizationError("now_utc must be a timezone-aware UTC datetime.")
         now_u = now_utc.astimezone(timezone.utc)
@@ -174,6 +197,27 @@ class ExhaustionController:
             raise LeaseAuthorizationError(
                 "Reconciliation outcome is missing authoritative backend state snapshot."
             )
+        if (
+            not isinstance(state.server_time, datetime)
+            or state.server_time.tzinfo is None
+            or state.server_time.utcoffset() is None
+        ):
+            raise LeaseAuthorizationError(
+                "Reconciled state.server_time must be a timezone-aware UTC datetime."
+            )
+        server_u = state.server_time.astimezone(timezone.utc)
+        reconciliation_age = (now_u - server_u).total_seconds()
+        if reconciliation_age > max_reconciliation_age_seconds:
+            raise LeaseAuthorizationError(
+                f"Reconciliation snapshot is stale ({reconciliation_age:.1f}s old; "
+                f"max allowed {max_reconciliation_age_seconds:.1f}s)."
+            )
+        if reconciliation_age < -max_reconciliation_age_seconds:
+            raise LeaseAuthorizationError(
+                f"Reconciliation snapshot server_time is skewed ahead of now_utc "
+                f"({-reconciliation_age:.1f}s; max allowed {max_reconciliation_age_seconds:.1f}s)."
+            )
+
         lease = reconciliation.verified_lease
         if lease.authorized_seconds < 1:
             raise LeaseAuthorizationError("Verified lease must have positive authorized_seconds.")
@@ -188,8 +232,10 @@ class ExhaustionController:
             )
         if lease.device_id != state.device.device_id:
             raise LeaseAuthorizationError("Verified lease device_id does not match reconciled device.")
-        if expected_device_id is not None and lease.device_id != expected_device_id:
-            raise LeaseAuthorizationError("Verified lease device_id does not match expected device.")
+        if lease.device_id != expected_device_id:
+            raise LeaseAuthorizationError(
+                "Verified lease device_id does not match local expected_device_id."
+            )
 
         if state.session is None or state.session.status != "active":
             raise LeaseAuthorizationError("Reconciled session must exist and be active.")
@@ -256,6 +302,19 @@ class ExhaustionController:
                 f"{lease.entertainment_session_id}."
             )
 
+        rec_fingerprint = (
+            state.device.device_id,
+            state.session.id,
+            lease.lease_id,
+            lease.sequence_number,
+            server_u,
+        )
+        if rec_fingerprint in self._consumed_reconciliations:
+            raise LeaseAuthorizationError(
+                "Reconciliation snapshot has already been consumed; fresh reconciliation required."
+            )
+
+        self._consumed_reconciliations.add(rec_fingerprint)
         self._state = "authorized"
         self._phase_started_monotonic = None
         self._close_requested_for_instances.clear()

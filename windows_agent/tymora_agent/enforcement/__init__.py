@@ -1,6 +1,7 @@
 """Graceful exhaustion UX and best-effort cutoff controller (Slice O)."""
 
 from tymora_agent.enforcement.cutoff import (
+    DEFAULT_MAX_RECONCILIATION_AGE_SECONDS,
     CutoffStepOutcome,
     EnforcementState,
     ExhaustionController,
@@ -22,6 +23,7 @@ from tymora_agent.enforcement.window_actions import (
 
 __all__ = [
     "CutoffStepOutcome",
+    "DEFAULT_MAX_RECONCILIATION_AGE_SECONDS",
     "EnforcementPreferencesSnapshot",
     "EnforcementState",
     "ExhaustionController",

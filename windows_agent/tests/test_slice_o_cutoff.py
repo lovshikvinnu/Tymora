@@ -284,7 +284,13 @@ def test_cutoff_all_modes_distinct_contracts_and_no_free_usage(
     assert s_still.state == "needs_attention" and s_still.relaunch_blocked is True
 
     # Only a current, reconciled, validly-bound backend lease restores authorized state.
-    ctrl.apply_verified_lease(_reconciled_outcome(), now_utc=BASE_UTC + timedelta(seconds=10))
+    rec_ok = _reconciled_outcome()
+    assert rec_ok.verified_lease is not None
+    ctrl.apply_verified_lease(
+        rec_ok,
+        now_utc=BASE_UTC + timedelta(seconds=10),
+        expected_device_id=rec_ok.verified_lease.device_id,
+    )
     assert ctrl.state == "authorized"
 
 
@@ -463,11 +469,40 @@ def test_apply_verified_lease_validates_freshness_reconciliation_and_bindings() 
 
     # 1. Bare VerifiedLeaseContract (not a ReconciliationOutcome) rejected.
     with pytest.raises(LeaseAuthorizationError):
-        ctrl.apply_verified_lease(valid.verified_lease, now_utc=now)  # type: ignore[arg-type]
+        ctrl.apply_verified_lease(valid.verified_lease, now_utc=now, expected_device_id=dev_id)  # type: ignore[arg-type]
 
-    # 2. Naive datetime rejected.
+    # 1b. Omitting mandatory local expected_device_id fails immediately.
+    with pytest.raises(TypeError):
+        ctrl.apply_verified_lease(valid, now_utc=now)  # type: ignore[call-arg]
+
+    # 2. Naive datetime / blank expected_device_id / invalid max age rejected.
     with pytest.raises(LeaseAuthorizationError):
-        ctrl.apply_verified_lease(valid, now_utc=datetime(2026, 12, 26, 16, 0, 10))
+        ctrl.apply_verified_lease(valid, now_utc=datetime(2026, 12, 26, 16, 0, 10), expected_device_id=dev_id)
+    with pytest.raises(LeaseAuthorizationError):
+        ctrl.apply_verified_lease(valid, now_utc=now, expected_device_id="   ")
+    with pytest.raises(LeaseAuthorizationError):
+        ctrl.apply_verified_lease(valid, now_utc=now, expected_device_id=dev_id, max_reconciliation_age_seconds=0)
+    with pytest.raises(LeaseAuthorizationError):
+        ctrl.apply_verified_lease(valid, now_utc=now, expected_device_id=dev_id, max_reconciliation_age_seconds=61)
+
+    # 2b. Stale reconciliation snapshot (still-valid lease, old state.server_time > 30s ago) rejected!
+    # Simulates backend issuing Pause/Stop after reconciliation while old signed lease hasn't expired.
+    with pytest.raises(LeaseAuthorizationError):
+        ctrl.apply_verified_lease(
+            valid,
+            now_utc=BASE_UTC + timedelta(seconds=31),
+            expected_device_id=dev_id,
+        )
+    assert ctrl.state == "needs_attention"
+
+    # 2c. Future-skewed reconciliation snapshot (state.server_time > 30s ahead of now_utc) rejected!
+    with pytest.raises(LeaseAuthorizationError):
+        ctrl.apply_verified_lease(
+            valid,
+            now_utc=BASE_UTC - timedelta(seconds=31),
+            expected_device_id=dev_id,
+        )
+    assert ctrl.state == "needs_attention"
 
     # 3. Unreconciled / unverified outcome rejected.
     for bad in (
@@ -523,11 +558,11 @@ def test_apply_verified_lease_validates_freshness_reconciliation_and_bindings() 
     with pytest.raises(LeaseAuthorizationError):
         ctrl.apply_verified_lease(valid, now_utc=now, expected_device_id=str(uuid4()))
     with pytest.raises(LeaseAuthorizationError):
-        ctrl.apply_verified_lease(valid, now_utc=now, expected_session_id=str(uuid4()))
+        ctrl.apply_verified_lease(valid, now_utc=now, expected_device_id=dev_id, expected_session_id=str(uuid4()))
     with pytest.raises(LeaseAuthorizationError):
-        ctrl.apply_verified_lease(valid, now_utc=now, expected_target_hash="d" * 64)
+        ctrl.apply_verified_lease(valid, now_utc=now, expected_device_id=dev_id, expected_target_hash="d" * 64)
     with pytest.raises(LeaseAuthorizationError):
-        ctrl.apply_verified_lease(valid, now_utc=now, min_sequence_number=4)
+        ctrl.apply_verified_lease(valid, now_utc=now, expected_device_id=dev_id, min_sequence_number=4)
     assert ctrl.state == "needs_attention"
 
     # 9. Valid current reconciled authorization transitions cleanly to authorized!
@@ -541,10 +576,10 @@ def test_apply_verified_lease_validates_freshness_reconciliation_and_bindings() 
     )
     assert ctrl.state == "authorized"
 
-    # 10. Re-applying that exact same lease after a subsequent exhaustion is rejected as stale!
+    # 10. Re-applying that exact same reconciliation snapshot (even within freshness window) is rejected!
     ctrl.trigger_exhaustion(now_monotonic=100.0)
     with pytest.raises(LeaseAuthorizationError):
-        ctrl.apply_verified_lease(valid, now_utc=now)
+        ctrl.apply_verified_lease(valid, now_utc=now, expected_device_id=dev_id)
     assert ctrl.state == "save_warning"
 
 
