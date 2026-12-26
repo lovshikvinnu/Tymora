@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-26
 - **Baseline:** `main` at `f91ec9f04f58801e0760f8dc7d00cd85f9cded0b35d6620334d56ac98f9b35f3` (PR #27 merged); PR A (`docs(m3): freeze Stage 3.3 implementation contracts`)
-- **Status:** Accepted architecture and frozen implementation contracts (D1–D7 approved). **PR A–G (`#21`–`#27`) are merged; PR H (T8 — Integration & Release Gate) is implemented and pending review/merge.** Stage 3.4 and Stage 3.5 remain gated on separate owner authorization.
+- **Status:** Accepted architecture and frozen implementation contracts (D1–D7 approved). **PR A–G (`#21`–`#27`) are merged; PR H (#28, T8 — Integration & Release Gate) was closed without merge on 2026-12-25 and is not part of `main`.** Stage 3.4 architecture is recorded in ADR-019; implementation and Stage 3.5 remain separately gated.
 - **Scope:** This document records the architecture contract. PR H completes T8 integration tests, security/release audit, and documentation closeout with zero production code, migration, or dependency changes; it does not authorize Stage 3.4/3.5 work.
 
 This addendum is normative for Stage 3.3 wherever the original proposal leaves a question open or conflicts with it. It supersedes the provisional portions of the original architecture proposal §§5–12 and §14. ADR-011–ADR-013 remain accepted; the credential-storage refinement is recorded in accepted ADR-018 (narrow supersession of ADR-013's verifier-only device credential storage sentence; enrollment-token verifiers remain one-way SHA-256).
