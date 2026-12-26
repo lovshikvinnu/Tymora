@@ -8,9 +8,9 @@ Tymora is a personal time-intelligence and productivity reward system. Users ear
 
 ## Current Status
 
-**Phase:** Tymora `v0.1` — **Milestones 1–2 (`PR #9`), Milestone 3 Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 `T1`–`T6` (`PRs #14`–`#19` @ `be07da5`), Stage 3.3 Architecture Baseline (`PR #20` @ `11798bc`), and Stage 3.3 PR A–H (`PRs #21`–`#28`, merge `948e5dd`) Merged**; Stage 3.3 **PR H (#28, T8 — Integration & Release Gate)** merged (`502` local backend tests; **no GitHub Actions CI configured**); **Stage 3.4 and Stage 3.5 remain unimplemented and gated per stage**
+**Phase:** Tymora `v0.1` — **Milestones 1–2 (`PR #9`), Milestone 3 Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 `T1`–`T6` (`PRs #14`–`#19` @ `be07da5`), Stage 3.3 Architecture Baseline (`PR #20` @ `11798bc`), and Stage 3.3 PR A–H (`PRs #21`–`#28`, merge `948e5dd`) Merged**; Stage 3.3 **PR H (#28, T8 — Integration & Release Gate)** merged (`502` local backend tests; **no GitHub Actions CI configured**); **Stage 3.4 architecture is accepted (ADR-019) but implementation is separately gated; Stage 3.5 remains gated**
 
-- Approved architecture decisions: [docs/adr/README.md](docs/adr/README.md) (`ADR-001`–`ADR-004`, `ADR-006`, `ADR-008`–`ADR-018` accepted; `ADR-005` and `ADR-007` superseded by `ADR-011`/`ADR-012`)
+- Approved architecture decisions: [docs/adr/README.md](docs/adr/README.md) (`ADR-001`–`ADR-004`, `ADR-006`, `ADR-008`–`ADR-019` accepted; `ADR-005` and `ADR-007` superseded by `ADR-011`/`ADR-012`)
 - Implementation status & active handoff:
   - [Implementation Status](docs/implementation/IMPLEMENTATION_STATUS.md)
   - [Current Handoff](docs/handoffs/CURRENT_HANDOFF.md)
@@ -32,7 +32,7 @@ New contributors should start at **[docs/README.md](docs/README.md)** for the 5-
 | Category | Key Documents |
 | --- | --- |
 | **Architecture** | [System Overview](docs/architecture/SYSTEM_OVERVIEW.md) · [Core Architecture](docs/architecture/ARCHITECTURE.md) · [Components](docs/architecture/COMPONENTS.md) · [Data Flow](docs/architecture/DATA_FLOW.md) · [Security](docs/architecture/SECURITY.md) |
-| **Planning** | [Stage 3.3 Architecture Proposal](docs/planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE.md) · [Stage 3.3 Resolution](docs/planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md) · [Product Vision](docs/planning/PRODUCT_VISION.md) · [Roadmap (v0.1–v1.0)](docs/planning/ROADMAP.md) · [Feature Backlog](docs/planning/FEATURE_BACKLOG.md) · [Release Plan](docs/planning/RELEASE_PLAN.md) · [Requirements](docs/planning/REQUIREMENTS.md) |
+| **Planning** | [Stage 3.3 Architecture Proposal](docs/planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE.md) · [Stage 3.3 Resolution](docs/planning/MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md) · [Stage 3.4 Windows Agent Architecture](docs/planning/MILESTONE_3_STAGE_3_4_ARCHITECTURE.md) · [Antigravity Handoff](docs/handoffs/STAGE_3_4_ANTIGRAVITY_HANDOFF.md) · [Product Vision](docs/planning/PRODUCT_VISION.md) · [Roadmap (v0.1–v1.0)](docs/planning/ROADMAP.md) · [Feature Backlog](docs/planning/FEATURE_BACKLOG.md) · [Release Plan](docs/planning/RELEASE_PLAN.md) · [Requirements](docs/planning/REQUIREMENTS.md) |
 | **API & Database** | [API Specification](docs/api/API_SPEC.md) · [Database Design](docs/database/DATABASE.md) |
 | **ADRs** | [ADR Index](docs/adr/README.md) (`ADR-001` through `ADR-018`; `ADR-005` & `ADR-007` superseded; `ADR-014`–`ADR-018` accepted & implemented in Stage 3.3 backend) |
 | **Engineering** | [Development Setup](docs/engineering/DEVELOPMENT_SETUP.md) · [Coding Standards & Doc Rules](docs/engineering/CODING_STANDARDS.md) · [Testing Strategy](docs/engineering/TESTING_STRATEGY.md) · [Deployment](docs/engineering/DEPLOYMENT.md) · [Troubleshooting](docs/engineering/TROUBLESHOOTING.md) |
