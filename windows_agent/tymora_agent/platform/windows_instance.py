@@ -23,6 +23,10 @@ class MutexUnavailableError(SingleInstanceError):
     """Raised when the single-instance guarantee cannot be established (fail closed)."""
 
 
+class MutexCleanupError(SingleInstanceError):
+    """Raised when releasing or closing the owned Win32 mutex handle fails."""
+
+
 class Win32MutexApi(Protocol):
     """Injectable Win32 mutex surface for deterministic unit testing."""
 
@@ -124,19 +128,37 @@ class WindowsNamedMutexGuard:
         self._owned = True
 
     def release(self) -> None:
-        """Idempotently release mutex ownership and close the underlying handle."""
+        """Idempotently release mutex ownership and close the handle; raise on Win32 failure."""
         handle = self._handle
         api = self._api
         if handle is None or api is None:
             return
+        # Clear state first so repeated calls never double-close or touch another owner's mutex.
         self._handle = None
         was_owned = self._owned
         self._owned = False
+
+        failures: list[str] = []
+        if was_owned:
+            try:
+                released = api.release_mutex(handle)
+            except OSError as exc:
+                failures.append(f"ReleaseMutex raised {type(exc).__name__}")
+            else:
+                if not released:
+                    failures.append("ReleaseMutex returned false")
         try:
-            if was_owned:
-                api.release_mutex(handle)
-        finally:
-            api.close_handle(handle)
+            closed = api.close_handle(handle)
+        except OSError as exc:
+            failures.append(f"CloseHandle raised {type(exc).__name__}")
+        else:
+            if not closed:
+                failures.append("CloseHandle returned false")
+
+        if failures:
+            raise MutexCleanupError(
+                f"Failed to clean up session mutex {self._mutex_name!r}: {'; '.join(failures)}."
+            )
 
     def __enter__(self) -> WindowsNamedMutexGuard:
         self.acquire()

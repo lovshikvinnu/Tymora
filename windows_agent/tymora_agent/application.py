@@ -69,14 +69,29 @@ class TymoraAgentApp:
             raise
 
     def _handle_startup_failure(self, exc: Exception) -> None:
+        cleanup_error_type: str | None = None
         try:
             if self._mutex_acquired:
-                self._guard.release()
-                self._mutex_acquired = False
+                try:
+                    self._guard.release()
+                except Exception as cleanup_exc:
+                    cleanup_error_type = type(cleanup_exc).__name__
+                finally:
+                    self._mutex_acquired = False
         finally:
-            if self._lifecycle.state in (AgentState.NEW, AgentState.STARTING, AgentState.RUNNING, AgentState.STOPPING):
+            if self._lifecycle.state in (
+                AgentState.NEW,
+                AgentState.STARTING,
+                AgentState.RUNNING,
+                AgentState.STOPPING,
+            ):
                 self._lifecycle.transition_to(AgentState.FAILED)
             if self._logger is not None:
+                if cleanup_error_type is not None:
+                    self._logger.error(
+                        "event=agent_mutex_cleanup_failed state=FAILED error_type=%s",
+                        cleanup_error_type,
+                    )
                 self._logger.error(
                     "event=agent_failed state=FAILED error_type=%s",
                     type(exc).__name__,
@@ -100,28 +115,51 @@ class TymoraAgentApp:
                 else:
                     self._on_stop(logging.getLogger("tymora_agent"))
         except Exception as exc:
-            if logger is not None:
-                logger.error(
-                    "event=agent_stop_error error_type=%s",
-                    type(exc).__name__,
-                )
+            cleanup_error_type: str | None = None
             if self._mutex_acquired:
-                self._guard.release()
-                self._mutex_acquired = False
+                try:
+                    self._guard.release()
+                except Exception as cleanup_exc:
+                    cleanup_error_type = type(cleanup_exc).__name__
+                finally:
+                    self._mutex_acquired = False
             self._lifecycle.transition_to(AgentState.FAILED)
             if logger is not None:
+                if cleanup_error_type is not None:
+                    logger.error(
+                        "event=agent_mutex_cleanup_failed state=FAILED error_type=%s",
+                        cleanup_error_type,
+                    )
+                logger.error(
+                    "event=agent_stop_error state=FAILED error_type=%s",
+                    type(exc).__name__,
+                )
                 close_logging(logger)
                 self._logger = None
             raise
-        else:
-            if self._mutex_acquired:
+
+        # Normal stop hook succeeded — mutex cleanup failure MUST transition to FAILED, not STOPPED.
+        if self._mutex_acquired:
+            try:
                 self._guard.release()
+            except Exception as cleanup_exc:
                 self._mutex_acquired = False
-            self._lifecycle.transition_to(AgentState.STOPPED)
-            if logger is not None:
-                logger.info("event=agent_stopped state=STOPPED")
-                close_logging(logger)
-                self._logger = None
+                self._lifecycle.transition_to(AgentState.FAILED)
+                if logger is not None:
+                    logger.error(
+                        "event=agent_mutex_cleanup_failed state=FAILED error_type=%s",
+                        type(cleanup_exc).__name__,
+                    )
+                    close_logging(logger)
+                    self._logger = None
+                raise
+            self._mutex_acquired = False
+
+        self._lifecycle.transition_to(AgentState.STOPPED)
+        if logger is not None:
+            logger.info("event=agent_stopped state=STOPPED")
+            close_logging(logger)
+            self._logger = None
 
     def run(self, stop_event: threading.Event | None = None) -> int:
         """Start, wait cleanly on ``stop_event`` (no busy polling), and shut down cleanly."""

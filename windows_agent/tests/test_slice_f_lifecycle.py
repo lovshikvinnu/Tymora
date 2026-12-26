@@ -20,6 +20,7 @@ from tymora_agent.platform.windows_instance import (
     ERROR_ACCESS_DENIED,
     ERROR_ALREADY_EXISTS,
     AlreadyRunningError,
+    MutexCleanupError,
     MutexUnavailableError,
     WindowsNamedMutexGuard,
 )
@@ -277,3 +278,93 @@ def test_windows_module_entrypoint_clean_exit(tmp_path: Path) -> None:
     content = log_path.read_text(encoding="utf-8")
     assert "event=agent_running" in content
     assert "event=agent_stopped" in content
+
+
+def test_mutex_release_and_close_failures_raise_typed_error_and_fail_stop(tmp_path: Path) -> None:
+    """PR #36 review fix: ReleaseMutex / CloseHandle failures raise MutexCleanupError and fail app.stop()."""
+
+    class _FailMutexApi(_FakeMutexApi):
+        def __init__(self, *, release_ok: bool = True, close_ok: bool = True) -> None:
+            super().__init__(create_result=(55, 0))
+            self.release_ok = release_ok
+            self.close_ok = close_ok
+
+        def release_mutex(self, handle: int) -> bool:
+            self.released.append(handle)
+            return self.release_ok
+
+        def close_handle(self, handle: int) -> bool:
+            self.closed.append(handle)
+            return self.close_ok
+
+    # ReleaseMutex returns False -> still closes handle, raises MutexCleanupError, double release is safe no-op.
+    rel_api = _FailMutexApi(release_ok=False, close_ok=True)
+    g_rel = WindowsNamedMutexGuard(r"Local\TestRelFail", api=rel_api)
+    g_rel.acquire()
+    with pytest.raises(MutexCleanupError, match="ReleaseMutex returned false"):
+        g_rel.release()
+    assert rel_api.released == [55]
+    assert rel_api.closed == [55]
+    g_rel.release()  # idempotent
+    assert rel_api.released == [55]
+    assert rel_api.closed == [55]
+
+    # CloseHandle returns False -> raises MutexCleanupError, double release is safe no-op.
+    cls_api = _FailMutexApi(release_ok=True, close_ok=False)
+    g_cls = WindowsNamedMutexGuard(r"Local\TestClsFail", api=cls_api)
+    g_cls.acquire()
+    with pytest.raises(MutexCleanupError, match="CloseHandle returned false"):
+        g_cls.release()
+    assert cls_api.released == [55]
+    assert cls_api.closed == [55]
+    g_cls.release()
+    assert cls_api.closed == [55]
+
+    # App.stop() must transition to FAILED (NOT STOPPED) when mutex cleanup fails.
+    stop_api = _FailMutexApi(release_ok=False, close_ok=True)
+    cfg = AgentConfig.from_data_dir(tmp_path / "stop_fail")
+    app = TymoraAgentApp(cfg, instance_guard=WindowsNamedMutexGuard(cfg.mutex_name, api=stop_api))
+    app.start()
+    assert app.state == AgentState.RUNNING
+    with pytest.raises(MutexCleanupError):
+        app.stop()
+    assert app.state == AgentState.FAILED
+    log_text = (cfg.log_dir / LOG_FILENAME).read_text(encoding="utf-8")
+    assert "event=agent_mutex_cleanup_failed" in log_text
+    assert "event=agent_stopped" not in log_text
+
+
+def test_startup_failure_with_mutex_cleanup_failure_preserves_original_error(tmp_path: Path) -> None:
+    """PR #36 review fix: mutex cleanup errors during startup failure cannot mask original error or skip close."""
+
+    class _BoomReleaseApi(_FakeMutexApi):
+        def release_mutex(self, handle: int) -> bool:
+            self.released.append(handle)
+            return False
+
+    cfg = AgentConfig.from_data_dir(tmp_path / "double_fail")
+    api = _BoomReleaseApi(create_result=(66, 0))
+
+    class _OriginalStartupError(RuntimeError):
+        pass
+
+    def _boom(_cfg, _log):
+        raise _OriginalStartupError("original failure")
+
+    app = TymoraAgentApp(
+        cfg,
+        instance_guard=WindowsNamedMutexGuard(cfg.mutex_name, api=api),
+        on_start=_boom,
+    )
+    with pytest.raises(_OriginalStartupError, match="original failure"):
+        app.start()
+
+    assert app.state == AgentState.FAILED
+    assert api.released == [66]
+    assert api.closed == [66]
+    # Log file handlers are closed cleanly and both events are recorded without secrets.
+    assert app._logger is None
+    log_text = (cfg.log_dir / LOG_FILENAME).read_text(encoding="utf-8")
+    assert "event=agent_mutex_cleanup_failed" in log_text
+    assert "MutexCleanupError" in log_text
+    assert "event=agent_failed state=FAILED error_type=_OriginalStartupError" in log_text

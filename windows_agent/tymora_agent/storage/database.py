@@ -141,27 +141,30 @@ class AgentDatabase:
             verify_sqlite_integrity(conn)
             version = apply_migrations(conn)
             verify_sqlite_integrity(conn)
+            if self._enforce_windows_acl and sys.platform == "win32":
+                for candidate in (
+                    self._db_path,
+                    Path(f"{self._db_path}-wal"),
+                    Path(f"{self._db_path}-shm"),
+                ):
+                    if candidate.exists():
+                        protect_file_current_user(candidate, sid=self._owner_sid)
         except (CorruptDatabaseError, UnsupportedSchemaVersionError, DatabaseIntegrityError):
             conn.close()
+            self._conn = None
             raise
         except sqlite3.DatabaseError as exc:
             conn.close()
+            self._conn = None
             raise CorruptDatabaseError(
                 f"Database error during initialization (preserved untouched): {exc}"
             ) from exc
         except Exception:
             conn.close()
+            self._conn = None
             raise
 
         self._conn = conn
-        if self._enforce_windows_acl and sys.platform == "win32":
-            for candidate in (
-                self._db_path,
-                Path(f"{self._db_path}-wal"),
-                Path(f"{self._db_path}-shm"),
-            ):
-                if candidate.exists():
-                    protect_file_current_user(candidate, sid=self._owner_sid)
         return version
 
     def get_connection(self) -> sqlite3.Connection:

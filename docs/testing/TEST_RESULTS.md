@@ -642,3 +642,21 @@
   - `python -m pip check` → `No broken requirements found.` (exit `0`).
   - `git diff --check` → clean (exit `0`).
 - **Dependencies:** `windows_agent/requirements.txt` has zero third-party runtime dependencies (pure Python 3.12 stdlib + Win32 `ctypes`). `windows_agent/requirements-dev.txt` pins `pytest==9.2.0`.
+
+## Run #28 — PR #36 Independent Review Corrections (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-agent-foundation-pair-fg` (review corrections for `PR #36`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`): **`20 passed in 1.05s`** (exit `0`; up from `16`, `+4` new regression tests covering `ReleaseMutex`/`CloseHandle` failure handling, startup+cleanup double failure, post-migration ACL failure cleanup, and locale-independent Win32 DACL verification).
+  - Real Windows integration test `test_windows_restrictive_owner_only_acl_applied_and_verified` verified via Win32 `GetNamedSecurityInfoW` / `GetSecurityDescriptorControl` / `GetAce` / `ConvertSidToStringSidW` that after stripping extra explicit ACEs (`S-1-3-4`, `S-1-5-18`, `S-1-5-32-544`), `SE_DACL_PROTECTED=True` and strictly one explicit Full Control ACE for the current user SID remain.
+  - Full backend regression suite (`backend/tests`): **`575 passed, 1285 warnings in 197.78s`** (exit `0`; zero backend files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).

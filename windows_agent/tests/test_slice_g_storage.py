@@ -12,6 +12,12 @@ from uuid import uuid4
 import pytest
 
 from tymora_agent.platform.windows_acl import (
+    ACCESS_ALLOWED_ACE_TYPE,
+    FILE_ALL_ACCESS,
+    INHERITED_ACE,
+    AceInfo,
+    AclProtectionError,
+    DaclSnapshot,
     get_current_user_sid,
     protect_directory_current_user,
     verify_owner_only_acl,
@@ -297,3 +303,115 @@ def test_windows_restrictive_owner_only_acl_applied_and_verified(tmp_path: Path)
     log_dir = agent_dir / "logs"
     protect_directory_current_user(log_dir, sid=sid)
     verify_owner_only_acl(log_dir, expected_sid=sid)
+
+
+def test_acl_failure_after_db_init_closes_connection_and_preserves_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #36 review fix: ACL failure post-migration closes connection, clears _conn, and preserves DB/WAL/SHM."""
+    import tymora_agent.storage.database as db_mod
+
+    db_path = tmp_path / "acl_fail" / "agent.db"
+    # Pre-create a valid migrated DB with metadata so we prove it is preserved untouched.
+    with AgentDatabase(db_path, enforce_windows_acl=False) as seed_db:
+        with seed_db.immediate_transaction() as conn:
+            repository.set_metadata(conn, key="agent_note", value="preserve-me")
+    db_bytes_before = db_path.read_bytes()
+
+    monkeypatch.setattr(db_mod.sys, "platform", "win32")
+    monkeypatch.setattr(db_mod, "protect_directory_current_user", lambda _p: "S-1-5-21-1-2-3-1000")
+
+    def _fail_file_acl(_path: Path, *, sid: str | None = None) -> str:
+        raise AclProtectionError("simulated ACL failure")
+
+    monkeypatch.setattr(db_mod, "protect_file_current_user", _fail_file_acl)
+
+    failing_db = AgentDatabase(db_path, enforce_windows_acl=True)
+    with pytest.raises(AclProtectionError, match="simulated ACL failure"):
+        failing_db.initialize()
+
+    assert failing_db.is_open is False
+    assert failing_db._conn is None
+    assert db_path.exists()
+    assert db_path.read_bytes() == db_bytes_before
+    # Confirm database remains readable and intact.
+    with AgentDatabase(db_path, enforce_windows_acl=False) as check_db:
+        assert repository.get_metadata(check_db.get_connection(), "agent_note") == "preserve-me"
+
+
+def test_verify_owner_only_acl_rejects_unexpected_principals_inherited_aces_and_unprotected_dacl(
+    tmp_path: Path,
+) -> None:
+    """PR #36 review fix: locale-independent DACL verification checks SIDs, inheritance, and protection."""
+    owner = "S-1-5-21-111-222-333-1001"
+    other = "S-1-5-32-545"  # BUILTIN\Users
+    target = tmp_path / "sample.db"
+
+    # Valid protected owner-only DACL passes.
+    good = DaclSnapshot(
+        protected=True,
+        aces=(AceInfo(ace_type=ACCESS_ALLOWED_ACE_TYPE, ace_flags=0, mask=FILE_ALL_ACCESS, sid=owner),),
+    )
+    verify_owner_only_acl(target, expected_sid=owner, inspector=lambda _p: good)
+
+    # Unexpected principal SID rejected.
+    with pytest.raises(AclProtectionError, match="Unexpected principal SID"):
+        verify_owner_only_acl(
+            target,
+            expected_sid=owner,
+            inspector=lambda _p: DaclSnapshot(
+                protected=True,
+                aces=(
+                    AceInfo(ace_type=ACCESS_ALLOWED_ACE_TYPE, ace_flags=0, mask=FILE_ALL_ACCESS, sid=owner),
+                    AceInfo(ace_type=ACCESS_ALLOWED_ACE_TYPE, ace_flags=0, mask=FILE_ALL_ACCESS, sid=other),
+                ),
+            ),
+        )
+
+    # Inherited ACE rejected.
+    with pytest.raises(AclProtectionError, match="Inherited ACE detected"):
+        verify_owner_only_acl(
+            target,
+            expected_sid=owner,
+            inspector=lambda _p: DaclSnapshot(
+                protected=True,
+                aces=(
+                    AceInfo(
+                        ace_type=ACCESS_ALLOWED_ACE_TYPE,
+                        ace_flags=INHERITED_ACE,
+                        mask=FILE_ALL_ACCESS,
+                        sid=owner,
+                    ),
+                ),
+            ),
+        )
+
+    # Unprotected DACL rejected.
+    with pytest.raises(AclProtectionError, match="SE_DACL_PROTECTED"):
+        verify_owner_only_acl(
+            target,
+            expected_sid=owner,
+            inspector=lambda _p: DaclSnapshot(
+                protected=False,
+                aces=(AceInfo(ace_type=ACCESS_ALLOWED_ACE_TYPE, ace_flags=0, mask=FILE_ALL_ACCESS, sid=owner),),
+            ),
+        )
+
+    # NULL/empty DACL rejected.
+    with pytest.raises(AclProtectionError, match="empty or NULL"):
+        verify_owner_only_acl(
+            target,
+            expected_sid=owner,
+            inspector=lambda _p: DaclSnapshot(protected=True, aces=()),
+        )
+
+    # Missing full-control mask rejected.
+    with pytest.raises(AclProtectionError, match="full-control ACE"):
+        verify_owner_only_acl(
+            target,
+            expected_sid=owner,
+            inspector=lambda _p: DaclSnapshot(
+                protected=True,
+                aces=(AceInfo(ace_type=ACCESS_ALLOWED_ACE_TYPE, ace_flags=0, mask=0x00120089, sid=owner),),
+            ),
+        )
