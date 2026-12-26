@@ -152,6 +152,46 @@ def list_pending_outbox_reports(conn: sqlite3.Connection) -> list[OutboxReportRe
     return [_row_to_outbox(r) for r in rows]
 
 
+def list_needs_attention_outbox_reports(conn: sqlite3.Connection) -> list[OutboxReportRecord]:
+    rows = conn.execute(
+        "SELECT * FROM report_outbox WHERE status = 'needs_attention' ORDER BY created_at ASC, lease_id ASC"
+    ).fetchall()
+    return [_row_to_outbox(r) for r in rows]
+
+
+def requeue_outbox_report_for_retry(
+    conn: sqlite3.Connection,
+    *,
+    lease_id: str,
+    reason_code: str,
+    attempted_at: str | None = None,
+) -> tuple[OutboxReportRecord, int, str | None]:
+    """Explicitly requeue a ``needs_attention`` report back to ``pending`` without altering payload/key.
+
+    Returns ``(updated_record, previous_retry_count, previous_error_code)`` so callers can audit
+    the transition in ``recovery_journal``.
+    """
+    existing = get_outbox_report(conn, lease_id)
+    if existing is None:
+        raise LookupError(f"Outbox report not found for lease_id={lease_id!r}.")
+    if existing.status == "acknowledged":
+        raise ImmutableOutboxError("Cannot requeue an already acknowledged outbox report.")
+    if existing.status != "needs_attention":
+        raise ValueError(
+            f"Only needs_attention outbox reports can be requeued (got status={existing.status!r})."
+        )
+    ts = attempted_at if attempted_at is not None else utc_now_iso()
+    conn.execute(
+        "UPDATE report_outbox SET status = 'pending', retry_count = 0, "
+        "last_attempt_at = ?, last_error_code = ?, next_retry_at = NULL "
+        "WHERE lease_id = ?",
+        (ts, reason_code, lease_id),
+    )
+    updated = get_outbox_report(conn, lease_id)
+    assert updated is not None
+    return updated, existing.retry_count, existing.last_error_code
+
+
 def record_outbox_retry(
     conn: sqlite3.Connection,
     *,

@@ -4,39 +4,73 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import sys
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 
 from tymora_agent.enforcement import (
-    EnforcementPreferencesSnapshot,
     ExhaustionController,
     PreferenceValidationError,
     Win32WindowActionAdapter,
+    detect_save_prompt_in_windows,
     parse_enforcement_preferences,
 )
+from tymora_agent.monitoring.models import ProcessInstanceKey
 from tymora_agent.security import VerifiedLeaseContract
 
 BASE_UTC = datetime(2026, 12, 26, 16, 0, 0, tzinfo=timezone.utc)
 
 
-class _FakeWindowActions:
-    def __init__(self, *, save_prompt_pids: set[int] | None = None, terminate_ok: bool = True) -> None:
-        self.save_prompt_pids = set(save_prompt_pids or ())
-        self.terminate_ok = terminate_ok
-        self.close_sent: list[int] = []
-        self.terminated: list[int] = []
+def _inst(pid: int, created: int = 1000, session_id: int = 1) -> ProcessInstanceKey:
+    return ProcessInstanceKey(pid=pid, creation_filetime_100ns=created, session_id=session_id)
 
-    def request_graceful_close(self, pid: int) -> bool:
-        self.close_sent.append(pid)
+
+class _FakeWindowActions:
+    def __init__(
+        self,
+        *,
+        save_prompt_instances: set[ProcessInstanceKey] | None = None,
+        live_instances: set[ProcessInstanceKey] | None = None,
+        replace_on_prompt_check: set[ProcessInstanceKey] | None = None,
+        supports_safe_force_termination: bool = True,
+        terminate_ok: bool = True,
+    ) -> None:
+        self.save_prompt_instances = set(save_prompt_instances or ())
+        self.live_instances = None if live_instances is None else set(live_instances)
+        self.replace_on_prompt_check = set(replace_on_prompt_check or ())
+        self.supports_safe_force_termination = supports_safe_force_termination
+        self.terminate_ok = terminate_ok
+        self.close_sent: list[ProcessInstanceKey] = []
+        self.terminated: list[ProcessInstanceKey] = []
+        self.prompt_checks: list[tuple[ProcessInstanceKey, tuple[ProcessInstanceKey, ...]]] = []
+
+    def is_same_live_instance(self, instance: ProcessInstanceKey) -> bool:
+        if self.live_instances is None:
+            return True
+        return instance in self.live_instances
+
+    def request_graceful_close(self, instance: ProcessInstanceKey) -> bool:
+        self.close_sent.append(instance)
         return True
 
-    def has_active_save_prompt(self, pid: int) -> bool:
-        return pid in self.save_prompt_pids
+    def has_active_save_prompt(
+        self,
+        instance: ProcessInstanceKey,
+        *,
+        related_instances: tuple[ProcessInstanceKey, ...] = (),
+    ) -> bool:
+        self.prompt_checks.append((instance, related_instances))
+        if instance in self.replace_on_prompt_check and self.live_instances is not None:
+            # Simulate process exiting or PID being reused between save-prompt check and terminate!
+            self.live_instances.discard(instance)
+        if instance in self.save_prompt_instances:
+            return True
+        return any(rel in self.save_prompt_instances for rel in related_instances)
 
-    def terminate_process(self, pid: int) -> bool:
+    def terminate_process(self, instance: ProcessInstanceKey) -> bool:
         if self.terminate_ok:
-            self.terminated.append(pid)
+            self.terminated.append(instance)
             return True
         return False
 
@@ -99,51 +133,97 @@ def test_parse_enforcement_preferences_strict_validation() -> None:
 
 
 @pytest.mark.parametrize(
-    "mode,warn_blocked",
+    "mode,warn_blocked,warn_persistent,warn_scope,warn_deferred,post_persistent,post_scope",
     [
-        ("close_and_lock", True),
-        ("close_without_persistent_lock", True),
-        ("keep_open_during_grace", False),
+        ("close_and_lock", True, True, "persistent_until_authorized", False, True, "persistent_until_authorized"),
+        ("close_without_persistent_lock", True, False, "session_until_authorized", False, False, "session_until_authorized"),
+        ("keep_open_during_grace", False, False, "none", True, False, "session_until_authorized"),
     ],
 )
-def test_cutoff_all_modes_warning_graceful_close_and_no_free_usage(mode: str, warn_blocked: bool) -> None:
+def test_cutoff_all_modes_distinct_contracts_and_no_free_usage(
+    mode: str,
+    warn_blocked: bool,
+    warn_persistent: bool,
+    warn_scope: str,
+    warn_deferred: bool,
+    post_persistent: bool,
+    post_scope: str,
+) -> None:
     actions = _FakeWindowActions()
     prefs = parse_enforcement_preferences(_valid_prefs_dict(mode))
     ctrl = ExhaustionController(preferences=prefs, window_actions=actions)
+    app_inst = _inst(500, created=1111)
 
     ctrl.trigger_exhaustion(now_monotonic=100.0, reason_code="LEASE_EXPIRED")
     # During 30s save warning: zero close requests, zero forced kills, zero authorized grace usage!
-    s_warn = ctrl.step(now_monotonic=110.0, active_pids_by_app={"app-a": (500,)})
+    s_warn = ctrl.step(now_monotonic=110.0, active_instances_by_app={"app-a": (app_inst,)})
     assert s_warn.state == "save_warning"
+    assert s_warn.exhaustion_mode == mode
     assert s_warn.save_warning_active is True
     assert s_warn.relaunch_blocked is warn_blocked
+    assert s_warn.persistent_lock_active is warn_persistent
+    assert s_warn.lock_scope == warn_scope
+    assert s_warn.close_deferred_for_grace is warn_deferred
     assert s_warn.authorized_grace_usage_seconds == 0
     assert actions.close_sent == [] and actions.terminated == []
 
     # At t=130 -> transitions to graceful_close_requested, sends WM_CLOSE once.
-    s_close = ctrl.step(now_monotonic=130.0, active_pids_by_app={"app-a": (500,)})
+    s_close = ctrl.step(now_monotonic=130.0, active_instances_by_app={"app-a": (app_inst,)})
     assert s_close.state == "graceful_close_requested"
     assert s_close.relaunch_blocked is True
+    assert s_close.persistent_lock_active is post_persistent
+    assert s_close.lock_scope == post_scope
+    assert s_close.close_deferred_for_grace is False
     assert s_close.authorized_grace_usage_seconds == 0
-    assert actions.close_sent == [500] and actions.terminated == []
+    assert actions.close_sent == [app_inst] and actions.terminated == []
 
     # App closes cleanly at t=140 -> blocked (relaunch prevented until new verified lease).
-    s_closed = ctrl.step(now_monotonic=140.0, active_pids_by_app={})
+    s_closed = ctrl.step(now_monotonic=140.0, active_instances_by_app={})
     assert s_closed.state == "blocked" and s_closed.reason_code == "CLOSED_CLEANLY"
     assert s_closed.relaunch_blocked is True
+    assert s_closed.persistent_lock_active is post_persistent
+    assert s_closed.lock_scope == post_scope
+
+    # None of the three modes resumes authorized without a verified backend lease!
+    s_still = ctrl.step(now_monotonic=500.0, active_instances_by_app={"app-a": (_inst(501, created=2222),)})
+    assert s_still.state == "needs_attention" and s_still.relaunch_blocked is True
 
     # Only a verified backend lease restores authorized state (never local preference/timeout).
     ctrl.apply_verified_lease(_new_lease())
     assert ctrl.state == "authorized"
 
 
+def test_cutoff_pid_reuse_does_not_suppress_close_or_accept_bare_pids() -> None:
+    actions = _FakeWindowActions()
+    ctrl = ExhaustionController(window_actions=actions)
+    ctrl.trigger_exhaustion(now_monotonic=0.0)
+
+    # Bare integer PIDs MUST be rejected.
+    with pytest.raises(TypeError):
+        ctrl.step(now_monotonic=30.0, active_instances_by_app={"app-a": (500,)})  # type: ignore[arg-type]
+
+    old_inst = _inst(500, created=1000, session_id=1)
+    reused_inst = _inst(500, created=2000, session_id=1)
+
+    s1 = ctrl.step(now_monotonic=30.0, active_instances_by_app={"app-a": (old_inst,)})
+    assert s1.graceful_close_sent_instances == (old_inst,)
+    # Same instance does not receive duplicate WM_CLOSE.
+    s2 = ctrl.step(now_monotonic=35.0, active_instances_by_app={"app-a": (old_inst,)})
+    assert s2.graceful_close_sent_instances == ()
+    # Same PID reused with a NEW creation_filetime_100ns MUST receive a fresh WM_CLOSE!
+    s3 = ctrl.step(now_monotonic=40.0, active_instances_by_app={"app-a": (reused_inst,)})
+    assert s3.graceful_close_sent_instances == (reused_inst,)
+    assert actions.close_sent == [old_inst, reused_inst]
+
+
 def test_cutoff_save_prompt_protection_default_no_force_and_opt_in_force() -> None:
     # 1. Default (force_terminate_opt_in empty): app remains open after close wait -> needs_attention, NEVER killed!
+    i1 = _inst(101, created=1001)
     act_default = _FakeWindowActions()
     ctrl_default = ExhaustionController(window_actions=act_default)
     ctrl_default.trigger_exhaustion(now_monotonic=0.0)
-    ctrl_default.step(now_monotonic=30.0, active_pids_by_app={"app-a": (101,)})
-    s_timeout = ctrl_default.step(now_monotonic=60.0, active_pids_by_app={"app-a": (101,)})
+    ctrl_default.step(now_monotonic=30.0, active_instances_by_app={"app-a": (i1,)})
+    s_timeout = ctrl_default.step(now_monotonic=60.0, active_instances_by_app={"app-a": (i1,)})
     assert s_timeout.state == "needs_attention"
     assert s_timeout.reason_code == "PROCESS_REMAINS_OPEN"
     assert s_timeout.health_state == "needs_attention"
@@ -151,39 +231,125 @@ def test_cutoff_save_prompt_protection_default_no_force_and_opt_in_force() -> No
     assert act_default.terminated == []
 
     # 2. Explicit force opt-in WITH active save prompt -> STILL NEVER force-killed!
-    act_save = _FakeWindowActions(save_prompt_pids={202})
+    i2 = _inst(202, created=2002)
+    act_save = _FakeWindowActions(save_prompt_instances={i2})
     ctrl_save = ExhaustionController(
         window_actions=act_save,
         force_terminate_opt_in={"app-a": True},
     )
     ctrl_save.trigger_exhaustion(now_monotonic=0.0)
-    ctrl_save.step(now_monotonic=30.0, active_pids_by_app={"app-a": (202,)})
-    s_save = ctrl_save.step(now_monotonic=60.0, active_pids_by_app={"app-a": (202,)})
+    ctrl_save.step(now_monotonic=30.0, active_instances_by_app={"app-a": (i2,)})
+    s_save = ctrl_save.step(now_monotonic=60.0, active_instances_by_app={"app-a": (i2,)})
     assert s_save.state == "needs_attention"
     assert s_save.reason_code == "SAVE_PROMPT_ACTIVE"
-    assert s_save.save_prompt_protected_pids == (202,)
+    assert s_save.save_prompt_protected_instances == (i2,)
     assert act_save.close_sent == [] and act_save.terminated == []
 
-    # 3. Explicit force opt-in WITHOUT save prompt after grace elapses -> terminates once cleanly.
-    act_opt = _FakeWindowActions()
+    # 3. Explicit force opt-in WITH helper-process dialog -> NEVER force-killed!
+    target = _inst(303, created=3003)
+    helper = _inst(304, created=3004)
+    act_helper = _FakeWindowActions(save_prompt_instances={helper})
+    ctrl_helper = ExhaustionController(
+        window_actions=act_helper,
+        force_terminate_opt_in={"app-a": True},
+    )
+    ctrl_helper.trigger_exhaustion(now_monotonic=0.0)
+    ctrl_helper.step(
+        now_monotonic=30.0,
+        active_instances_by_app={"app-a": (target,)},
+        related_instances_by_app={"app-a": (helper,)},
+    )
+    s_helper = ctrl_helper.step(
+        now_monotonic=60.0,
+        active_instances_by_app={"app-a": (target,)},
+        related_instances_by_app={"app-a": (helper,)},
+    )
+    assert s_helper.state == "needs_attention"
+    assert s_helper.reason_code == "SAVE_PROMPT_ACTIVE"
+    assert act_helper.terminated == []
+
+    # 4. Process exits or PID is reused between save-prompt check and terminate -> NEVER killed!
+    raced = _inst(404, created=4004)
+    act_race = _FakeWindowActions(live_instances={raced}, replace_on_prompt_check={raced})
+    ctrl_race = ExhaustionController(
+        window_actions=act_race,
+        force_terminate_opt_in={"app-a": True},
+    )
+    ctrl_race.trigger_exhaustion(now_monotonic=0.0)
+    ctrl_race.step(now_monotonic=30.0, active_instances_by_app={"app-a": (raced,)})
+    s_race = ctrl_race.step(now_monotonic=60.0, active_instances_by_app={"app-a": (raced,)})
+    assert s_race.state == "needs_attention"
+    assert s_race.reason_code == "PROCESS_INSTANCE_CHANGED"
+    assert act_race.terminated == []
+
+    # 5. Adapter explicitly certifying safe force termination, same live instance, zero prompts -> terminates once.
+    i5 = _inst(505, created=5005)
+    act_opt = _FakeWindowActions(live_instances={i5}, supports_safe_force_termination=True)
     ctrl_opt = ExhaustionController(
         window_actions=act_opt,
         force_terminate_opt_in={"app-a": True},
     )
     ctrl_opt.trigger_exhaustion(now_monotonic=0.0)
-    ctrl_opt.step(now_monotonic=30.0, active_pids_by_app={"app-a": (303,)})
-    s_term = ctrl_opt.step(now_monotonic=60.0, active_pids_by_app={"app-a": (303,)})
+    ctrl_opt.step(now_monotonic=30.0, active_instances_by_app={"app-a": (i5,)})
+    s_term = ctrl_opt.step(now_monotonic=60.0, active_instances_by_app={"app-a": (i5,)})
     assert s_term.state == "blocked"
     assert s_term.reason_code == "FORCE_TERMINATED_OPT_IN"
-    assert s_term.force_terminated_pids == (303,)
-    assert act_opt.terminated == [303]
+    assert s_term.force_terminated_instances == (i5,)
+    assert act_opt.terminated == [i5]
+
+
+def test_detect_save_prompt_catches_helper_owned_dialog() -> None:
+    # Target PID 100 is visible & enabled; SEPARATE helper PID 200 owns a #32770 dialog whose GW_OWNER is PID 100!
+    assert (
+        detect_save_prompt_in_windows(
+            monitored_pids=frozenset({100}),
+            visible_windows=[
+                (100, "MainAppWindow", 0, None),
+                (200, "#32770", 0, 100),
+            ],
+        )
+        is True
+    )
+    # Unrelated dialog owned by unrelated process -> does NOT falsely trigger.
+    assert (
+        detect_save_prompt_in_windows(
+            monitored_pids=frozenset({100}),
+            visible_windows=[
+                (100, "MainAppWindow", 0, None),
+                (300, "#32770", 0, 300),
+            ],
+        )
+        is False
+    )
+
+
+def test_win32_adapter_force_termination_fails_closed_even_when_opted_in() -> None:
+    adapter = Win32WindowActionAdapter()
+    assert adapter.supports_safe_force_termination is False
+    target = _inst(606, created=6006)
+    assert adapter.terminate_process(target) is False
+
+    ctrl = ExhaustionController(window_actions=adapter, force_terminate_opt_in={"app-a": True})
+    ctrl.trigger_exhaustion(now_monotonic=0.0)
+    with (
+        patch.object(adapter, "has_active_save_prompt", return_value=False),
+        patch.object(adapter, "request_graceful_close", return_value=True),
+        patch.object(adapter, "is_same_live_instance", return_value=True),
+    ):
+        ctrl.step(now_monotonic=30.0, active_instances_by_app={"app-a": (target,)})
+        s_fc = ctrl.step(now_monotonic=60.0, active_instances_by_app={"app-a": (target,)})
+    assert s_fc.state == "needs_attention"
+    assert s_fc.reason_code == "FORCE_TERMINATION_UNSAFE_FAIL_CLOSED"
+    assert s_fc.force_terminated_instances == ()
 
 
 @pytest.mark.windows
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows-native adapter safety check")
 def test_windows_window_action_adapter_safe_guards() -> None:
     adapter = Win32WindowActionAdapter()
-    # Invalid PID fails safe (refuses force-kill, sends no close).
-    assert adapter.has_active_save_prompt(-1) is True
-    assert adapter.request_graceful_close(-1) is False
-    assert adapter.terminate_process(-1) is False
+    bad = _inst(-1, created=0, session_id=0)
+    # Invalid instance fails safe (refuses force-kill, sends no close).
+    assert adapter.is_same_live_instance(bad) is False
+    assert adapter.has_active_save_prompt(bad) is True
+    assert adapter.request_graceful_close(bad) is False
+    assert adapter.terminate_process(bad) is False

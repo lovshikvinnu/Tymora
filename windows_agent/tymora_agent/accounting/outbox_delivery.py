@@ -35,6 +35,7 @@ from tymora_agent.storage.repository import (
     mark_outbox_acknowledged,
     mark_outbox_needs_attention,
     record_outbox_retry,
+    requeue_outbox_report_for_retry,
     utc_now_iso,
 )
 
@@ -136,6 +137,98 @@ def _next_retry_iso(retry_count_after: int, now_dt: datetime, base: float, cap: 
     return _to_iso_z(now_dt + timedelta(seconds=delay))
 
 
+def _record_retry_or_needs_attention(
+    *,
+    database: AgentDatabase,
+    rec: OutboxReportRecord,
+    code: str,
+    resolved_now: datetime,
+    now_iso: str,
+    base_backoff_seconds: float,
+    max_backoff_seconds: float,
+    max_attempts: int,
+) -> DeliveryAttemptResult:
+    next_count = rec.retry_count + 1
+    if next_count >= max_attempts:
+        with database.immediate_transaction() as conn:
+            mark_outbox_needs_attention(
+                conn,
+                lease_id=rec.lease_id,
+                last_error_code=code,
+                last_attempt_at=now_iso,
+            )
+            append_journal_entry(
+                conn,
+                event_type="report_needs_attention",
+                state="needs_attention",
+                reference_id=rec.lease_id,
+                details_json=json.dumps(
+                    {"reason_code": code, "retry_count": next_count}, separators=(",", ":")
+                ),
+                created_at=now_iso,
+            )
+        return DeliveryAttemptResult(
+            lease_id=rec.lease_id,
+            outcome="needs_attention",
+            reason_code=code,
+        )
+
+    next_due = _next_retry_iso(next_count, resolved_now, base_backoff_seconds, max_backoff_seconds)
+    with database.immediate_transaction() as conn:
+        record_outbox_retry(
+            conn,
+            lease_id=rec.lease_id,
+            last_error_code=code,
+            last_attempt_at=now_iso,
+            next_retry_at=next_due,
+        )
+    return DeliveryAttemptResult(
+        lease_id=rec.lease_id,
+        outcome="retry_scheduled",
+        reason_code=code,
+    )
+
+
+def requeue_needs_attention_report(
+    database: AgentDatabase,
+    *,
+    lease_id: str,
+    reason_code: str = "OWNER_RETRY_REQUESTED",
+    now_utc: datetime | None = None,
+) -> OutboxReportRecord:
+    """Explicit recovery helper: move a ``needs_attention`` report back to ``pending``.
+
+    Normal ``deliver_pending_reports()`` excludes ``needs_attention`` rows so permanently
+    rejected or exhausted reports do not retry automatically. This helper preserves the
+    exact immutable ``lease_id``, ``idempotency_key``, and ``request_body`` while recording
+    the prior retry state in the append-only ``recovery_journal``.
+    """
+    now_iso = _to_iso_z(_ensure_utc(now_utc)) if now_utc is not None else utc_now_iso()
+    with database.immediate_transaction() as conn:
+        updated, prev_retries, prev_error = requeue_outbox_report_for_retry(
+            conn,
+            lease_id=lease_id,
+            reason_code=reason_code,
+            attempted_at=now_iso,
+        )
+        append_journal_entry(
+            conn,
+            event_type="report_requeued",
+            state="pending",
+            reference_id=lease_id,
+            details_json=json.dumps(
+                {
+                    "reason_code": reason_code,
+                    "previous_retry_count": prev_retries,
+                    "previous_error_code": prev_error,
+                },
+                separators=(",", ":"),
+            ),
+            created_at=now_iso,
+        )
+    return updated
+
+
 def deliver_pending_reports(
     *,
     database: AgentDatabase,
@@ -153,6 +246,26 @@ def deliver_pending_reports(
     if not pending:
         return ()
 
+    # Evaluate persisted backoff BEFORE touching DPAPI so backed-off rows never spam credential loads.
+    due_rows: list[OutboxReportRecord] = []
+    skipped_ids: set[str] = set()
+    for rec in pending:
+        due_at = _parse_iso_z(rec.next_retry_at)
+        if due_at is not None and resolved_now < due_at:
+            skipped_ids.add(rec.lease_id)
+        else:
+            due_rows.append(rec)
+
+    if not due_rows:
+        return tuple(
+            DeliveryAttemptResult(
+                lease_id=rec.lease_id,
+                outcome="skipped_backoff",
+                reason_code="BACKOFF_ACTIVE",
+            )
+            for rec in pending
+        )
+
     try:
         credential = credential_store.load_credential()
     except CredentialStoreError as exc:
@@ -160,19 +273,34 @@ def deliver_pending_reports(
             "event=outbox_delivery_blocked reason=CREDENTIAL_UNAVAILABLE error_type=%s",
             type(exc).__name__,
         )
-        return tuple(
-            DeliveryAttemptResult(
-                lease_id=rec.lease_id,
-                outcome="retry_scheduled",
-                reason_code="CREDENTIAL_UNAVAILABLE",
-            )
-            for rec in pending
-        )
+        cred_results: list[DeliveryAttemptResult] = []
+        for rec in pending:
+            if rec.lease_id in skipped_ids:
+                cred_results.append(
+                    DeliveryAttemptResult(
+                        lease_id=rec.lease_id,
+                        outcome="skipped_backoff",
+                        reason_code="BACKOFF_ACTIVE",
+                    )
+                )
+            else:
+                cred_results.append(
+                    _record_retry_or_needs_attention(
+                        database=database,
+                        rec=rec,
+                        code="CREDENTIAL_UNAVAILABLE",
+                        resolved_now=resolved_now,
+                        now_iso=now_iso,
+                        base_backoff_seconds=base_backoff_seconds,
+                        max_backoff_seconds=max_backoff_seconds,
+                        max_attempts=max_attempts,
+                    )
+                )
+        return tuple(cred_results)
 
     results: list[DeliveryAttemptResult] = []
     for rec in pending:
-        due_at = _parse_iso_z(rec.next_retry_at)
-        if due_at is not None and resolved_now < due_at:
+        if rec.lease_id in skipped_ids:
             results.append(
                 DeliveryAttemptResult(
                     lease_id=rec.lease_id,
@@ -274,49 +402,18 @@ def deliver_pending_reports(
                 if isinstance(exc, HttpStatusError) and exc.error_code
                 else (f"HTTP_{exc.status_code}" if isinstance(exc, HttpStatusError) else type(exc).__name__)
             )
-            next_count = rec.retry_count + 1
-            if next_count >= max_attempts:
-                with database.immediate_transaction() as conn:
-                    mark_outbox_needs_attention(
-                        conn,
-                        lease_id=rec.lease_id,
-                        last_error_code=code,
-                        last_attempt_at=now_iso,
-                    )
-                    append_journal_entry(
-                        conn,
-                        event_type="report_needs_attention",
-                        state="needs_attention",
-                        reference_id=rec.lease_id,
-                        details_json=json.dumps(
-                            {"reason_code": code, "retry_count": next_count}, separators=(",", ":")
-                        ),
-                        created_at=now_iso,
-                    )
-                results.append(
-                    DeliveryAttemptResult(
-                        lease_id=rec.lease_id,
-                        outcome="needs_attention",
-                        reason_code=code,
-                    )
+            results.append(
+                _record_retry_or_needs_attention(
+                    database=database,
+                    rec=rec,
+                    code=code,
+                    resolved_now=resolved_now,
+                    now_iso=now_iso,
+                    base_backoff_seconds=base_backoff_seconds,
+                    max_backoff_seconds=max_backoff_seconds,
+                    max_attempts=max_attempts,
                 )
-            else:
-                next_due = _next_retry_iso(next_count, resolved_now, base_backoff_seconds, max_backoff_seconds)
-                with database.immediate_transaction() as conn:
-                    record_outbox_retry(
-                        conn,
-                        lease_id=rec.lease_id,
-                        last_error_code=code,
-                        last_attempt_at=now_iso,
-                        next_retry_at=next_due,
-                    )
-                results.append(
-                    DeliveryAttemptResult(
-                        lease_id=rec.lease_id,
-                        outcome="retry_scheduled",
-                        reason_code=code,
-                    )
-                )
+            )
             continue
 
         if not _validate_settlement_ack(

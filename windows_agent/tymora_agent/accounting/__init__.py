@@ -17,6 +17,7 @@ from tymora_agent.accounting.outbox_delivery import (
     DeliveryAttemptResult,
     deliver_pending_reports,
     persist_lease_report,
+    requeue_needs_attention_report,
 )
 
 __all__ = [
@@ -33,5 +34,6 @@ __all__ = [
     "SharedEntertainmentClock",
     "deliver_pending_reports",
     "persist_lease_report",
+    "requeue_needs_attention_report",
     "start_clock_from_reconciliation",
 ]

@@ -167,21 +167,8 @@ class SharedEntertainmentClock:
         current_utc = _ensure_utc(now_utc)
         current_mono = float(now_monotonic)
 
-        # Signed lease expiry is authoritative even offline or during degraded monitoring.
-        if current_utc >= self._lease.expires_at:
-            self._expired = True
-            self._last_mono = current_mono
-            self._last_utc = current_utc
-            self._last_active = False
-            return ClockTickOutcome(
-                status="expired",
-                reason_code="LEASE_EXPIRED_UTC",
-                delta_charged_seconds=0.0,
-                reported_active_seconds=self.reported_active_seconds,
-                remaining_authorized_seconds=self.remaining_authorized_seconds,
-                lease_expired=True,
-                needs_attention=self._needs_attention,
-            )
+        mono_delta = current_mono - self._last_mono
+        wall_delta = (current_utc - self._last_utc).total_seconds()
 
         if self._expired:
             return ClockTickOutcome(
@@ -194,8 +181,54 @@ class SharedEntertainmentClock:
                 needs_attention=self._needs_attention,
             )
 
-        mono_delta = current_mono - self._last_mono
-        wall_delta = (current_utc - self._last_utc).total_seconds()
+        # Signed lease expiry is authoritative even offline or during degraded monitoring.
+        # Account ONLY the provably active monotonic portion up to the UTC expiry boundary,
+        # conservatively excluding any positive wall-ahead drift and NEVER charging past expiry.
+        if current_utc >= self._lease.expires_at:
+            charged = 0.0
+            if mono_delta < 0:
+                self._needs_attention = True
+                self._attention_reason = "MONOTONIC_BACKWARD_JUMP"
+            elif mono_delta > self._max_tick or abs(wall_delta - mono_delta) > self._max_drift:
+                reason = (
+                    "SLEEP_OR_SUSPEND_DETECTED"
+                    if wall_delta - mono_delta > self._max_drift
+                    else "CLOCK_DISCONTINUITY"
+                )
+                self._needs_attention = True
+                self._attention_reason = reason
+            elif app_snapshot.monitor_state != "running":
+                self._needs_attention = True
+                self._attention_reason = "MONITOR_DEGRADED"
+            else:
+                is_active = len(app_snapshot.active_app_ids) >= 1
+                if self._last_active and is_active:
+                    remaining_to_expiry_utc = max(
+                        0.0, (self._lease.expires_at - self._last_utc).total_seconds()
+                    )
+                    positive_wall_ahead_drift = max(0.0, wall_delta - mono_delta)
+                    conservative_expiry_bound = max(
+                        0.0, remaining_to_expiry_utc - positive_wall_ahead_drift
+                    )
+                    headroom = max(
+                        0.0, float(self._lease.authorized_seconds) - self._accumulated_seconds
+                    )
+                    charged = min(mono_delta, conservative_expiry_bound, headroom)
+                    self._accumulated_seconds += charged
+
+            self._expired = True
+            self._last_mono = current_mono
+            self._last_utc = current_utc
+            self._last_active = False
+            return ClockTickOutcome(
+                status="expired",
+                reason_code="LEASE_EXPIRED_UTC",
+                delta_charged_seconds=charged,
+                reported_active_seconds=self.reported_active_seconds,
+                remaining_authorized_seconds=self.remaining_authorized_seconds,
+                lease_expired=True,
+                needs_attention=self._needs_attention,
+            )
 
         # Check monotonic backwards jump (clock discontinuity).
         if mono_delta < 0:

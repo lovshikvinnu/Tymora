@@ -4,6 +4,7 @@ from tymora_agent.enforcement.cutoff import (
     CutoffStepOutcome,
     EnforcementState,
     ExhaustionController,
+    LockScope,
 )
 from tymora_agent.enforcement.preferences import (
     EnforcementPreferencesSnapshot,
@@ -15,6 +16,7 @@ from tymora_agent.enforcement.preferences import (
 from tymora_agent.enforcement.window_actions import (
     Win32WindowActionAdapter,
     WindowActionAdapter,
+    detect_save_prompt_in_windows,
 )
 
 __all__ = [
@@ -23,9 +25,11 @@ __all__ = [
     "EnforcementState",
     "ExhaustionController",
     "ExhaustionMode",
+    "LockScope",
     "NotificationPreferencesSnapshot",
     "PreferenceValidationError",
     "Win32WindowActionAdapter",
     "WindowActionAdapter",
+    "detect_save_prompt_in_windows",
     "parse_enforcement_preferences",
 ]

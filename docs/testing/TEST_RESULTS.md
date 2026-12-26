@@ -849,3 +849,25 @@
   - `python -m pip check` → `No broken requirements found.` (exit `0`).
   - `git diff --check` → clean (exit `0`).
 - **Migrations / Dependencies:** Zero backend migrations, zero local agent SQLite migrations (`agent.db` remains v1), zero new runtime dependencies (`cryptography==51.0.1`).
+
+## Run #39 — PR #40 Independent Review Corrections (Batch 05: Slices N + O) (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-clock-accounting-pair-no` (review fixes for `PR #40`, addressing all 5 findings in comment `#8096692421`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -v backend/tests/test_agent_batch_05_compat.py
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  Select-String -Path windows_agent\tymora_agent\**\*.py -Pattern "json\.loads"
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`, Slices F–O): **`77 passed in 7.91s`** (exit `0`; up from `71`, `+6` new regression tests covering active lease-expiry interval accounting + drift/degradation/sleep/backward-jump/cap, persisted `CREDENTIAL_UNAVAILABLE` backoff surviving DB restart without touching DPAPI during backoff, ordinary `4xx` vs `5xx` classification + audited `requeue_needs_attention_report()` recovery, distinct contract fields for all 3 exhaustion modes, `ProcessInstanceKey` PID-reuse tracking + bare-PID rejection, helper-process `#32770` dialog detection via `GW_OWNER` / `related_instances`, prompt-check→exit/replace race guard, and fail-closed `Win32WindowActionAdapter` force termination).
+  - Cross-implementation compatibility (`backend/tests/test_agent_batch_05_compat.py`): **`1 passed, 4 warnings in 8.18s`** (exit `0`).
+  - Full backend regression suite (`backend/tests`): **`580 passed, 1294 warnings in 219.58s (0:03:39)`** (exit `0`; zero backend production files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+  - `json.loads` audit → exactly 1 match (`windows_agent/tymora_agent/security/jcs.py:146`, inside `loads_json_strict()`).
+- **Migrations / Dependencies:** Zero backend migrations, zero local agent SQLite migrations (`agent.db` remains v1), zero new runtime dependencies (`cryptography==51.0.1`).

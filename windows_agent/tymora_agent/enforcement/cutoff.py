@@ -5,11 +5,22 @@ State machine:
                -> blocked | needs_attention
 
 Non-negotiable safety invariants:
+- Tracks processes strictly by Batch 04's ``ProcessInstanceKey(pid, creation_filetime_100ns, session_id)``
+  — bare integer PIDs are rejected so PID reuse cannot confuse close/save-prompt/termination state.
 - The 30 + 30s grace is a UX shutdown window, NOT extra lease time, credit, or overdraft.
 - Never fabricates usage or creates debt because an app refuses to close.
-- Never force-kills by default; explicit per-app opt-in NEVER overrides an active save prompt.
-- All three exhaustion modes are UX preferences only — none grants free entertainment time.
-- Only a newly verified backend-issued signed lease may transition back to ``authorized``.
+- Never force-kills by default; explicit per-app opt-in NEVER overrides an active save prompt,
+  fails closed whenever the adapter does not certify safe force termination
+  (``supports_safe_force_termination == False``, e.g., ``Win32WindowActionAdapter``), and
+  revalidates ``is_same_live_instance()`` immediately before invoking ``terminate_process()``.
+- Exhaustion modes are represented distinctly in controller outcome metadata without adding any
+  unapproved OS-level lock mechanism:
+  - ``close_and_lock``: ``persistent_lock_active=True``, ``lock_scope="persistent_until_authorized"``
+  - ``close_without_persistent_lock``: ``persistent_lock_active=False``, ``lock_scope="session_until_authorized"``
+  - ``keep_open_during_grace``: ``relaunch_blocked=False``, ``lock_scope="none"``,
+    ``close_deferred_for_grace=True`` during ``save_warning``; blocks after grace elapses.
+- None of the three modes grants free entertainment time or resumes ``authorized`` without a
+  newly verified backend-issued signed lease via ``apply_verified_lease()``.
 """
 
 from __future__ import annotations
@@ -18,8 +29,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-from tymora_agent.enforcement.preferences import EnforcementPreferencesSnapshot
-from tymora_agent.enforcement.window_actions import Win32WindowActionAdapter, WindowActionAdapter
+from tymora_agent.enforcement.preferences import (
+    EnforcementPreferencesSnapshot,
+    ExhaustionMode,
+)
+from tymora_agent.enforcement.window_actions import (
+    Win32WindowActionAdapter,
+    WindowActionAdapter,
+)
+from tymora_agent.monitoring.models import ProcessInstanceKey
 from tymora_agent.security.ed25519_verify import VerifiedLeaseContract
 
 EnforcementState = Literal[
@@ -29,18 +47,47 @@ EnforcementState = Literal[
     "blocked",
     "needs_attention",
 ]
+LockScope = Literal[
+    "none",
+    "persistent_until_authorized",
+    "session_until_authorized",
+]
+
+
+def _validate_instance_mapping(
+    mapping: Mapping[str, tuple[ProcessInstanceKey, ...]] | None,
+    *,
+    label: str,
+) -> dict[str, tuple[ProcessInstanceKey, ...]]:
+    if mapping is None:
+        return {}
+    validated: dict[str, tuple[ProcessInstanceKey, ...]] = {}
+    for app_id, instances in mapping.items():
+        if not isinstance(instances, tuple):
+            raise TypeError(f"{label}[{app_id!r}] must be a tuple of ProcessInstanceKey.")
+        for inst in instances:
+            if not isinstance(inst, ProcessInstanceKey):
+                raise TypeError(
+                    f"{label}[{app_id!r}] must contain ProcessInstanceKey objects, not {type(inst).__name__}."
+                )
+        validated[app_id] = instances
+    return validated
 
 
 @dataclass(frozen=True, slots=True)
 class CutoffStepOutcome:
     state: EnforcementState
     reason_code: str
+    exhaustion_mode: ExhaustionMode
     relaunch_blocked: bool
+    persistent_lock_active: bool
+    lock_scope: LockScope
+    close_deferred_for_grace: bool
     health_state: Literal["healthy", "recovering", "needs_attention"]
     save_warning_active: bool
-    graceful_close_sent_pids: tuple[int, ...]
-    force_terminated_pids: tuple[int, ...]
-    save_prompt_protected_pids: tuple[int, ...]
+    graceful_close_sent_instances: tuple[ProcessInstanceKey, ...]
+    force_terminated_instances: tuple[ProcessInstanceKey, ...]
+    save_prompt_protected_instances: tuple[ProcessInstanceKey, ...]
     remaining_grace_seconds: float
     # Explicitly always zero — shutdown UX grace never authorizes extra usage or debt!
     authorized_grace_usage_seconds: int = 0
@@ -66,7 +113,7 @@ class ExhaustionController:
         }
         self._state: EnforcementState = "authorized"
         self._phase_started_monotonic: float | None = None
-        self._close_requested_for_pids: set[int] = set()
+        self._close_requested_for_instances: set[ProcessInstanceKey] = set()
         self._last_reason = "OK"
 
     @property
@@ -86,7 +133,7 @@ class ExhaustionController:
             raise ValueError("Verified lease must have positive authorized_seconds.")
         self._state = "authorized"
         self._phase_started_monotonic = None
-        self._close_requested_for_pids.clear()
+        self._close_requested_for_instances.clear()
         self._last_reason = "NEW_VERIFIED_LEASE"
 
     def trigger_exhaustion(self, *, now_monotonic: float, reason_code: str = "LEASE_EXPIRED") -> None:
@@ -95,39 +142,74 @@ class ExhaustionController:
             return
         self._last_reason = reason_code
         self._phase_started_monotonic = float(now_monotonic)
-        self._close_requested_for_pids.clear()
+        self._close_requested_for_instances.clear()
         if self._prefs.save_warning_seconds > 0:
             self._state = "save_warning"
         else:
             self._state = "graceful_close_requested"
 
-    def _is_relaunch_blocked(self) -> bool:
-        # All three UX modes block relaunch once unauthorized; none grants free time.
-        # keep_open_during_grace only defers close request during the save-warning window.
-        return self._state in ("graceful_close_requested", "blocked", "needs_attention")
+    def _mode_lock_contract(self) -> tuple[bool, bool, LockScope, bool]:
+        """Return ``(relaunch_blocked, persistent_lock_active, lock_scope, close_deferred_for_grace)``."""
+        mode = self._prefs.exhaustion_mode
+        if self._state == "authorized":
+            return (False, False, "none", False)
+        if self._state == "save_warning" and mode == "keep_open_during_grace":
+            # Defers close and relaunch blocking ONLY during the UX warning window;
+            # authorized_grace_usage_seconds remains strictly 0.
+            return (False, False, "none", True)
+        if mode == "close_and_lock":
+            return (True, True, "persistent_until_authorized", False)
+        # close_without_persistent_lock (and keep_open_during_grace after warning expires)
+        return (True, False, "session_until_authorized", False)
+
+    def _related_instances_for(
+        self,
+        *,
+        app_id: str,
+        target: ProcessInstanceKey,
+        active_map: Mapping[str, tuple[ProcessInstanceKey, ...]],
+        related_map: Mapping[str, tuple[ProcessInstanceKey, ...]],
+    ) -> tuple[ProcessInstanceKey, ...]:
+        combined: list[ProcessInstanceKey] = []
+        for candidate in (*related_map.get(app_id, ()), *active_map.get(app_id, ())):
+            if candidate != target and candidate not in combined:
+                combined.append(candidate)
+        return tuple(combined)
 
     def step(
         self,
         *,
         now_monotonic: float,
-        active_pids_by_app: Mapping[str, tuple[int, ...]],
+        active_instances_by_app: Mapping[str, tuple[ProcessInstanceKey, ...]],
+        related_instances_by_app: Mapping[str, tuple[ProcessInstanceKey, ...]] | None = None,
     ) -> CutoffStepOutcome:
         """Advance the exhaustion state machine by one deterministic tick."""
+        active_map = _validate_instance_mapping(
+            active_instances_by_app, label="active_instances_by_app"
+        )
+        related_map = _validate_instance_mapping(
+            related_instances_by_app, label="related_instances_by_app"
+        )
         now_m = float(now_monotonic)
-        all_pids: list[tuple[str, int]] = [
-            (app_id, pid) for app_id, pids in active_pids_by_app.items() for pid in pids
+        all_instances: list[tuple[str, ProcessInstanceKey]] = [
+            (app_id, inst) for app_id, instances in active_map.items() for inst in instances
         ]
 
         if self._state == "authorized":
+            blocked, persistent, scope, deferred = self._mode_lock_contract()
             return CutoffStepOutcome(
                 state="authorized",
                 reason_code="OK",
-                relaunch_blocked=False,
+                exhaustion_mode=self._prefs.exhaustion_mode,
+                relaunch_blocked=blocked,
+                persistent_lock_active=persistent,
+                lock_scope=scope,
+                close_deferred_for_grace=deferred,
                 health_state="recovering",
                 save_warning_active=False,
-                graceful_close_sent_pids=(),
-                force_terminated_pids=(),
-                save_prompt_protected_pids=(),
+                graceful_close_sent_instances=(),
+                force_terminated_instances=(),
+                save_prompt_protected_instances=(),
                 remaining_grace_seconds=0.0,
             )
 
@@ -140,144 +222,218 @@ class ExhaustionController:
         if self._state == "save_warning":
             remaining = max(0.0, float(self._prefs.save_warning_seconds) - elapsed)
             if remaining > 0.0:
+                blocked, persistent, scope, deferred = self._mode_lock_contract()
                 return CutoffStepOutcome(
                     state="save_warning",
                     reason_code=self._last_reason,
-                    relaunch_blocked=False if self._prefs.exhaustion_mode == "keep_open_during_grace" else True,
+                    exhaustion_mode=self._prefs.exhaustion_mode,
+                    relaunch_blocked=blocked,
+                    persistent_lock_active=persistent,
+                    lock_scope=scope,
+                    close_deferred_for_grace=deferred,
                     health_state="recovering",
                     save_warning_active=True,
-                    graceful_close_sent_pids=(),
-                    force_terminated_pids=(),
-                    save_prompt_protected_pids=(),
+                    graceful_close_sent_instances=(),
+                    force_terminated_instances=(),
+                    save_prompt_protected_instances=(),
                     remaining_grace_seconds=remaining,
                 )
             self._state = "graceful_close_requested"
             self._phase_started_monotonic = now_m
             elapsed = 0.0
 
-        # Phase 2: Graceful close window (default 30s). Request WM_CLOSE once per PID.
+        # Phase 2: Graceful close window (default 30s). Request WM_CLOSE once per ProcessInstanceKey.
         if self._state == "graceful_close_requested":
-            sent: list[int] = []
-            protected: list[int] = []
-            for _app_id, pid in all_pids:
-                if self._actions.has_active_save_prompt(pid):
-                    protected.append(pid)
+            sent: list[ProcessInstanceKey] = []
+            protected: list[ProcessInstanceKey] = []
+            for app_id, inst in all_instances:
+                related = self._related_instances_for(
+                    app_id=app_id,
+                    target=inst,
+                    active_map=active_map,
+                    related_map=related_map,
+                )
+                if self._actions.has_active_save_prompt(inst, related_instances=related):
+                    protected.append(inst)
                     continue
-                if pid not in self._close_requested_for_pids:
-                    if self._actions.request_graceful_close(pid):
-                        self._close_requested_for_pids.add(pid)
-                        sent.append(pid)
+                if inst not in self._close_requested_for_instances:
+                    if self._actions.request_graceful_close(inst):
+                        self._close_requested_for_instances.add(inst)
+                        sent.append(inst)
 
-            if not all_pids:
-                # All configured target apps closed cleanly!
+            if not all_instances:
                 self._state = "blocked"
+                blocked, persistent, scope, deferred = self._mode_lock_contract()
                 return CutoffStepOutcome(
                     state="blocked",
                     reason_code="CLOSED_CLEANLY",
-                    relaunch_blocked=True,
+                    exhaustion_mode=self._prefs.exhaustion_mode,
+                    relaunch_blocked=blocked,
+                    persistent_lock_active=persistent,
+                    lock_scope=scope,
+                    close_deferred_for_grace=deferred,
                     health_state="recovering",
                     save_warning_active=False,
-                    graceful_close_sent_pids=tuple(sent),
-                    force_terminated_pids=(),
-                    save_prompt_protected_pids=tuple(protected),
+                    graceful_close_sent_instances=tuple(sent),
+                    force_terminated_instances=(),
+                    save_prompt_protected_instances=tuple(protected),
                     remaining_grace_seconds=0.0,
                 )
 
             remaining = max(0.0, float(self._prefs.close_wait_seconds) - elapsed)
             if remaining > 0.0:
+                blocked, persistent, scope, deferred = self._mode_lock_contract()
                 return CutoffStepOutcome(
                     state="graceful_close_requested",
                     reason_code="GRACEFUL_CLOSE_PENDING",
-                    relaunch_blocked=self._is_relaunch_blocked(),
+                    exhaustion_mode=self._prefs.exhaustion_mode,
+                    relaunch_blocked=blocked,
+                    persistent_lock_active=persistent,
+                    lock_scope=scope,
+                    close_deferred_for_grace=deferred,
                     health_state="recovering",
                     save_warning_active=False,
-                    graceful_close_sent_pids=tuple(sent),
-                    force_terminated_pids=(),
-                    save_prompt_protected_pids=tuple(protected),
+                    graceful_close_sent_instances=tuple(sent),
+                    force_terminated_instances=(),
+                    save_prompt_protected_instances=tuple(protected),
                     remaining_grace_seconds=remaining,
                 )
 
             # Close window elapsed and app(s) remain open: evaluate explicit opt-in force-kill ONLY
-            # when NO save prompt is active.
-            terminated: list[int] = []
+            # when adapter certifies safe force termination, NO save prompt (incl. helpers) is active,
+            # AND is_same_live_instance() still matches immediately before terminate_process().
+            terminated: list[ProcessInstanceKey] = []
             still_open_or_protected = False
-            for app_id, pid in all_pids:
-                if self._actions.has_active_save_prompt(pid):
-                    if pid not in protected:
-                        protected.append(pid)
+            force_blocked_reason: str | None = None
+            adapter_supports_force = bool(
+                getattr(self._actions, "supports_safe_force_termination", False)
+            )
+            for app_id, inst in all_instances:
+                related = self._related_instances_for(
+                    app_id=app_id,
+                    target=inst,
+                    active_map=active_map,
+                    related_map=related_map,
+                )
+                if self._actions.has_active_save_prompt(inst, related_instances=related):
+                    if inst not in protected:
+                        protected.append(inst)
                     still_open_or_protected = True
                     continue
-                if self._force_opt_in.get(app_id, False):
-                    if self._actions.terminate_process(pid):
-                        terminated.append(pid)
-                    else:
-                        still_open_or_protected = True
-                else:
+                if not self._force_opt_in.get(app_id, False):
                     # Force termination disabled by default: leave open honestly & mark needs_attention.
                     still_open_or_protected = True
+                    continue
+                if not adapter_supports_force:
+                    # Fail closed until cross-process helper-dialog safety is established.
+                    still_open_or_protected = True
+                    if force_blocked_reason is None:
+                        force_blocked_reason = "FORCE_TERMINATION_UNSAFE_FAIL_CLOSED"
+                    continue
+                if not self._actions.is_same_live_instance(inst):
+                    # Exited or PID reused between save-prompt check and termination — NEVER kill!
+                    still_open_or_protected = True
+                    if force_blocked_reason is None:
+                        force_blocked_reason = "PROCESS_INSTANCE_CHANGED"
+                    continue
+                if self._actions.terminate_process(inst):
+                    terminated.append(inst)
+                else:
+                    still_open_or_protected = True
+                    if force_blocked_reason is None:
+                        force_blocked_reason = "FORCE_TERMINATION_REFUSED"
 
             if still_open_or_protected:
                 self._state = "needs_attention"
+                blocked, persistent, scope, deferred = self._mode_lock_contract()
+                reason = (
+                    "SAVE_PROMPT_ACTIVE"
+                    if protected
+                    else (force_blocked_reason or "PROCESS_REMAINS_OPEN")
+                )
                 return CutoffStepOutcome(
                     state="needs_attention",
-                    reason_code=(
-                        "SAVE_PROMPT_ACTIVE" if protected else "PROCESS_REMAINS_OPEN"
-                    ),
-                    relaunch_blocked=True,
+                    reason_code=reason,
+                    exhaustion_mode=self._prefs.exhaustion_mode,
+                    relaunch_blocked=blocked,
+                    persistent_lock_active=persistent,
+                    lock_scope=scope,
+                    close_deferred_for_grace=deferred,
                     health_state="needs_attention",
                     save_warning_active=False,
-                    graceful_close_sent_pids=tuple(sent),
-                    force_terminated_pids=tuple(terminated),
-                    save_prompt_protected_pids=tuple(protected),
+                    graceful_close_sent_instances=tuple(sent),
+                    force_terminated_instances=tuple(terminated),
+                    save_prompt_protected_instances=tuple(protected),
                     remaining_grace_seconds=0.0,
                 )
 
             self._state = "blocked"
+            blocked, persistent, scope, deferred = self._mode_lock_contract()
             return CutoffStepOutcome(
                 state="blocked",
                 reason_code="FORCE_TERMINATED_OPT_IN",
-                relaunch_blocked=True,
+                exhaustion_mode=self._prefs.exhaustion_mode,
+                relaunch_blocked=blocked,
+                persistent_lock_active=persistent,
+                lock_scope=scope,
+                close_deferred_for_grace=deferred,
                 health_state="recovering",
                 save_warning_active=False,
-                graceful_close_sent_pids=tuple(sent),
-                force_terminated_pids=tuple(terminated),
-                save_prompt_protected_pids=tuple(protected),
+                graceful_close_sent_instances=tuple(sent),
+                force_terminated_instances=tuple(terminated),
+                save_prompt_protected_instances=tuple(protected),
                 remaining_grace_seconds=0.0,
             )
 
         # Phase 3: blocked / needs_attention — keep relaunch blocked until new backend lease.
-        if not all_pids:
+        if not all_instances:
             self._state = "blocked"
+            blocked, persistent, scope, deferred = self._mode_lock_contract()
             return CutoffStepOutcome(
                 state="blocked",
                 reason_code="NO_ACTIVE_TARGET",
-                relaunch_blocked=True,
+                exhaustion_mode=self._prefs.exhaustion_mode,
+                relaunch_blocked=blocked,
+                persistent_lock_active=persistent,
+                lock_scope=scope,
+                close_deferred_for_grace=deferred,
                 health_state="recovering",
                 save_warning_active=False,
-                graceful_close_sent_pids=(),
-                force_terminated_pids=(),
-                save_prompt_protected_pids=(),
+                graceful_close_sent_instances=(),
+                force_terminated_instances=(),
+                save_prompt_protected_instances=(),
                 remaining_grace_seconds=0.0,
             )
 
         # App still open or relaunched without authorization: retry graceful close best-effort.
-        sent_retry: list[int] = []
-        protected_retry: list[int] = []
-        for _app_id, pid in all_pids:
-            if self._actions.has_active_save_prompt(pid):
-                protected_retry.append(pid)
+        sent_retry: list[ProcessInstanceKey] = []
+        protected_retry: list[ProcessInstanceKey] = []
+        for app_id, inst in all_instances:
+            related = self._related_instances_for(
+                app_id=app_id,
+                target=inst,
+                active_map=active_map,
+                related_map=related_map,
+            )
+            if self._actions.has_active_save_prompt(inst, related_instances=related):
+                protected_retry.append(inst)
                 continue
-            if self._actions.request_graceful_close(pid):
-                sent_retry.append(pid)
+            if self._actions.request_graceful_close(inst):
+                sent_retry.append(inst)
         self._state = "needs_attention"
+        blocked, persistent, scope, deferred = self._mode_lock_contract()
         return CutoffStepOutcome(
             state="needs_attention",
             reason_code="SAVE_PROMPT_ACTIVE" if protected_retry else "UNAUTHORIZED_PROCESS_ACTIVE",
-            relaunch_blocked=True,
+            exhaustion_mode=self._prefs.exhaustion_mode,
+            relaunch_blocked=blocked,
+            persistent_lock_active=persistent,
+            lock_scope=scope,
+            close_deferred_for_grace=deferred,
             health_state="needs_attention",
             save_warning_active=False,
-            graceful_close_sent_pids=tuple(sent_retry),
-            force_terminated_pids=(),
-            save_prompt_protected_pids=tuple(protected_retry),
+            graceful_close_sent_instances=tuple(sent_retry),
+            force_terminated_instances=(),
+            save_prompt_protected_instances=tuple(protected_retry),
             remaining_grace_seconds=0.0,
         )
