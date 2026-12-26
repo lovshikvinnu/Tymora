@@ -32,9 +32,17 @@ DACL_SECURITY_INFORMATION = 0x00000004
 SE_DACL_PROTECTED = 0x1000
 ACL_SIZE_INFORMATION = 2
 ACCESS_ALLOWED_ACE_TYPE = 0x00
+ACCESS_DENIED_ACE_TYPE = 0x01
+SUPPORTED_ACE_TYPES = frozenset({ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE})
 INHERITED_ACE = 0x10
 FILE_ALL_ACCESS = 0x001F01FF
 GENERIC_ALL = 0x10000000
+_ACE_HEADER_SIZE = 4
+_ACE_MASK_OFFSET = 4
+_ACE_SID_OFFSET = 8
+_MIN_SID_HEADER_SIZE = 8  # Revision(1) + SubAuthorityCount(1) + IdentifierAuthority(6)
+_SID_SUB_AUTH_SIZE = 4
+_SID_MAX_SUB_AUTHORITIES = 15
 
 
 class AclProtectionError(RuntimeError):
@@ -85,12 +93,133 @@ class _ACCESS_ALLOWED_ACE(ctypes.Structure):
     ]
 
 
+class _ACCESS_DENIED_ACE(ctypes.Structure):
+    _fields_ = [
+        ("Header", _ACE_HEADER),
+        ("Mask", ctypes.c_uint32),
+        ("SidStart", ctypes.c_uint32),
+    ]
+
+
 class _ACL_SIZE_INFORMATION(ctypes.Structure):
     _fields_ = [
         ("AceCount", wintypes.DWORD),
         ("AclBytesInUse", wintypes.DWORD),
         ("AclBytesFree", wintypes.DWORD),
     ]
+
+
+def _sid_bytes_to_string(sid_bytes: bytes) -> str:
+    """Validate and format a raw binary Windows SID into canonical ``S-1-...`` notation."""
+    if len(sid_bytes) < _MIN_SID_HEADER_SIZE:
+        raise AclProtectionError(
+            f"Malformed SID data: length {len(sid_bytes)} is smaller than minimum {_MIN_SID_HEADER_SIZE} bytes."
+        )
+    revision = sid_bytes[0]
+    sub_auth_count = sid_bytes[1]
+    if revision != 1:
+        raise AclProtectionError(f"Malformed SID data: unsupported revision {revision}.")
+    if sub_auth_count > _SID_MAX_SUB_AUTHORITIES:
+        raise AclProtectionError(
+            f"Malformed SID data: sub-authority count {sub_auth_count} exceeds maximum {_SID_MAX_SUB_AUTHORITIES}."
+        )
+    expected_len = _MIN_SID_HEADER_SIZE + sub_auth_count * _SID_SUB_AUTH_SIZE
+    if len(sid_bytes) != expected_len:
+        raise AclProtectionError(
+            f"Malformed SID data: expected {expected_len} bytes for {sub_auth_count} sub-authorities, "
+            f"got {len(sid_bytes)}."
+        )
+    identifier_authority = int.from_bytes(sid_bytes[2:8], byteorder="big")
+    parts = [f"S-{revision}-{identifier_authority}"]
+    for i in range(sub_auth_count):
+        offset = _MIN_SID_HEADER_SIZE + i * _SID_SUB_AUTH_SIZE
+        sub_auth = int.from_bytes(sid_bytes[offset : offset + _SID_SUB_AUTH_SIZE], byteorder="little")
+        parts.append(str(sub_auth))
+    sid_str = "-".join(parts)
+    if not _SID_RE.fullmatch(sid_str):
+        raise AclProtectionError(f"Malformed SID string produced: {sid_str!r}.")
+    return sid_str
+
+
+def parse_raw_ace(
+    raw_ace: bytes,
+    *,
+    sid_converter: Callable[[bytes], str] | None = None,
+) -> AceInfo:
+    """Header-first, bounds-checked parser for supported Windows ACE layouts only.
+
+    Reads ``ACE_HEADER`` first, checks ``AceType`` before interpreting any body fields,
+    validates that the mask and complete binary SID fit inside ``AceSize``, and fails
+    closed with ``AclProtectionError`` on unsupported ACE types or truncated/malformed data.
+    """
+    if len(raw_ace) < _ACE_HEADER_SIZE:
+        raise AclProtectionError(
+            f"Truncated ACE header: got {len(raw_ace)} bytes, need at least {_ACE_HEADER_SIZE}."
+        )
+    ace_type = raw_ace[0]
+    ace_flags = raw_ace[1]
+    ace_size = int.from_bytes(raw_ace[2:4], byteorder="little")
+
+    if ace_size < _ACE_HEADER_SIZE:
+        raise AclProtectionError(
+            f"Invalid ACE size {ace_size}: smaller than ACE header ({_ACE_HEADER_SIZE} bytes)."
+        )
+    if ace_size > len(raw_ace):
+        raise AclProtectionError(
+            f"Truncated ACE buffer: reported AceSize={ace_size} exceeds available {len(raw_ace)} bytes."
+        )
+    if ace_type not in SUPPORTED_ACE_TYPES:
+        raise AclProtectionError(
+            f"Unsupported Windows ACE type {ace_type}; failing closed without parsing layout."
+        )
+
+    # Use explicit per-type layout validation (both ACCESS_ALLOWED and ACCESS_DENIED
+    # carry a 4-byte Mask at offset 4 followed by a binary SID at offset 8).
+    min_ace_size = _ACE_SID_OFFSET + _MIN_SID_HEADER_SIZE
+    if ace_size < min_ace_size:
+        raise AclProtectionError(
+            f"Truncated ACE (type {ace_type}): AceSize={ace_size} is smaller than minimum {min_ace_size} bytes."
+        )
+
+    ace_view = raw_ace[:ace_size]
+    if ace_type == ACCESS_ALLOWED_ACE_TYPE:
+        struct_type = _ACCESS_ALLOWED_ACE
+    else:
+        struct_type = _ACCESS_DENIED_ACE
+    # Confirm fixed struct header + mask fit safely inside AceSize before accessing.
+    if struct_type.SidStart.offset > ace_size:
+        raise AclProtectionError(
+            f"Truncated ACE (type {ace_type}): AceSize={ace_size} cannot hold fixed fields."
+        )
+
+    mask = int.from_bytes(ace_view[_ACE_MASK_OFFSET:_ACE_SID_OFFSET], byteorder="little")
+    sid_region = ace_view[_ACE_SID_OFFSET:ace_size]
+    if len(sid_region) < _MIN_SID_HEADER_SIZE:
+        raise AclProtectionError(
+            f"Malformed SID data in ACE (type {ace_type}): length {len(sid_region)} < {_MIN_SID_HEADER_SIZE}."
+        )
+    sub_auth_count = sid_region[1]
+    if sub_auth_count > _SID_MAX_SUB_AUTHORITIES:
+        raise AclProtectionError(
+            f"Malformed SID data in ACE (type {ace_type}): sub-authority count {sub_auth_count} invalid."
+        )
+    sid_len = _MIN_SID_HEADER_SIZE + sub_auth_count * _SID_SUB_AUTH_SIZE
+    if sid_len > len(sid_region):
+        raise AclProtectionError(
+            f"Truncated SID data in ACE (type {ace_type}): requires {sid_len} bytes, only {len(sid_region)} fit in AceSize={ace_size}."
+        )
+    sid_bytes = sid_region[:sid_len]
+    converter = sid_converter if sid_converter is not None else _sid_bytes_to_string
+    sid_str = converter(sid_bytes)
+    if not _SID_RE.fullmatch(sid_str):
+        raise AclProtectionError(f"Malformed SID string {sid_str!r} in ACE (type {ace_type}).")
+
+    return AceInfo(
+        ace_type=int(ace_type),
+        ace_flags=int(ace_flags),
+        mask=int(mask),
+        sid=sid_str,
+    )
 
 
 def get_current_user_sid() -> str:
@@ -238,6 +367,14 @@ def read_dacl_snapshot(path: Path) -> DaclSnapshot:
     convert_sid.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
     convert_sid.restype = wintypes.BOOL
 
+    is_valid_sid = advapi32.IsValidSid
+    is_valid_sid.argtypes = [ctypes.c_void_p]
+    is_valid_sid.restype = wintypes.BOOL
+
+    get_length_sid = advapi32.GetLengthSid
+    get_length_sid.argtypes = [ctypes.c_void_p]
+    get_length_sid.restype = wintypes.DWORD
+
     local_free = kernel32.LocalFree
     local_free.argtypes = [ctypes.c_void_p]
     local_free.restype = ctypes.c_void_p
@@ -290,25 +427,42 @@ def read_dacl_snapshot(path: Path) -> DaclSnapshot:
                 raise AclProtectionError(
                     f"GetAce({idx}) failed for {path} (error {ctypes.get_last_error()})."
                 )
-            ace_struct = ctypes.cast(p_ace, ctypes.POINTER(_ACCESS_ALLOWED_ACE)).contents
-            p_sid = ctypes.c_void_p(p_ace.value + _ACCESS_ALLOWED_ACE.SidStart.offset)
-            sid_buf = wintypes.LPWSTR()
-            if not convert_sid(p_sid, ctypes.byref(sid_buf)):
+            # Parse common ACE_HEADER ONLY first — never cast arbitrary ACEs to _ACCESS_ALLOWED_ACE!
+            header = ctypes.cast(p_ace, ctypes.POINTER(_ACE_HEADER)).contents
+            ace_size = int(header.AceSize)
+            if ace_size < _ACE_HEADER_SIZE:
                 raise AclProtectionError(
-                    f"ConvertSidToStringSidW failed for ACE {idx} on {path} (error {ctypes.get_last_error()})."
+                    f"Invalid ACE header size {ace_size} for ACE {idx} on {path}."
                 )
-            try:
-                sid_str = sid_buf.value or ""
-            finally:
-                local_free(ctypes.cast(sid_buf, ctypes.c_void_p))
-            aces.append(
-                AceInfo(
-                    ace_type=int(ace_struct.Header.AceType),
-                    ace_flags=int(ace_struct.Header.AceFlags),
-                    mask=int(ace_struct.Mask),
-                    sid=sid_str,
+            ace_offset = int(p_ace.value) - int(p_dacl.value)
+            if ace_offset < 0 or ace_offset + ace_size > int(size_info.AclBytesInUse):
+                raise AclProtectionError(
+                    f"ACE {idx} size {ace_size} exceeds DACL buffer bounds ({size_info.AclBytesInUse} bytes) on {path}."
                 )
-            )
+            raw_ace = ctypes.string_at(p_ace.value, ace_size)
+
+            def _convert_win32_sid(sid_bytes: bytes) -> str:
+                buf = ctypes.create_string_buffer(sid_bytes, len(sid_bytes))
+                p_sid = ctypes.cast(buf, ctypes.c_void_p)
+                if not is_valid_sid(p_sid):
+                    raise AclProtectionError(
+                        f"IsValidSid rejected SID bytes in ACE {idx} on {path}."
+                    )
+                if int(get_length_sid(p_sid)) != len(sid_bytes):
+                    raise AclProtectionError(
+                        f"GetLengthSid mismatch in ACE {idx} on {path}."
+                    )
+                sid_buf = wintypes.LPWSTR()
+                if not convert_sid(p_sid, ctypes.byref(sid_buf)):
+                    raise AclProtectionError(
+                        f"ConvertSidToStringSidW failed for ACE {idx} on {path} (error {ctypes.get_last_error()})."
+                    )
+                try:
+                    return sid_buf.value or ""
+                finally:
+                    local_free(ctypes.cast(sid_buf, ctypes.c_void_p))
+
+            aces.append(parse_raw_ace(raw_ace, sid_converter=_convert_win32_sid))
         return DaclSnapshot(protected=is_protected, aces=tuple(aces))
     finally:
         if p_sd.value:

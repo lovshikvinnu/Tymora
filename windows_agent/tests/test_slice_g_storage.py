@@ -13,12 +13,14 @@ import pytest
 
 from tymora_agent.platform.windows_acl import (
     ACCESS_ALLOWED_ACE_TYPE,
+    ACCESS_DENIED_ACE_TYPE,
     FILE_ALL_ACCESS,
     INHERITED_ACE,
     AceInfo,
     AclProtectionError,
     DaclSnapshot,
     get_current_user_sid,
+    parse_raw_ace,
     protect_directory_current_user,
     verify_owner_only_acl,
 )
@@ -415,3 +417,88 @@ def test_verify_owner_only_acl_rejects_unexpected_principals_inherited_aces_and_
                 aces=(AceInfo(ace_type=ACCESS_ALLOWED_ACE_TYPE, ace_flags=0, mask=0x00120089, sid=owner),),
             ),
         )
+
+
+def _encode_sid(identifier_authority: int, sub_authorities: list[int], *, revision: int = 1) -> bytes:
+    out = bytearray([revision, len(sub_authorities)])
+    out.extend(identifier_authority.to_bytes(6, byteorder="big"))
+    for sa in sub_authorities:
+        out.extend(sa.to_bytes(4, byteorder="little"))
+    return bytes(out)
+
+
+def _encode_ace(ace_type: int, ace_flags: int, mask: int, sid_bytes: bytes, *, declared_size: int | None = None) -> bytes:
+    body = mask.to_bytes(4, byteorder="little") + sid_bytes
+    size = len(body) + 4 if declared_size is None else declared_size
+    return bytes([ace_type, ace_flags]) + size.to_bytes(2, byteorder="little") + body
+
+
+def test_parse_raw_ace_layouts_unsupported_types_truncation_and_malformed_sids(tmp_path: Path) -> None:
+    """PR #36 final review fix: header-first bounds-checked ACE parsing fails closed safely."""
+    owner_sid_bytes = _encode_sid(5, [21, 111, 222, 333, 1001])
+    expected_owner_sid = "S-1-5-21-111-222-333-1001"
+    target = tmp_path / "ace_check.db"
+
+    # 1. Valid ACCESS_ALLOWED ACE passes parser and verifier.
+    allow_raw = _encode_ace(ACCESS_ALLOWED_ACE_TYPE, 0, FILE_ALL_ACCESS, owner_sid_bytes)
+    parsed_allow = parse_raw_ace(allow_raw)
+    assert parsed_allow == AceInfo(
+        ace_type=ACCESS_ALLOWED_ACE_TYPE,
+        ace_flags=0,
+        mask=FILE_ALL_ACCESS,
+        sid=expected_owner_sid,
+    )
+    verify_owner_only_acl(
+        target,
+        expected_sid=expected_owner_sid,
+        inspector=lambda _p: DaclSnapshot(protected=True, aces=(parsed_allow,)),
+    )
+
+    # 2. Valid ACCESS_DENIED ACE parses cleanly and MUST NOT count as owner full control.
+    deny_raw = _encode_ace(ACCESS_DENIED_ACE_TYPE, 0, FILE_ALL_ACCESS, owner_sid_bytes)
+    parsed_deny = parse_raw_ace(deny_raw)
+    assert parsed_deny == AceInfo(
+        ace_type=ACCESS_DENIED_ACE_TYPE,
+        ace_flags=0,
+        mask=FILE_ALL_ACCESS,
+        sid=expected_owner_sid,
+    )
+    with pytest.raises(AclProtectionError, match="Unexpected ACE type 1"):
+        verify_owner_only_acl(
+            target,
+            expected_sid=expected_owner_sid,
+            inspector=lambda _p: DaclSnapshot(protected=True, aces=(parsed_deny,)),
+        )
+
+    # 3. Unsupported ACE types (e.g., SYSTEM_AUDIT=2, ACCESS_ALLOWED_OBJECT=5) fail closed.
+    for bad_type in (2, 5, 6, 9, 255):
+        raw_bad = _encode_ace(bad_type, 0, FILE_ALL_ACCESS, owner_sid_bytes)
+        with pytest.raises(AclProtectionError, match=f"Unsupported Windows ACE type {bad_type}"):
+            parse_raw_ace(raw_bad)
+
+    # 4. Invalid / truncated ACE sizes fail safely.
+    with pytest.raises(AclProtectionError, match="Truncated ACE header"):
+        parse_raw_ace(b"\x00\x00")
+    with pytest.raises(AclProtectionError, match="Invalid ACE size 2"):
+        parse_raw_ace(bytes([ACCESS_ALLOWED_ACE_TYPE, 0, 2, 0]))
+    with pytest.raises(AclProtectionError, match="Truncated ACE buffer"):
+        parse_raw_ace(_encode_ace(ACCESS_ALLOWED_ACE_TYPE, 0, FILE_ALL_ACCESS, owner_sid_bytes, declared_size=64))
+    with pytest.raises(AclProtectionError, match="smaller than minimum"):
+        parse_raw_ace(bytes([ACCESS_ALLOWED_ACE_TYPE, 0, 12, 0]) + b"\x00" * 8)
+
+    # 5. Malformed / truncated SID data fails safely.
+    bad_rev_sid = _encode_sid(5, [18], revision=2)
+    with pytest.raises(AclProtectionError, match="unsupported revision 2"):
+        parse_raw_ace(_encode_ace(ACCESS_ALLOWED_ACE_TYPE, 0, FILE_ALL_ACCESS, bad_rev_sid))
+
+    too_many_sa_sid = bytes([1, 16]) + (5).to_bytes(6, "big")
+    with pytest.raises(AclProtectionError, match="sub-authority count 16 invalid"):
+        parse_raw_ace(_encode_ace(ACCESS_ALLOWED_ACE_TYPE, 0, FILE_ALL_ACCESS, too_many_sa_sid))
+
+    truncated_sid = bytes([1, 3]) + (5).to_bytes(6, "big") + b"\x00" * 4  # claims 3 sub-auths (12B), has 4B
+    with pytest.raises(AclProtectionError, match="Truncated SID data"):
+        parse_raw_ace(_encode_ace(ACCESS_ALLOWED_ACE_TYPE, 0, FILE_ALL_ACCESS, truncated_sid))
+
+    # 6. Custom converter returning malformed SID string rejected.
+    with pytest.raises(AclProtectionError, match="Malformed SID string"):
+        parse_raw_ace(allow_raw, sid_converter=lambda _b: "NOT-A-SID")

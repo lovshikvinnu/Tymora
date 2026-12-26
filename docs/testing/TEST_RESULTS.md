@@ -660,3 +660,22 @@
   - Full backend regression suite (`backend/tests`): **`575 passed, 1285 warnings in 197.78s`** (exit `0`; zero backend files modified).
   - `python -m pip check` → `No broken requirements found.` (exit `0`).
   - `git diff --check` → clean (exit `0`).
+
+## Run #29 — PR #36 Final Windows ACE Parsing Correction (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-agent-foundation-pair-fg` (final ACE parsing correction for `PR #36`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`): **`21 passed in 1.20s`** (exit `0`; up from `20`, `+1` comprehensive ACE parsing/bounds/malformed-SID regression test).
+  - `test_windows_restrictive_owner_only_acl_applied_and_verified` — PASSED on real Win32 using header-first `read_dacl_snapshot()` + `AclBytesInUse` buffer bounds check + `IsValidSid` + `GetLengthSid` + `ConvertSidToStringSidW`.
+  - Full backend regression suite (`backend/tests`): **`575 passed, 1285 warnings in 189.99s`** (exit `0`; zero backend files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+- **Limitations:** Only `ACCESS_ALLOWED_ACE_TYPE` (`0x00`) and `ACCESS_DENIED_ACE_TYPE` (`0x01`) are supported; any other ACE type fails closed with `AclProtectionError`. NTFS owner-only ACLs restrict other standard users and do not protect against the same interactive user account, local Administrators, or SYSTEM.
