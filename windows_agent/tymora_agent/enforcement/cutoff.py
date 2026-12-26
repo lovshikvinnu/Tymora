@@ -28,6 +28,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import math
 from typing import Literal
 
 from tymora_agent.enforcement.preferences import (
@@ -154,12 +155,16 @@ class ExhaustionController:
         """Return to ``authorized`` ONLY for a fresh, reconciled, locally-bound active lease.
 
         Cryptographic verification alone does not prove current applicability: this enforces
-        reconciled status, bounded freshness of ``state.server_time`` vs ``now_utc`` (preventing
-        stale outcomes retained across Pause/Stop commands), single-use consumption of a
-        reconciliation snapshot, mandatory local ``expected_device_id`` binding, active
-        device/session/current-lease bindings, target-hash match, absence of active Pause/Stop
-        commands, UTC validity (``issued_at <= now_utc < expires_at``), and non-stale sequence
-        ordering BEFORE mutating controller state.
+        reconciled status, bounded freshness of ``state.server_time`` vs ``now_utc``, single-use
+        consumption of a reconciliation snapshot, mandatory local ``expected_device_id`` binding,
+        active device/session/current-lease bindings, target-hash match, absence of active
+        Pause/Stop commands, UTC validity (``issued_at <= now_utc < expires_at``), and non-stale
+        sequence ordering BEFORE mutating controller state.
+
+        Qualification: bounded freshness (default 30s) limits staleness rather than providing
+        instantaneous synchronization — a Pause/Stop command issued immediately after
+        reconciliation can remain unseen until the next reconciliation/command poll. The eventual
+        runtime orchestration loop must poll commands/reconcile accordingly.
         """
         if not isinstance(expected_device_id, str) or not expected_device_id.strip():
             raise LeaseAuthorizationError(
@@ -168,11 +173,12 @@ class ExhaustionController:
         if (
             isinstance(max_reconciliation_age_seconds, bool)
             or not isinstance(max_reconciliation_age_seconds, (int, float))
+            or not math.isfinite(max_reconciliation_age_seconds)
             or max_reconciliation_age_seconds <= 0
             or max_reconciliation_age_seconds > MAX_ALLOWED_RECONCILIATION_AGE_SECONDS
         ):
             raise LeaseAuthorizationError(
-                "max_reconciliation_age_seconds must be in "
+                "max_reconciliation_age_seconds must be a finite number in "
                 f"(0, {MAX_ALLOWED_RECONCILIATION_AGE_SECONDS}]."
             )
         if not isinstance(now_utc, datetime) or now_utc.tzinfo is None or now_utc.utcoffset() is None:

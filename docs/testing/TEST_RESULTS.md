@@ -909,3 +909,22 @@
   - `git diff --check` → clean (exit `0`).
   - Backend suite not re-run (zero backend files touched; last full backend regression run is Run #39: `580 passed, 1294 warnings in 219.58s`).
 - **Migrations / Dependencies:** Zero backend migrations, zero local agent SQLite migrations (`agent.db` remains v1), zero new runtime dependencies (`cryptography==51.0.1`).
+
+## Run #42 — PR #40 `math.isfinite()` Fix & Bounded-Staleness Docs (`#8097106227`) (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-clock-accounting-pair-no` (addressing comment `#8097106227` on `PR #40`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -v backend/tests/test_agent_batch_05_compat.py
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`, Slices F–O): **`78 passed in 5.02s`** (exit `0`; added `NaN`, `+inf`, and `-inf` rejection tests for `max_reconciliation_age_seconds`).
+  - Cross-implementation compatibility (`backend/tests/test_agent_batch_05_compat.py`): **`1 passed, 4 warnings in 2.97s`** (exit `0`).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+  - Backend suite not re-run (zero backend files touched; last full backend regression run is Run #39: `580 passed, 1294 warnings in 219.58s`).
+- **Migrations / Dependencies:** Zero backend migrations, zero local agent SQLite migrations (`agent.db` remains v1), zero new runtime dependencies (`cryptography==51.0.1`).

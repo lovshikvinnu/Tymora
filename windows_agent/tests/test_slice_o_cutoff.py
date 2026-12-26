@@ -484,6 +484,14 @@ def test_apply_verified_lease_validates_freshness_reconciliation_and_bindings() 
         ctrl.apply_verified_lease(valid, now_utc=now, expected_device_id=dev_id, max_reconciliation_age_seconds=0)
     with pytest.raises(LeaseAuthorizationError):
         ctrl.apply_verified_lease(valid, now_utc=now, expected_device_id=dev_id, max_reconciliation_age_seconds=61)
+    for bad_age in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(LeaseAuthorizationError):
+            ctrl.apply_verified_lease(
+                valid,
+                now_utc=now,
+                expected_device_id=dev_id,
+                max_reconciliation_age_seconds=bad_age,
+            )
 
     # 2b. Stale reconciliation snapshot (still-valid lease, old state.server_time > 30s ago) rejected!
     # Simulates backend issuing Pause/Stop after reconciliation while old signed lease hasn't expired.
