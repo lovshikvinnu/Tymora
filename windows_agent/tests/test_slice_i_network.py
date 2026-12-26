@@ -31,6 +31,7 @@ from tymora_agent.network import (
     HeartbeatValidationError,
     HeartbeatWorker,
     HmacAuthError,
+    HttpStatusError,
     InvalidBackendUrlError,
     MalformedResponseError,
     ParsedBaseUrl,
@@ -79,6 +80,7 @@ def test_validate_backend_base_url_policy() -> None:
         "https://user:pass@hub.example.com",
         "https://hub.example.com?foo=bar",
         "https://hub.example.com#frag",
+        "https://hub.example.com/subpath",
         "https://hub.example.com\nX-Injected: 1",
     ):
         with pytest.raises(InvalidBackendUrlError):
@@ -385,3 +387,142 @@ def test_heartbeat_worker_non_overlapping_backoff_revoked_and_lifecycle(tmp_path
     stop_ev.set()
     assert app.run(stop_event=stop_ev) == 0
     assert app.state == AgentState.STOPPED
+
+
+def test_enrollment_unusable_201_and_5xx_are_ambiguous_never_retried(tmp_path: Path) -> None:
+    """PR #37 P1 fix: unusable HTTP 201 and HTTP 5xx outcomes raise AmbiguousEnrollmentError (1 attempt)."""
+    store = CredentialStore(
+        tmp_path / "amb_agent",
+        protector=DpapiProtector(api=_StubDpapiApi()),
+        enforce_windows_acl=False,
+    )
+    bad_responses = [
+        RawHttpResponse(201, {"content-type": "text/html"}, b"<html>oops</html>"),
+        RawHttpResponse(201, {"content-type": "application/json"}, b"{bad json"),
+        RawHttpResponse(
+            201,
+            {"content-type": "application/json"},
+            json.dumps({"device_id": str(uuid4()), "display_name": "PC", "status": "active", "created_at": "2026-12-26T10:00:00Z"}).encode("utf-8"),
+        ),
+        RawHttpResponse(500, {"content-type": "application/json"}, b'{"error":{"code":"INTERNAL_ERROR","message":"boom"}}'),
+        RawHttpResponse(503, {"content-type": "text/plain"}, b"unavailable"),
+    ]
+    for resp in bad_responses:
+        calls = 0
+
+        def _transport(*_args, _resp=resp):
+            nonlocal calls
+            calls += 1
+            return _resp
+
+        with pytest.raises(AmbiguousEnrollmentError, match="Do NOT retry"):
+            BackendHttpClient("http://127.0.0.1:8000", transport=_transport).redeem_enrollment(
+                enrollment_token="tok-single-use",
+                display_name="PC",
+                credential_store=store,
+            )
+        assert calls == 1
+
+    # Definitive 4xx rejection remains HttpStatusError (not AmbiguousEnrollmentError).
+    def _conflict_transport(*_args):
+        return RawHttpResponse(
+            409,
+            {"content-type": "application/json"},
+            b'{"error":{"code":"DEVICE_LIMIT_REACHED","message":"limit"}}',
+        )
+
+    with pytest.raises(HttpStatusError) as exc_info:
+        BackendHttpClient("http://127.0.0.1:8000", transport=_conflict_transport).redeem_enrollment(
+            enrollment_token="tok-cap",
+            display_name="PC",
+            credential_store=store,
+        )
+    assert not isinstance(exc_info.value, AmbiguousEnrollmentError)
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.error_code == "DEVICE_LIMIT_REACHED"
+
+
+def test_heartbeat_stop_reports_timeout_when_sender_blocks() -> None:
+    """PR #37 P2 fix: stop(timeout) returns False and marks shutdown_timed_out when thread is still running."""
+    entered = threading.Event()
+    release = threading.Event()
+
+    def _blocking_sender(_cred, _payload):
+        entered.set()
+        release.wait(timeout=3.0)
+        raise TransportError("slow")
+
+    worker = HeartbeatWorker(
+        sender=_blocking_sender,
+        credential=_make_credential(),
+        interval_seconds=0.05,
+        send_immediately=True,
+    )
+    worker.start()
+    assert entered.wait(timeout=1.0)
+    assert worker.stop(timeout=0.05) is False
+    assert worker.is_running is True
+    assert worker.status().shutdown_timed_out is True
+
+    # Once unblocked, thread exits cleanly and subsequent stop() returns True.
+    release.set()
+    assert worker.stop(timeout=2.0) is True
+    assert worker.is_running is False
+    assert worker.status().shutdown_timed_out is False
+
+
+def test_real_loopback_socket_timeout_redirect_and_response_size() -> None:
+    """Real TCP loopback tests covering stdlib transport timeout, redirect rejection, and response cap."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    seen_auth_on_target = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_GET(self):
+            if self.path == "/api/v1/agent/state":
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/stolen")
+                self.end_headers()
+            elif self.path == "/stolen":
+                seen_auth_on_target.append(self.headers.get(HEADER_SIGNATURE))
+                self.send_response(200)
+                self.end_headers()
+            elif self.path == "/slow":
+                time.sleep(0.4)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b"{}")
+            elif self.path == "/huge":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"x":"' + b"a" * 4096 + b'"}')
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_port
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        cred = _make_credential()
+        client = BackendHttpClient(
+            f"http://127.0.0.1:{port}",
+            timeout_seconds=0.15,
+            max_response_bytes=1024,
+        )
+        with pytest.raises(RedirectRejectedError):
+            client.send_authenticated(credential=cred, method="GET", raw_path_and_query=b"/api/v1/agent/state")
+        assert seen_auth_on_target == []
+
+        with pytest.raises(TransportError):
+            client.send_authenticated(credential=cred, method="GET", raw_path_and_query=b"/slow")
+
+        with pytest.raises(ResponseTooLargeError):
+            client.send_authenticated(credential=cred, method="GET", raw_path_and_query=b"/huge")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)

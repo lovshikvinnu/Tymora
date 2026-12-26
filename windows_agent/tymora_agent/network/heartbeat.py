@@ -108,6 +108,7 @@ class HeartbeatWorkerStatus:
     consecutive_failures: int
     needs_attention: bool
     stopped_on_auth_failure: bool
+    shutdown_timed_out: bool
 
 
 def default_heartbeat_payload_provider() -> HeartbeatPayload:
@@ -151,6 +152,12 @@ class HeartbeatWorker:
         self._last_error_code: str | None = None
         self._consecutive_failures = 0
         self._stopped_on_auth_failure = False
+        self._shutdown_timed_out = False
+
+    @property
+    def is_running(self) -> bool:
+        thread = self._thread
+        return thread is not None and thread.is_alive()
 
     def status(self) -> HeartbeatWorkerStatus:
         with self._state_lock:
@@ -161,6 +168,7 @@ class HeartbeatWorker:
                 consecutive_failures=self._consecutive_failures,
                 needs_attention=self._health_state == "needs_attention",
                 stopped_on_auth_failure=self._stopped_on_auth_failure,
+                shutdown_timed_out=self._shutdown_timed_out,
             )
 
     def _compute_backoff_seconds(self, failures: int) -> float:
@@ -234,10 +242,27 @@ class HeartbeatWorker:
         )
         self._thread.start()
 
-    def stop(self, timeout: float = 5.0) -> None:
+    def stop(self, timeout: float = 5.0) -> bool:
+        """Signal shutdown and wait up to ``timeout`` seconds.
+
+        Returns ``True`` if the worker thread terminated cleanly, or ``False`` if it
+        is still alive (never silently claims clean shutdown while a request is in flight).
+        """
         self._stop_event.set()
         thread = self._thread
-        if thread is not None:
-            thread.join(timeout=timeout)
-            if not thread.is_alive():
-                self._thread = None
+        if thread is None:
+            return True
+        thread.join(timeout=timeout)
+        if thread.is_alive():
+            with self._state_lock:
+                self._shutdown_timed_out = True
+            if self._logger is not None:
+                self._logger.warning(
+                    "event=heartbeat_stop_timeout timeout_s=%.2f thread_alive=true",
+                    timeout,
+                )
+            return False
+        self._thread = None
+        with self._state_lock:
+            self._shutdown_timed_out = False
+        return True

@@ -80,6 +80,10 @@ def validate_backend_base_url(base_url: str) -> ParsedBaseUrl:
         raise InvalidBackendUrlError("Backend base URL must not contain userinfo credentials.")
     if parts.query or parts.fragment:
         raise InvalidBackendUrlError("Backend base URL must not contain query or fragment components.")
+    if parts.path not in ("", "/"):
+        raise InvalidBackendUrlError(
+            "Backend base URL must not include a path prefix; use origin only (e.g. https://hub.example.com)."
+        )
     host = parts.hostname
     if not host:
         raise InvalidBackendUrlError("Backend base URL is missing a hostname.")
@@ -93,8 +97,7 @@ def validate_backend_base_url(base_url: str) -> ParsedBaseUrl:
         raise InvalidBackendUrlError("Invalid port in backend base URL.") from exc
     if not (1 <= port <= 65535):
         raise InvalidBackendUrlError("Backend port out of range.")
-    base_path = parts.path.rstrip("/")
-    return ParsedBaseUrl(scheme=scheme, host=host, port=port, base_path=base_path)
+    return ParsedBaseUrl(scheme=scheme, host=host, port=port, base_path="")
 
 
 def _stdlib_transport(
@@ -282,33 +285,50 @@ class BackendHttpClient:
                 "Inspect token_id via owner CLI to verify redemption status."
             ) from exc
 
+        if 500 <= resp.status_code < 600:
+            code, _msg = _extract_error_info(resp)
+            raise AmbiguousEnrollmentError(
+                f"Enrollment received HTTP {resp.status_code}"
+                + (f" ({code})" if code else "")
+                + "; token may have been consumed. Do NOT retry the same token. "
+                "Inspect token_id via owner CLI to verify redemption status."
+            )
+
         if resp.status_code != 201:
             code, msg = _extract_error_info(resp)
             raise HttpStatusError(resp.status_code, error_code=code, message=msg)
 
-        data = _parse_json_object(resp)
-        device_id = _validate_uuidv4_field(data.get("device_id"), "device_id")
-        resp_name = data.get("display_name")
-        if not isinstance(resp_name, str) or not (1 <= len(resp_name.strip()) <= 120):
-            raise MalformedResponseError("Enrollment response display_name is invalid.")
-        if data.get("status") != "active":
-            raise MalformedResponseError("Enrollment response status must be 'active'.")
-        replaced_raw = data.get("replaced_device_id")
-        replaced_id = (
-            _validate_uuidv4_field(replaced_raw, "replaced_device_id")
-            if replaced_raw is not None
-            else None
-        )
-        created_at = data.get("created_at")
-        if not isinstance(created_at, str) or not created_at:
-            raise MalformedResponseError("Enrollment response created_at is invalid.")
-        raw_secret_b64 = data.get("hmac_secret")
-        if not isinstance(raw_secret_b64, str):
-            raise MalformedResponseError("Enrollment response hmac_secret is missing or invalid.")
+        # HTTP 201 means the server committed token redemption; any unusable response is AMBIGUOUS.
         try:
-            secret_bytes = decode_device_secret(raw_secret_b64)
-        except HmacAuthError as exc:
-            raise MalformedResponseError("Enrollment response hmac_secret failed validation.") from exc
+            data = _parse_json_object(resp)
+            device_id = _validate_uuidv4_field(data.get("device_id"), "device_id")
+            resp_name = data.get("display_name")
+            if not isinstance(resp_name, str) or not (1 <= len(resp_name.strip()) <= 120):
+                raise MalformedResponseError("Enrollment response display_name is invalid.")
+            if data.get("status") != "active":
+                raise MalformedResponseError("Enrollment response status must be 'active'.")
+            replaced_raw = data.get("replaced_device_id")
+            replaced_id = (
+                _validate_uuidv4_field(replaced_raw, "replaced_device_id")
+                if replaced_raw is not None
+                else None
+            )
+            created_at = data.get("created_at")
+            if not isinstance(created_at, str) or not created_at:
+                raise MalformedResponseError("Enrollment response created_at is invalid.")
+            raw_secret_b64 = data.get("hmac_secret")
+            if not isinstance(raw_secret_b64, str):
+                raise MalformedResponseError("Enrollment response hmac_secret is missing or invalid.")
+            try:
+                secret_bytes = decode_device_secret(raw_secret_b64)
+            except HmacAuthError as exc:
+                raise MalformedResponseError("Enrollment response hmac_secret failed validation.") from exc
+        except MalformedResponseError as exc:
+            raise AmbiguousEnrollmentError(
+                "Enrollment returned HTTP 201 with an unusable response; the single-use token may "
+                "already be consumed. Do NOT retry the same token. Recover using the owner CLI "
+                "(inspect token_id -> redeemed_device_id, revoke if redeemed, issue fresh token)."
+            ) from exc
 
         # Persist via Slice H DPAPI store immediately BEFORE returning or making any authenticated call.
         credential_store.save_credential(

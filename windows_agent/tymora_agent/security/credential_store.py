@@ -20,10 +20,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import shutil
 import struct
 import sys
 import tempfile
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from tymora_agent.platform.windows_acl import (
     protect_directory_current_user,
@@ -240,12 +241,15 @@ class CredentialStore:
             ) from exc
 
         tmp_path: Path | None = None
+        backup_path: Path | None = None
+        replaced = False
         owner_sid: str | None = None
         try:
             self._data_dir.mkdir(parents=True, exist_ok=True)
             if self._enforce_windows_acl and sys.platform == "win32":
                 owner_sid = protect_directory_current_user(self._data_dir)
 
+            # Prepare and fully verify the temp file (data + fsync + ACL) BEFORE displacing self._path.
             fd, raw_tmp = tempfile.mkstemp(
                 prefix=".cred-",
                 suffix=".tmp",
@@ -259,17 +263,64 @@ class CredentialStore:
 
             if self._enforce_windows_acl and sys.platform == "win32":
                 protect_file_current_user(tmp_path, sid=owner_sid)
+                assert owner_sid is not None
+                verify_owner_only_acl(tmp_path, expected_sid=owner_sid)
+
+            # Create a durable, owner-only backup so post-replacement failure can restore previous credential.
+            if self._path.exists():
+                backup_path = self._data_dir / f".{self._path.name}.bak-{uuid4().hex}"
+                bfd = os.open(
+                    str(backup_path),
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                    0o600,
+                )
+                with os.fdopen(bfd, "wb") as bfh:
+                    with self._path.open("rb") as orig_fh:
+                        shutil.copyfileobj(orig_fh, bfh)
+                    bfh.flush()
+                    os.fsync(bfh.fileno())
+                if self._enforce_windows_acl and sys.platform == "win32":
+                    protect_file_current_user(backup_path, sid=owner_sid)
+                    assert owner_sid is not None
+                    verify_owner_only_acl(backup_path, expected_sid=owner_sid)
 
             os.replace(tmp_path, self._path)
+            replaced = True
             tmp_path = None
 
             if self._enforce_windows_acl and sys.platform == "win32":
                 assert owner_sid is not None
                 verify_owner_only_acl(self._path, expected_sid=owner_sid)
+
+            # Replacement and post-check both succeeded — remove temporary backup cleanly.
+            if backup_path is not None and backup_path.exists():
+                try:
+                    backup_path.unlink()
+                except OSError:
+                    pass
+                backup_path = None
         except Exception as exc:
+            # Roll back immediately if replacement occurred so the previous valid credential is preserved.
+            if replaced:
+                if backup_path is not None and backup_path.exists():
+                    try:
+                        os.replace(backup_path, self._path)
+                        backup_path = None
+                    except OSError:
+                        pass
+                elif self._path.exists():
+                    try:
+                        self._path.unlink()
+                    except OSError:
+                        pass
             if tmp_path is not None and tmp_path.exists():
                 try:
                     tmp_path.unlink()
+                except OSError:
+                    pass
+            if backup_path is not None and backup_path.exists():
+                try:
+                    backup_path.unlink()
                 except OSError:
                     pass
             raise CredentialPersistenceError(

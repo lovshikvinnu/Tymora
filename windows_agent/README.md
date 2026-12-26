@@ -2,7 +2,7 @@
 
 Standalone per-user Windows background enforcement agent package for **Tymora** (Milestone 3, Stage 3.4).
 
-## Implemented Scope (Batch 01 — Slices F + G)
+## Implemented Scope (Batches 01–02 — Slices F, G, H, I)
 
 - **Slice F — Bootstrap & Lifecycle:**
   - Explicit lifecycle state machine (`NEW`, `STARTING`, `RUNNING`, `STOPPING`, `STOPPED`, `FAILED`) with strict transition validation and no duplicate initialization.
@@ -23,7 +23,7 @@ Standalone per-user Windows background enforcement agent package for **Tymora** 
   - Standard-library HTTP/HTTPS client (`http.client` + `ssl.create_default_context()`), HTTPS required for non-loopback hosts, HTTP permitted only for loopback, zero redirects, bounded timeouts & response size (1 MiB), strict JSON/content-type validation.
   - Exact ADR-018 HMAC-SHA256 request signing (byte-for-byte matched against `backend/app/core/crypto.py` in cross-implementation tests; zero `backend.app` imports in `windows_agent/`).
   - Single-use D7 enrollment redemption (`POST /api/v1/agent/enrollments`, no `Idempotency-Key`, no HMAC, no retries after ambiguous failure, immediate DPAPI persistence before authenticated use).
-  - Privacy-minimal heartbeat (`POST /api/v1/agent/heartbeat`, default `recovering`, 60s cadence, bounded backoff, non-overlapping lock, fail-closed `needs_attention` on auth/revocation errors).
+  - Privacy-minimal heartbeat (`POST /api/v1/agent/heartbeat`, default `recovering`, 60s cadence, bounded backoff, non-overlapping lock, fail-closed `needs_attention` on auth/revocation errors, `stop(timeout)` returns `bool` indicating whether thread terminated). **Note:** `HeartbeatWorker` is a tested standalone component not yet wired into the default `python -m tymora_agent` entrypoint (pending startup reconciliation and enrollment configuration in a subsequent batch).
 
 ## Explicitly Out of Scope (Later Slices)
 

@@ -257,3 +257,43 @@ def test_windows_real_dpapi_roundtrip_corruption_and_acl(tmp_path: Path) -> None
         store.load_credential()
     # Tampered file preserved untouched (never silently wiped).
     assert store.path.read_bytes() == bytes(tampered)
+
+
+@pytest.mark.windows
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-native post-replace ACL rollback test")
+def test_windows_post_replace_acl_failure_restores_previous_credential(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #37 P1 fix: failure at post-replacement verify_owner_only_acl rolls back previous credential."""
+    import tymora_agent.security.credential_store as cs_mod
+    from tymora_agent.platform.windows_acl import AclProtectionError
+
+    agent_dir = tmp_path / "rollback_agent"
+    store = CredentialStore(agent_dir, enforce_windows_acl=True)
+    orig_id = str(uuid4())
+    orig_secret = os.urandom(32)
+    store.save_credential(device_id=orig_id, hmac_secret=orig_secret)
+    orig_bytes = store.path.read_bytes()
+
+    real_verify = cs_mod.verify_owner_only_acl
+
+    def _fail_only_on_destination(path: Path, *, expected_sid: str, inspector=None) -> None:
+        if path == store.path:
+            raise AclProtectionError("simulated post-replace ACL verification failure")
+        real_verify(path, expected_sid=expected_sid, inspector=inspector)
+
+    monkeypatch.setattr(cs_mod, "verify_owner_only_acl", _fail_only_on_destination)
+
+    new_id = str(uuid4())
+    with pytest.raises(CredentialPersistenceError) as exc_info:
+        store.save_credential(device_id=new_id, hmac_secret=os.urandom(32), display_name="Laptop")
+
+    assert exc_info.value.device_id == new_id
+    # Previous valid credential was restored byte-for-byte and still decrypts via real DPAPI!
+    assert store.path.read_bytes() == orig_bytes
+    restored = store.load_credential()
+    assert restored.device_id == orig_id
+    assert restored.hmac_secret == orig_secret
+    # No lingering temp or backup files.
+    assert list(agent_dir.glob(".cred-*.tmp")) == []
+    assert list(agent_dir.glob("*.bak-*")) == []

@@ -701,3 +701,20 @@
   - `python -m pip check` → `No broken requirements found.` (exit `0`).
   - `git diff --check` → clean (exit `0`).
 - **Dependencies:** Zero third-party runtime dependencies added (`windows_agent/requirements.txt` unchanged).
+
+## Run #31 — PR #37 Independent Review Corrections (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-dpapi-auth-client-pair-hi` (review corrections for `PR #37`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`): **`37 passed in 2.87s`** (exit `0`; up from `33`, `+4` new regression tests covering real Windows post-replace ACL failure rollback, unusable HTTP `201`/`5xx` ambiguous enrollment errors, `HeartbeatWorker.stop(timeout)` timeout reporting, and real TCP loopback timeout/redirect/response-size tests).
+  - Full backend regression suite (`backend/tests`): **`577 passed, 1288 warnings in 195.63s`** (exit `0`; zero backend files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
