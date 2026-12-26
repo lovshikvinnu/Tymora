@@ -11,12 +11,23 @@ import pytest
 
 from tymora_agent.enforcement import (
     ExhaustionController,
+    LeaseAuthorizationError,
     PreferenceValidationError,
     Win32WindowActionAdapter,
     detect_save_prompt_in_windows,
     parse_enforcement_preferences,
 )
 from tymora_agent.monitoring.models import ProcessInstanceKey
+from tymora_agent.reconciliation.models import (
+    AgentActiveCommandSnapshot,
+    AgentDeviceSnapshot,
+    AgentEntitlementSnapshot,
+    AgentLeaseSnapshot,
+    AgentSessionSnapshot,
+    AgentStateSnapshot,
+    AgentTargetsSnapshot,
+    ReconciliationOutcome,
+)
 from tymora_agent.security import VerifiedLeaseContract
 
 BASE_UTC = datetime(2026, 12, 26, 16, 0, 0, tzinfo=timezone.utc)
@@ -75,21 +86,105 @@ class _FakeWindowActions:
         return False
 
 
-def _new_lease() -> VerifiedLeaseContract:
-    return VerifiedLeaseContract(
-        lease_id=str(uuid4()),
-        entertainment_session_id=str(uuid4()),
-        device_id=str(uuid4()),
-        sequence_number=2,
+def _reconciled_outcome(
+    *,
+    device_id: str | None = None,
+    session_id: str | None = None,
+    lease_id: str | None = None,
+    sequence_number: int = 2,
+    target_hash: str = "a" * 64,
+    state_target_hash: str | None = None,
+    device_status: str = "active",
+    session_status: str = "active",
+    lease_status: str = "active",
+    issued_at: datetime = BASE_UTC,
+    expires_at: datetime = BASE_UTC + timedelta(seconds=60),
+    active_command: AgentActiveCommandSnapshot | None = None,
+    status: str = "reconciled",
+    unverified_active_lease: bool = False,
+) -> ReconciliationOutcome:
+    dev_id = device_id or str(uuid4())
+    sess_id = session_id or str(uuid4())
+    l_id = lease_id or str(uuid4())
+    ext_id = str(uuid4())
+    eff_state_hash = state_target_hash if state_target_hash is not None else target_hash
+    lease = VerifiedLeaseContract(
+        lease_id=l_id,
+        entertainment_session_id=sess_id,
+        device_id=dev_id,
+        sequence_number=sequence_number,
         entitlement_type="extension",
         authorized_seconds=60,
-        issued_at=BASE_UTC,
-        expires_at=BASE_UTC + timedelta(seconds=60),
-        target_snapshot_hash="a" * 64,
+        issued_at=issued_at,
+        expires_at=expires_at,
+        target_snapshot_hash=target_hash,
         policy_snapshot_hash="b" * 64,
         signing_key_id="signing-v1",
         contract_version=1,
-        extension_authorization_id=str(uuid4()),
+        extension_authorization_id=ext_id,
+    )
+    state = AgentStateSnapshot(
+        device=AgentDeviceSnapshot(
+            device_id=dev_id,
+            display_name="Test PC",
+            status=device_status,
+            target_version=1,
+            target_hash=eff_state_hash,
+            last_seen_at=BASE_UTC,
+        ),
+        session=AgentSessionSnapshot(
+            id=sess_id,
+            device_id=dev_id,
+            status=session_status,
+            started_at=BASE_UTC - timedelta(minutes=5),
+            paused_at=None,
+            total_active_seconds=60,
+            credits_deducted_seconds=60,
+        ),
+        current_lease=AgentLeaseSnapshot(
+            lease_id=l_id,
+            entertainment_session_id=sess_id,
+            device_id=dev_id,
+            sequence_number=sequence_number,
+            entitlement_type="extension",
+            authorized_seconds=60,
+            status=lease_status,
+            issued_at=issued_at,
+            expires_at=expires_at,
+            target_snapshot_id=str(uuid4()),
+            target_snapshot_hash=target_hash,
+            signing_key_id="signing-v1",
+            contract_version=1,
+            extension_authorization_id=ext_id,
+        ),
+        active_command_summary=active_command,
+        targets=AgentTargetsSnapshot(
+            target_version=1,
+            target_hash=eff_state_hash,
+            snapshot_id=str(uuid4()),
+            canonical_json="[]",
+            effective_target_keys=(),
+            items=(),
+        ),
+        target_exclusions=(),
+        key_revocation_list_envelope={"revocation_list": {}, "root_signature": ""},
+        entitlement=AgentEntitlementSnapshot(
+            available_wallet_seconds=0,
+            reserved_wallet_seconds=0,
+            has_active_extension_authorization=True,
+            extension_remaining_exposure_seconds=240,
+            max_lease_seconds=900,
+        ),
+        server_time=BASE_UTC,
+    )
+    return ReconciliationOutcome(
+        status=status,  # type: ignore[arg-type]
+        reason_code="OK",
+        detail="test",
+        health_state="recovering",
+        state=state,
+        verified_lease=lease,
+        unverified_active_lease=unverified_active_lease,
     )
 
 
@@ -188,8 +283,8 @@ def test_cutoff_all_modes_distinct_contracts_and_no_free_usage(
     s_still = ctrl.step(now_monotonic=500.0, active_instances_by_app={"app-a": (_inst(501, created=2222),)})
     assert s_still.state == "needs_attention" and s_still.relaunch_blocked is True
 
-    # Only a verified backend lease restores authorized state (never local preference/timeout).
-    ctrl.apply_verified_lease(_new_lease())
+    # Only a current, reconciled, validly-bound backend lease restores authorized state.
+    ctrl.apply_verified_lease(_reconciled_outcome(), now_utc=BASE_UTC + timedelta(seconds=10))
     assert ctrl.state == "authorized"
 
 
@@ -341,6 +436,116 @@ def test_win32_adapter_force_termination_fails_closed_even_when_opted_in() -> No
     assert s_fc.state == "needs_attention"
     assert s_fc.reason_code == "FORCE_TERMINATION_UNSAFE_FAIL_CLOSED"
     assert s_fc.force_terminated_instances == ()
+
+
+def test_apply_verified_lease_validates_freshness_reconciliation_and_bindings() -> None:
+    dev_id = str(uuid4())
+    sess_id = str(uuid4())
+    target_hash = "a" * 64
+    now = BASE_UTC + timedelta(seconds=10)
+    ctrl = ExhaustionController(window_actions=_FakeWindowActions())
+    ctrl.trigger_exhaustion(
+        now_monotonic=0.0,
+        exhausted_lease_id=str(uuid4()),
+        exhausted_session_id=sess_id,
+        exhausted_sequence_number=2,
+    )
+    ctrl.step(now_monotonic=30.0, active_instances_by_app={"app-a": (_inst(100, 1000),)})
+    ctrl.step(now_monotonic=60.0, active_instances_by_app={"app-a": (_inst(100, 1000),)})
+    assert ctrl.state == "needs_attention"
+
+    valid = _reconciled_outcome(
+        device_id=dev_id,
+        session_id=sess_id,
+        sequence_number=3,
+        target_hash=target_hash,
+    )
+
+    # 1. Bare VerifiedLeaseContract (not a ReconciliationOutcome) rejected.
+    with pytest.raises(LeaseAuthorizationError):
+        ctrl.apply_verified_lease(valid.verified_lease, now_utc=now)  # type: ignore[arg-type]
+
+    # 2. Naive datetime rejected.
+    with pytest.raises(LeaseAuthorizationError):
+        ctrl.apply_verified_lease(valid, now_utc=datetime(2026, 12, 26, 16, 0, 10))
+
+    # 3. Unreconciled / unverified outcome rejected.
+    for bad in (
+        _reconciled_outcome(device_id=dev_id, session_id=sess_id, sequence_number=3, status="recovering"),
+        _reconciled_outcome(device_id=dev_id, session_id=sess_id, sequence_number=3, unverified_active_lease=True),
+        # 4. Expired or not-yet-issued lease rejected.
+        _reconciled_outcome(
+            device_id=dev_id,
+            session_id=sess_id,
+            sequence_number=3,
+            issued_at=BASE_UTC - timedelta(seconds=120),
+            expires_at=BASE_UTC - timedelta(seconds=1),
+        ),
+        _reconciled_outcome(
+            device_id=dev_id,
+            session_id=sess_id,
+            sequence_number=3,
+            issued_at=BASE_UTC + timedelta(seconds=30),
+            expires_at=BASE_UTC + timedelta(seconds=90),
+        ),
+        # 5. Revoked device / paused session / non-active lease / active command rejected.
+        _reconciled_outcome(device_id=dev_id, session_id=sess_id, sequence_number=3, device_status="revoked"),
+        _reconciled_outcome(device_id=dev_id, session_id=sess_id, sequence_number=3, session_status="paused"),
+        _reconciled_outcome(device_id=dev_id, session_id=sess_id, sequence_number=3, lease_status="settled"),
+        _reconciled_outcome(
+            device_id=dev_id,
+            session_id=sess_id,
+            sequence_number=3,
+            active_command=AgentActiveCommandSnapshot(
+                command_id=str(uuid4()),
+                command_type="pause",
+                status="pending",
+                lease_id=str(uuid4()),
+                sequence_number=1,
+            ),
+        ),
+        # 6. Mismatched target hash between signed lease and reconciled state rejected.
+        _reconciled_outcome(
+            device_id=dev_id,
+            session_id=sess_id,
+            sequence_number=3,
+            target_hash=target_hash,
+            state_target_hash="c" * 64,
+        ),
+        # 7. Stale sequence (<= exhausted sequence 2) for same session rejected.
+        _reconciled_outcome(device_id=dev_id, session_id=sess_id, sequence_number=2, target_hash=target_hash),
+    ):
+        with pytest.raises(LeaseAuthorizationError):
+            ctrl.apply_verified_lease(bad, now_utc=now, expected_device_id=dev_id, expected_session_id=sess_id, expected_target_hash=target_hash)
+        assert ctrl.state == "needs_attention"  # state MUST remain unchanged!
+
+    # 8. Caller-expected wrong device / session / target hash / min sequence rejected.
+    with pytest.raises(LeaseAuthorizationError):
+        ctrl.apply_verified_lease(valid, now_utc=now, expected_device_id=str(uuid4()))
+    with pytest.raises(LeaseAuthorizationError):
+        ctrl.apply_verified_lease(valid, now_utc=now, expected_session_id=str(uuid4()))
+    with pytest.raises(LeaseAuthorizationError):
+        ctrl.apply_verified_lease(valid, now_utc=now, expected_target_hash="d" * 64)
+    with pytest.raises(LeaseAuthorizationError):
+        ctrl.apply_verified_lease(valid, now_utc=now, min_sequence_number=4)
+    assert ctrl.state == "needs_attention"
+
+    # 9. Valid current reconciled authorization transitions cleanly to authorized!
+    ctrl.apply_verified_lease(
+        valid,
+        now_utc=now,
+        expected_device_id=dev_id,
+        expected_session_id=sess_id,
+        expected_target_hash=target_hash,
+        min_sequence_number=3,
+    )
+    assert ctrl.state == "authorized"
+
+    # 10. Re-applying that exact same lease after a subsequent exhaustion is rejected as stale!
+    ctrl.trigger_exhaustion(now_monotonic=100.0)
+    with pytest.raises(LeaseAuthorizationError):
+        ctrl.apply_verified_lease(valid, now_utc=now)
+    assert ctrl.state == "save_warning"
 
 
 @pytest.mark.windows

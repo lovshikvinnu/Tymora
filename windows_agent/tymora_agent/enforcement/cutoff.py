@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Literal
 
 from tymora_agent.enforcement.preferences import (
@@ -38,7 +39,11 @@ from tymora_agent.enforcement.window_actions import (
     WindowActionAdapter,
 )
 from tymora_agent.monitoring.models import ProcessInstanceKey
-from tymora_agent.security.ed25519_verify import VerifiedLeaseContract
+from tymora_agent.reconciliation.models import ReconciliationOutcome
+
+
+class LeaseAuthorizationError(ValueError):
+    """Raised when a reconciliation/lease cannot authorize exiting the blocked/cutoff state."""
 
 EnforcementState = Literal[
     "authorized",
@@ -115,6 +120,9 @@ class ExhaustionController:
         self._phase_started_monotonic: float | None = None
         self._close_requested_for_instances: set[ProcessInstanceKey] = set()
         self._last_reason = "OK"
+        self._last_authorized_lease_id: str | None = None
+        self._last_authorized_session_id: str | None = None
+        self._last_authorized_sequence: int | None = None
 
     @property
     def state(self) -> EnforcementState:
@@ -127,19 +135,151 @@ class ExhaustionController:
     def update_preferences(self, preferences: EnforcementPreferencesSnapshot) -> None:
         self._prefs = preferences
 
-    def apply_verified_lease(self, lease: VerifiedLeaseContract) -> None:
-        """Return to ``authorized`` ONLY when presented with a verified backend-issued lease."""
+    def apply_verified_lease(
+        self,
+        reconciliation: ReconciliationOutcome,
+        *,
+        now_utc: datetime,
+        expected_device_id: str | None = None,
+        expected_session_id: str | None = None,
+        expected_target_hash: str | None = None,
+        min_sequence_number: int | None = None,
+    ) -> None:
+        """Return to ``authorized`` ONLY for a current, reconciled, validly-bound active lease.
+
+        Cryptographic verification alone does not prove current applicability: this enforces
+        reconciled status, active device/session/current-lease bindings, target-hash match,
+        absence of active Pause/Stop commands, UTC validity (``issued_at <= now_utc < expires_at``),
+        and non-stale sequence ordering BEFORE mutating controller state.
+        """
+        if not isinstance(now_utc, datetime) or now_utc.tzinfo is None or now_utc.utcoffset() is None:
+            raise LeaseAuthorizationError("now_utc must be a timezone-aware UTC datetime.")
+        now_u = now_utc.astimezone(timezone.utc)
+
+        if not isinstance(reconciliation, ReconciliationOutcome):
+            raise LeaseAuthorizationError(
+                "apply_verified_lease requires a current ReconciliationOutcome, "
+                f"not {type(reconciliation).__name__}."
+            )
+        if reconciliation.status != "reconciled":
+            raise LeaseAuthorizationError(
+                f"Reconciliation status must be 'reconciled' (got {reconciliation.status!r})."
+            )
+        if reconciliation.unverified_active_lease or reconciliation.verified_lease is None:
+            raise LeaseAuthorizationError(
+                "Reconciliation outcome does not carry a cryptographically verified active lease."
+            )
+        state = reconciliation.state
+        if state is None:
+            raise LeaseAuthorizationError(
+                "Reconciliation outcome is missing authoritative backend state snapshot."
+            )
+        lease = reconciliation.verified_lease
         if lease.authorized_seconds < 1:
-            raise ValueError("Verified lease must have positive authorized_seconds.")
+            raise LeaseAuthorizationError("Verified lease must have positive authorized_seconds.")
+        if now_u < lease.issued_at:
+            raise LeaseAuthorizationError("Verified lease is not yet valid at now_utc.")
+        if now_u >= lease.expires_at:
+            raise LeaseAuthorizationError("Verified lease is already expired at now_utc.")
+
+        if state.device.status != "active":
+            raise LeaseAuthorizationError(
+                f"Device must be active to authorize playback (got {state.device.status!r})."
+            )
+        if lease.device_id != state.device.device_id:
+            raise LeaseAuthorizationError("Verified lease device_id does not match reconciled device.")
+        if expected_device_id is not None and lease.device_id != expected_device_id:
+            raise LeaseAuthorizationError("Verified lease device_id does not match expected device.")
+
+        if state.session is None or state.session.status != "active":
+            raise LeaseAuthorizationError("Reconciled session must exist and be active.")
+        if state.session.device_id != state.device.device_id:
+            raise LeaseAuthorizationError("Reconciled session device_id does not match device.")
+        if lease.entertainment_session_id != state.session.id:
+            raise LeaseAuthorizationError(
+                "Verified lease entertainment_session_id does not match reconciled active session."
+            )
+        if expected_session_id is not None and lease.entertainment_session_id != expected_session_id:
+            raise LeaseAuthorizationError(
+                "Verified lease entertainment_session_id does not match expected session."
+            )
+
+        if state.active_command_summary is not None:
+            raise LeaseAuthorizationError(
+                f"Active command ({state.active_command_summary.command_type}/"
+                f"{state.active_command_summary.status}) blocks returning to authorized."
+            )
+
+        if (
+            state.targets.target_hash != state.device.target_hash
+            or lease.target_snapshot_hash != state.targets.target_hash
+        ):
+            raise LeaseAuthorizationError(
+                "Verified lease target_snapshot_hash does not match reconciled target snapshot."
+            )
+        if expected_target_hash is not None and lease.target_snapshot_hash != expected_target_hash:
+            raise LeaseAuthorizationError(
+                "Verified lease target_snapshot_hash does not match expected target snapshot."
+            )
+
+        cur = state.current_lease
+        if cur is None or cur.status != "active":
+            raise LeaseAuthorizationError("Reconciled current_lease must exist and be active.")
+        if (
+            cur.lease_id != lease.lease_id
+            or cur.entertainment_session_id != lease.entertainment_session_id
+            or cur.device_id != lease.device_id
+            or cur.sequence_number != lease.sequence_number
+            or cur.target_snapshot_hash != lease.target_snapshot_hash
+            or cur.issued_at != lease.issued_at
+            or cur.expires_at != lease.expires_at
+        ):
+            raise LeaseAuthorizationError(
+                "Verified lease does not match the reconciled current active lease snapshot."
+            )
+
+        if min_sequence_number is not None and lease.sequence_number < min_sequence_number:
+            raise LeaseAuthorizationError(
+                f"Verified lease sequence {lease.sequence_number} is below required "
+                f"minimum {min_sequence_number}."
+            )
+        if (
+            self._last_authorized_session_id == lease.entertainment_session_id
+            and self._last_authorized_sequence is not None
+            and (
+                lease.sequence_number <= self._last_authorized_sequence
+                or lease.lease_id == self._last_authorized_lease_id
+            )
+        ):
+            raise LeaseAuthorizationError(
+                f"Verified lease sequence {lease.sequence_number} is stale for session "
+                f"{lease.entertainment_session_id}."
+            )
+
         self._state = "authorized"
         self._phase_started_monotonic = None
         self._close_requested_for_instances.clear()
         self._last_reason = "NEW_VERIFIED_LEASE"
+        self._last_authorized_lease_id = lease.lease_id
+        self._last_authorized_session_id = lease.entertainment_session_id
+        self._last_authorized_sequence = lease.sequence_number
 
-    def trigger_exhaustion(self, *, now_monotonic: float, reason_code: str = "LEASE_EXPIRED") -> None:
+    def trigger_exhaustion(
+        self,
+        *,
+        now_monotonic: float,
+        reason_code: str = "LEASE_EXPIRED",
+        exhausted_lease_id: str | None = None,
+        exhausted_session_id: str | None = None,
+        exhausted_sequence_number: int | None = None,
+    ) -> None:
         """Enter the configured exhaustion UX sequence at cutoff (no extra allowance)."""
         if self._state != "authorized":
             return
+        if exhausted_session_id is not None and exhausted_sequence_number is not None:
+            self._last_authorized_session_id = exhausted_session_id
+            self._last_authorized_sequence = exhausted_sequence_number
+            self._last_authorized_lease_id = exhausted_lease_id
         self._last_reason = reason_code
         self._phase_started_monotonic = float(now_monotonic)
         self._close_requested_for_instances.clear()

@@ -336,6 +336,23 @@ def test_shared_clock_lease_expiry_boundary_cases() -> None:
     o_cap = clk_cap.tick(app_snapshot=_snap(("app-a",)), now_monotonic=12.0, now_utc=BASE_UTC + timedelta(seconds=12))
     assert o_cap.lease_expired is True and o_cap.delta_charged_seconds == 6.0 and o_cap.reported_active_seconds == 6
 
+    # 9. Small backwards wall-clock jump (even within max_drift=5s) on normal tick -> 0 charged, needs_attention!
+    clk_wback = SharedEntertainmentClock(lease=_make_lease(authorized_seconds=60, ttl_seconds=30), start_monotonic=0.0, start_utc=BASE_UTC)
+    clk_wback.tick(app_snapshot=_snap(("app-a",)), now_monotonic=0.0, now_utc=BASE_UTC)
+    clk_wback.tick(app_snapshot=_snap(("app-a",)), now_monotonic=5.0, now_utc=BASE_UTC + timedelta(seconds=5))
+    o_wb = clk_wback.tick(app_snapshot=_snap(("app-a",)), now_monotonic=6.0, now_utc=BASE_UTC + timedelta(seconds=4))
+    assert o_wb.status == "needs_attention" and o_wb.reason_code == "WALL_CLOCK_BACKWARD_JUMP"
+    assert o_wb.delta_charged_seconds == 0.0 and o_wb.reported_active_seconds == 5
+
+    # 10. Negative wall_delta while monotonic advances in expiry branch -> 0 charged, expired + needs_attention!
+    clk_exp_wb = SharedEntertainmentClock(lease=_make_lease(authorized_seconds=60, ttl_seconds=10), start_monotonic=0.0, start_utc=BASE_UTC)
+    clk_exp_wb.tick(app_snapshot=_snap(("app-a",)), now_monotonic=0.0, now_utc=BASE_UTC)
+    # Simulate clock having been skewed past expiry relative to current_utc == expires_at.
+    clk_exp_wb._last_utc = BASE_UTC + timedelta(seconds=12)
+    o_exp_wb = clk_exp_wb.tick(app_snapshot=_snap(("app-a",)), now_monotonic=2.0, now_utc=BASE_UTC + timedelta(seconds=10))
+    assert o_exp_wb.lease_expired is True and o_exp_wb.needs_attention is True
+    assert o_exp_wb.delta_charged_seconds == 0.0 and clk_exp_wb.attention_reason == "WALL_CLOCK_BACKWARD_JUMP"
+
 
 def test_outbox_credential_unavailable_persists_backoff_and_survives_restart(tmp_path: Path) -> None:
     agent_dir = tmp_path / "cred_backoff_agent"

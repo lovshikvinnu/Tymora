@@ -189,6 +189,9 @@ class SharedEntertainmentClock:
             if mono_delta < 0:
                 self._needs_attention = True
                 self._attention_reason = "MONOTONIC_BACKWARD_JUMP"
+            elif wall_delta < 0:
+                self._needs_attention = True
+                self._attention_reason = "WALL_CLOCK_BACKWARD_JUMP"
             elif mono_delta > self._max_tick or abs(wall_delta - mono_delta) > self._max_drift:
                 reason = (
                     "SLEEP_OR_SUSPEND_DETECTED"
@@ -240,6 +243,23 @@ class SharedEntertainmentClock:
             return ClockTickOutcome(
                 status="needs_attention",
                 reason_code="MONOTONIC_BACKWARD_JUMP",
+                delta_charged_seconds=0.0,
+                reported_active_seconds=self.reported_active_seconds,
+                remaining_authorized_seconds=self.remaining_authorized_seconds,
+                lease_expired=False,
+                needs_attention=True,
+            )
+
+        # Check wall-clock backwards jump even if within max_drift — never charge an uncertain interval!
+        if wall_delta < 0:
+            self._needs_attention = True
+            self._attention_reason = "WALL_CLOCK_BACKWARD_JUMP"
+            self._last_mono = current_mono
+            self._last_utc = current_utc
+            self._last_active = False
+            return ClockTickOutcome(
+                status="needs_attention",
+                reason_code="WALL_CLOCK_BACKWARD_JUMP",
                 delta_charged_seconds=0.0,
                 reported_active_seconds=self.reported_active_seconds,
                 remaining_authorized_seconds=self.remaining_authorized_seconds,

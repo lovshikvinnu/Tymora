@@ -4,6 +4,7 @@ from tymora_agent.enforcement.cutoff import (
     CutoffStepOutcome,
     EnforcementState,
     ExhaustionController,
+    LeaseAuthorizationError,
     LockScope,
 )
 from tymora_agent.enforcement.preferences import (
@@ -25,6 +26,7 @@ __all__ = [
     "EnforcementState",
     "ExhaustionController",
     "ExhaustionMode",
+    "LeaseAuthorizationError",
     "LockScope",
     "NotificationPreferencesSnapshot",
     "PreferenceValidationError",
