@@ -4,7 +4,7 @@
 - **Stage:** Milestone 3 — Stage 3.4
 - **Date:** 2026-12-26
 - **Status:** Accepted architecture baseline; implementation separately gated
-- **Baseline:** `main` after Stage 3.3 PR #27, commit `f91ec9f04f58801e0760f8dc7d00cd85f9cded0b35d6620334d56ac98f9b35f3`
+- **Baseline:** `main` after Stage 3.3 PR #28 merge, commit `948e5dd691fa11202454e819cbc4930105c6e87e4fcaac02557a9554991d9151`
 - **Governance:** Documentation-only architecture record. This document does not authorize implementation.
 - **Normative predecessors:** ADR-010 through ADR-019, [Stage 3.3 Architecture Resolution](MILESTONE_3_STAGE_3_3_ARCHITECTURE_RESOLUTION.md), [Stage 3.3 API Addendum](../api/STAGE_3_3_API_ADDENDUM.md), and [Stage 3.3 Security Addendum](../architecture/STAGE_3_3_SECURITY_ADDENDUM.md).
 
