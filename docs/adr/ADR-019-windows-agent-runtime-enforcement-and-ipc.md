@@ -3,7 +3,7 @@
 - **Decision ID:** ADR-019
 - **Title:** Windows Agent Runtime, Enforcement UX, Device Status, and Local IPC
 - **Date:** 2026-12-26
-- **Status:** accepted (Stage 3.4 architecture baseline; implementation separately gated)
+- **Status:** accepted (Stage 3.4 architecture baseline; implementation authorized 2026-12-26; execution is tracked by the current engineering handoff)
 - **Related:** ADR-010 through ADR-018; [Stage 3.4 Architecture](../planning/MILESTONE_3_STAGE_3_4_ARCHITECTURE.md)
 
 ## Context and Problem
