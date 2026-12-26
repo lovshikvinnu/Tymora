@@ -101,5 +101,5 @@
 3. **Next Stages (separately gated; not authorized yet):**
    - **Stage 3.4:** Windows desktop enforcement agent (`FEAT-103`, `ADR-013`)
    - **Stage 3.5:** Web dashboard UI (`FEAT-007`)
-4. **Authorization:** Stage 3.4 implementation is authorized. Current execution gate is PR A (atomic active-device cap) only. This does **not** authorize Stage 3.5 or a production release tag.
+4. **Authorization:** Stage 3.4 implementation is authorized. Current execution gate is PR B (owner-managed device friendly-name changes and dedicated audit) only. This does **not** authorize heartbeat/health reporting, enforcement preferences, temporary exclusions, Windows agent runtime, Stage 3.5, or a production release tag.
 5. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.
