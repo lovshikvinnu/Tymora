@@ -17,6 +17,7 @@ from tymora_agent.monitoring.monitor import (
     ProcessMonitor,
 )
 from tymora_agent.monitoring.win32_process import (
+    KernelWaitError,
     Win32ProcessInspector,
     current_interactive_session_id,
     enumerate_processes_win32,
@@ -27,6 +28,7 @@ __all__ = [
     "ActiveAppSnapshot",
     "DEFAULT_RECONCILE_INTERVAL_SECONDS",
     "DEFAULT_TRANSITION_GRACE_SECONDS",
+    "KernelWaitError",
     "MonitorState",
     "ProcessClassification",
     "ProcessEvent",

@@ -52,18 +52,26 @@ class _FakeRegistrySource:
 
 
 def _build_synthetic_lnk(target_path: str) -> bytes:
-    """Build a minimal valid MS-SHLLINK binary with LinkInfo LocalBasePathUnicode."""
+    """Build a minimal spec-compliant MS-SHLLINK binary with VolumeID + LocalBasePathUnicode."""
     header = bytearray(0x4C)
     struct.pack_into("<I", header, 0, 0x4C)
     header[4:20] = bytes.fromhex("0114020000000000c000000000000046")
     struct.pack_into("<I", header, 0x14, 0x0002 | 0x0080)  # HasLinkInfo | IsUnicode
 
+    vol_id = bytearray(0x11)
+    struct.pack_into("<I", vol_id, 0x00, len(vol_id))  # VolumeIDSize >= 0x10
+    struct.pack_into("<I", vol_id, 0x04, 3)  # DRIVE_FIXED
+    struct.pack_into("<I", vol_id, 0x0C, 0x10)  # VolumeLabelOffset (points to trailing NUL)
+
     target_ansi = target_path.encode("ascii", errors="replace") + b"\x00"
     target_u16 = target_path.encode("utf-16-le") + b"\x00\x00"
     # LinkInfo header size 0x24
-    lbp_off = 0x24
+    vol_off = 0x24
+    lbp_off = vol_off + len(vol_id)
     common_off = lbp_off + len(target_ansi)
     lbp_u_off = common_off + 1
+    if lbp_u_off % 2 != 0:
+        lbp_u_off += 1
     common_u_off = lbp_u_off + len(target_u16)
     total_size = common_u_off + 2
 
@@ -71,10 +79,12 @@ def _build_synthetic_lnk(target_path: str) -> bytes:
     struct.pack_into("<I", li, 0x00, total_size)
     struct.pack_into("<I", li, 0x04, 0x24)
     struct.pack_into("<I", li, 0x08, 0x0001)  # VolumeIDAndLocalBasePath
+    struct.pack_into("<I", li, 0x0C, vol_off)
     struct.pack_into("<I", li, 0x10, lbp_off)
     struct.pack_into("<I", li, 0x18, common_off)
     struct.pack_into("<I", li, 0x1C, lbp_u_off)
     struct.pack_into("<I", li, 0x20, common_u_off)
+    li[vol_off : vol_off + len(vol_id)] = vol_id
     li[lbp_off : lbp_off + len(target_ansi)] = target_ansi
     li[lbp_u_off : lbp_u_off + len(target_u16)] = target_u16
     return bytes(header) + bytes(li)
@@ -289,7 +299,7 @@ def test_windows_real_authenticode_and_junction_canonicalization(tmp_path: Path)
     if not notepad.exists():
         pytest.skip("System32\\notepad.exe not found.")
     sig = verify_authenticode_signature(str(notepad))
-    assert sig.status in ("verified", "unsigned")  # Catalog-signed or embedded on Windows 10/11
+    assert sig.status in ("verified", "verified_no_signer_id", "unsigned")  # Catalog-signed or embedded on Windows 10/11
     assert sig.win32_status is not None
 
     # 2. Unsigned dummy .exe reports status="unsigned" (never trusted).
@@ -314,3 +324,81 @@ def test_windows_real_authenticode_and_junction_canonicalization(tmp_path: Path)
     c_direct = canonicalize_executable_path(str(fake_exe))
     c_junction = canonicalize_executable_path(str(junction_dir / "unsigned_dummy.exe"))
     assert c_direct.canonical_path == c_junction.canonical_path
+
+
+def test_lnk_link_info_adversarial_validation() -> None:
+    """PR #39 finding #4: reject invalid LinkInfoHeaderSize, header-pointing, overlapping, and truncated offsets."""
+    base = bytearray(_build_synthetic_lnk(r"C:\Apps\game.exe"))
+    li_start = 0x4C
+
+    # 1. Invalid LinkInfoHeaderSize (0x20 is neither 0x1C nor >= 0x24).
+    bad_hdr = bytearray(base)
+    struct.pack_into("<I", bad_hdr, li_start + 0x04, 0x20)
+    with pytest.raises(LnkParseError) as exc_info:
+        parse_lnk_bytes(bytes(bad_hdr))
+    assert exc_info.value.reason_code == "MALFORMED_LNK"
+
+    # 2. LocalBasePathOffset pointing into LinkInfo header.
+    hdr_ptr = bytearray(base)
+    struct.pack_into("<I", hdr_ptr, li_start + 0x10, 0x04)
+    with pytest.raises(LnkParseError):
+        parse_lnk_bytes(bytes(hdr_ptr))
+
+    # 3. Overlapping LocalBasePathUnicode and VolumeID.
+    overlap = bytearray(base)
+    vol_off = struct.unpack_from("<I", overlap, li_start + 0x0C)[0]
+    struct.pack_into("<I", overlap, li_start + 0x1C, vol_off)
+    with pytest.raises(LnkParseError):
+        parse_lnk_bytes(bytes(overlap))
+
+    # 4. Unaligned UTF-16 offset (odd offset).
+    unaligned = bytearray(base)
+    struct.pack_into("<I", unaligned, li_start + 0x1C, vol_off + 0x11)
+    with pytest.raises(LnkParseError):
+        parse_lnk_bytes(bytes(unaligned))
+
+    # 5. Truncated ANSI/UTF-16 string (overwrite trailing NUL terminators).
+    no_nul = bytearray(base)
+    lbp_u_off = struct.unpack_from("<I", no_nul, li_start + 0x1C)[0]
+    for i in range(li_start + lbp_u_off, len(no_nul)):
+        no_nul[i] = 0x41
+    with pytest.raises(LnkParseError):
+        parse_lnk_bytes(bytes(no_nul))
+
+    # 6. Flag VolumeIDAndLocalBasePath cleared -> do not read local path offsets.
+    no_flag = bytearray(base)
+    struct.pack_into("<I", no_flag, li_start + 0x08, 0)
+    with pytest.raises(LnkParseError) as exc_info:
+        parse_lnk_bytes(bytes(no_flag))
+    assert exc_info.value.reason_code == "NO_LOCAL_TARGET"
+
+
+def test_verified_no_signer_id_requires_content_hash_and_bound_thumbprint(tmp_path: Path) -> None:
+    """PR #39 finding #2: verified-without-thumbprint never satisfies publisher-bound trust silently."""
+    exe = tmp_path / "catalog_app.exe"
+    exe.write_bytes(b"MZcatalog_v1")
+
+    no_thumb = _FakeVerifier(
+        default=SignatureVerificationResult("verified", "Some Name", None, 0, "no embedded thumbprint")
+    )
+    ident = build_application_identity(str(exe), verifier=no_thumb, compute_hash=True)
+    # Downgraded explicitly to verified_no_signer_id with None signer fields!
+    assert ident.signature_status == "verified_no_signer_id"
+    assert ident.signer_subject is None
+    assert ident.signer_thumbprint_sha256 is None
+
+    # Same content hash matches; modified content fails; missing hash fails closed!
+    assert verify_application_identity(ident, verifier=no_thumb, compute_hash=True).matched is True
+    missing_hash = verify_application_identity(ident, verifier=no_thumb, compute_hash=False)
+    assert missing_hash.matched is False and missing_hash.reason_code == "MISSING_SIGNER_AND_CONTENT_HASH"
+
+    exe.write_bytes(b"MZcatalog_v2")
+    changed = verify_application_identity(ident, verifier=no_thumb, compute_hash=True)
+    assert changed.matched is False and changed.reason_code == "EXECUTABLE_CONTENT_CHANGED"
+
+    # Legacy/corrupt verified identity lacking thumbprint MUST fail closed with MISSING_SIGNER_IDENTITY!
+    from dataclasses import replace
+
+    bad_verified = replace(ident, signature_status="verified", signer_thumbprint_sha256=None)
+    res_bad = verify_application_identity(bad_verified, verifier=_FakeVerifier(), compute_hash=True)
+    assert res_bad.matched is False and res_bad.reason_code == "MISSING_SIGNER_IDENTITY"

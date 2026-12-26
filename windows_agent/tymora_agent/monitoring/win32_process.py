@@ -212,8 +212,20 @@ def open_process_sync_handle(pid: int) -> int | None:
     return int(handle) if handle else None
 
 
+class KernelWaitError(OSError):
+    """Raised when Win32 ``WaitForMultipleObjects`` fails (distinct from timeout)."""
+
+    def __init__(self, message: str, *, win32_error: int | None = None) -> None:
+        super().__init__(message)
+        self.win32_error = win32_error
+
+
 def wait_for_any_process_exit(handles: list[int], *, timeout_ms: int) -> int | None:
-    """Block on up to 64 Win32 handles via ``WaitForMultipleObjects``; return signaled index or None."""
+    """Block on up to 64 Win32 handles via ``WaitForMultipleObjects``.
+
+    Returns the signaled handle index, or ``None`` strictly on ``WAIT_TIMEOUT``.
+    Raises ``KernelWaitError`` on ``WAIT_FAILED`` or unexpected wait return codes.
+    """
     if sys.platform != "win32" or not handles:
         return None
     count = min(len(handles), _MAX_WAIT_OBJECTS)
@@ -223,10 +235,18 @@ def wait_for_any_process_exit(handles: list[int], *, timeout_ms: int) -> int | N
     if res == _WAIT_TIMEOUT:
         return None
     if res == _WAIT_FAILED:
-        return None
+        err = ctypes.get_last_error()
+        raise KernelWaitError(
+            f"WaitForMultipleObjects failed (Win32 {err}).",
+            win32_error=err,
+        )
     if _WAIT_OBJECT_0 <= res < _WAIT_OBJECT_0 + count:
         return res - _WAIT_OBJECT_0
-    return None
+    err = ctypes.get_last_error()
+    raise KernelWaitError(
+        f"WaitForMultipleObjects returned unexpected status 0x{res & 0xFFFFFFFF:08X}.",
+        win32_error=err,
+    )
 
 
 def close_handle_safe(handle: int | None) -> None:

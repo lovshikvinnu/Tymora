@@ -12,7 +12,13 @@ import hashlib
 import sys
 from typing import Literal, Protocol
 
-SignatureStatus = Literal["verified", "unsigned", "invalid", "unavailable"]
+SignatureStatus = Literal[
+    "verified",
+    "verified_no_signer_id",
+    "unsigned",
+    "invalid",
+    "unavailable",
+]
 
 # Common WinVerifyTrust HRESULT codes (unsigned 32-bit normalized).
 _ERROR_SUCCESS = 0x00000000
@@ -321,13 +327,15 @@ def verify_authenticode_signature(canonical_path: str) -> SignatureVerificationR
     if u_status == _ERROR_SUCCESS:
         subject, thumbprint = _extract_embedded_signer_win32(canonical_path)
         if thumbprint is None:
-            # Signature verified via catalog/system trust, or embedded cert unavailable.
+            # Windows trust succeeded (e.g. catalog-signed), but no stable embedded signer
+            # thumbprint could be extracted. Expose explicitly so callers never treat it as
+            # publisher-bound trust without content-hash verification or revalidation.
             return SignatureVerificationResult(
-                status="verified",
-                signer_subject=subject,
+                status="verified_no_signer_id",
+                signer_subject=None,
                 signer_thumbprint_sha256=None,
                 win32_status=raw_status,
-                detail="Authenticode trust verified (no embedded signer cert extracted).",
+                detail="Authenticode trust verified, but no stable embedded signer thumbprint was extracted.",
             )
         return SignatureVerificationResult(
             status="verified",

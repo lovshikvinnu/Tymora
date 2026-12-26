@@ -14,6 +14,7 @@ from tymora_agent.config import AgentConfig
 from tymora_agent.discovery import SignatureVerificationResult, build_application_identity
 from tymora_agent.logging_setup import close_logging, configure_logging
 from tymora_agent.monitoring import (
+    KernelWaitError,
     ProcessEvent,
     ProcessMonitor,
     RawProcessInfo,
@@ -257,14 +258,14 @@ def test_windows_real_process_scan_and_kernel_exit_notification() -> None:
         assert info.creation_filetime_100ns is not None and info.creation_filetime_100ns > 0
         assert info.executable_path is not None
 
-        target_ident = build_application_identity(info.executable_path, compute_hash=False)
+        target_ident = build_application_identity(info.executable_path, compute_hash=True)
         monitor = ProcessMonitor(
             targets={"py-child": target_ident},
             inspector=inspector,
             session_id=my_sid,
             reconcile_interval_seconds=15.0,
             enable_kernel_exit_wait=True,
-            compute_hash=False,
+            compute_hash=True,
         )
         snap = monitor.start()
         assert snap.active_app_ids == frozenset({"py-child"})
@@ -289,3 +290,99 @@ def test_windows_real_process_scan_and_kernel_exit_notification() -> None:
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=3.0)
+
+
+def test_monitor_detects_same_size_same_mtime_replacement(tmp_path: Path) -> None:
+    """PR #39 finding #1: replacing bytes while preserving path, size, and mtime_ns MUST fail closed."""
+    import os
+
+    exe = _make_exe(tmp_path / "App" / "game.exe", b"MZ" + b"A" * 100)
+    st_orig = os.stat(exe)
+    verifier = _AlwaysVerified()
+    ident = build_application_identity(str(exe), verifier=verifier, compute_hash=True)
+    inspector = _FakeInspector([RawProcessInfo(88, 1, 8800, str(exe), session_id=1)], session_id=1)
+    monitor = ProcessMonitor(
+        targets={"game": ident},
+        inspector=inspector,
+        verifier=verifier,
+        session_id=1,
+        compute_hash=True,
+    )
+    assert monitor.reconcile_once().active_app_ids == frozenset({"game"})
+
+    # Replace exact same byte length AND restore exact same atime_ns/mtime_ns!
+    exe.write_bytes(b"MZ" + b"B" * 100)
+    os.utime(exe, ns=(st_orig.st_atime_ns, st_orig.st_mtime_ns))
+    st_after = os.stat(exe)
+    assert st_after.st_size == st_orig.st_size
+    assert st_after.st_mtime_ns == st_orig.st_mtime_ns
+
+    assert monitor.reconcile_once().active_app_ids == frozenset()
+
+
+def test_monitor_kernel_wait_failure_degrades_and_falls_back_to_periodic(tmp_path: Path) -> None:
+    """PR #39 finding #3: WAIT_FAILED degrades monitor, closes handles, and keeps periodic fallback."""
+    cfg = AgentConfig.from_data_dir(tmp_path / "wait_fail_agent")
+    logger, _h = configure_logging(cfg)
+    try:
+        exe = _make_exe(tmp_path / "App" / "game.exe", b"MZwait")
+        verifier = _AlwaysVerified()
+        ident = build_application_identity(str(exe), verifier=verifier)
+        inspector = _FakeInspector([RawProcessInfo(99, 1, 9900, str(exe), session_id=1)], session_id=1)
+
+        wait_calls = 0
+
+        def _failing_wait(_handles: list[int], _timeout_ms: int) -> int | None:
+            nonlocal wait_calls
+            wait_calls += 1
+            raise KernelWaitError("WaitForMultipleObjects failed (Win32 6).", win32_error=6)
+
+        monitor = ProcessMonitor(
+            targets={"game": ident},
+            inspector=inspector,
+            verifier=verifier,
+            session_id=1,
+            reconcile_interval_seconds=0.1,
+            enable_kernel_exit_wait=True,
+            exit_waiter=_failing_wait,
+        )
+        monitor.start()
+        with monitor._lock:  # noqa: SLF001
+            active_keys = list(monitor._active_instances.keys())  # noqa: SLF001
+            assert active_keys
+            monitor._exit_handles[active_keys[0]] = 0  # noqa: SLF001
+
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            cur = monitor.snapshot()
+            if cur.monitor_state == "degraded" and cur.last_error_code == "KERNEL_WAIT_FAILED":
+                break
+            time.sleep(0.02)
+
+        cur = monitor.snapshot()
+        assert cur.monitor_state == "degraded"
+        assert cur.last_error_code == "KERNEL_WAIT_FAILED"
+        assert wait_calls >= 1
+
+        # Periodic reconciliation fallback STILL detects disappeared process!
+        inspector.processes = []
+        after = monitor.reconcile_once()
+        assert after.active_app_ids == frozenset()
+        # Degradation stays visible until restart.
+        assert after.monitor_state == "degraded"
+        assert after.last_error_code == "KERNEL_WAIT_FAILED"
+
+        assert monitor.stop(timeout=2.0) is True
+    finally:
+        close_logging(logger)
+
+    log_text = (cfg.log_dir / "agent.log").read_text(encoding="utf-8")
+    assert "event=process_exit_wait_failed" in log_text
+    assert "win32_error=6" in log_text
+
+    if sys.platform == "win32":
+        from tymora_agent.monitoring.win32_process import wait_for_any_process_exit
+
+        with pytest.raises(KernelWaitError) as real_err:
+            wait_for_any_process_exit([0x7FFFFFF0], timeout_ms=10)
+        assert real_err.value.win32_error is not None

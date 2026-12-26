@@ -36,24 +36,125 @@ class ParsedShortcut:
     description: str | None = None
 
 
-def _read_c_string_ansi(buf: bytes, offset: int) -> str:
-    if offset < 0 or offset >= len(buf):
-        raise LnkParseError("MALFORMED_LNK", "ANSI string offset out of bounds.")
+def _read_c_string_ansi(buf: bytes, offset: int, *, min_offset: int) -> tuple[str, int]:
+    """Read a NUL-terminated ANSI string starting at >= min_offset; return (text, end_exclusive)."""
+    if offset < min_offset or offset >= len(buf):
+        raise LnkParseError("MALFORMED_LNK", "ANSI string offset out of valid LinkInfo data range.")
     end = buf.find(b"\x00", offset)
     if end == -1:
-        raise LnkParseError("MALFORMED_LNK", "Unterminated ANSI string in .lnk.")
-    return buf[offset:end].decode("mbcs" if hasattr(bytes, "decode") else "latin-1", errors="replace")
+        raise LnkParseError("MALFORMED_LNK", "Unterminated ANSI string in LinkInfo.")
+    return _decode_ansi(buf[offset:end]), end + 1
 
 
-def _read_c_string_utf16(buf: bytes, offset: int) -> str:
-    if offset < 0 or offset + 2 > len(buf):
-        raise LnkParseError("MALFORMED_LNK", "Unicode string offset out of bounds.")
+def _read_c_string_utf16(buf: bytes, offset: int, *, min_offset: int) -> tuple[str, int]:
+    """Read a double-NUL-terminated UTF-16LE string at >= min_offset; return (text, end_exclusive)."""
+    if offset < min_offset or offset + 2 > len(buf):
+        raise LnkParseError("MALFORMED_LNK", "Unicode string offset out of valid LinkInfo data range.")
+    if (offset % 2) != 0:
+        raise LnkParseError("MALFORMED_LNK", "Unicode string offset is not 2-byte aligned.")
     pos = offset
     while pos + 1 < len(buf):
         if buf[pos] == 0 and buf[pos + 1] == 0:
-            return buf[offset:pos].decode("utf-16-le", errors="replace")
+            return buf[offset:pos].decode("utf-16-le", errors="strict"), pos + 2
         pos += 2
-    raise LnkParseError("MALFORMED_LNK", "Unterminated UTF-16 string in .lnk.")
+    raise LnkParseError("MALFORMED_LNK", "Unterminated UTF-16 string in LinkInfo.")
+
+
+def _spans_overlap(a: tuple[int, int], b: tuple[int, int]) -> bool:
+    return a[0] < b[1] and b[0] < a[1]
+
+
+def _parse_link_info(li: bytes) -> str | None:
+    """Strictly validate MS-SHLLINK LinkInfo header, flags, offsets, alignment, and non-overlap."""
+    li_size = len(li)
+    if li_size < 0x1C:
+        raise LnkParseError("MALFORMED_LNK", "LinkInfo block smaller than minimum header size (0x1C).")
+
+    li_header_size = struct.unpack_from("<I", li, 0x04)[0]
+    if li_header_size != 0x1C and li_header_size < 0x24:
+        raise LnkParseError(
+            "MALFORMED_LNK",
+            f"Invalid LinkInfoHeaderSize 0x{li_header_size:X}; expected 0x1C or >= 0x24.",
+        )
+    if li_header_size > li_size:
+        raise LnkParseError("MALFORMED_LNK", "LinkInfoHeaderSize exceeds LinkInfoSize.")
+
+    li_flags = struct.unpack_from("<I", li, 0x08)[0]
+    volume_id_off = struct.unpack_from("<I", li, 0x0C)[0]
+    local_base_off = struct.unpack_from("<I", li, 0x10)[0]
+    common_suffix_off = struct.unpack_from("<I", li, 0x18)[0]
+
+    # Do not interpret local-path fields unless VolumeIDAndLocalBasePath is explicitly set.
+    if not (li_flags & _VOLUME_ID_AND_LOCAL_BASE_PATH):
+        return None
+
+    spans: list[tuple[int, int]] = []
+
+    # Validate VolumeID bounds if present (minimum VolumeID structure is 0x10 bytes).
+    if volume_id_off < li_header_size or volume_id_off + 0x10 > li_size:
+        raise LnkParseError("MALFORMED_LNK", "VolumeIDOffset out of valid LinkInfo range.")
+    volume_id_size = struct.unpack_from("<I", li, volume_id_off)[0]
+    if volume_id_size < 0x10 or volume_id_off + volume_id_size > li_size:
+        raise LnkParseError("MALFORMED_LNK", "VolumeIDSize out of valid LinkInfo range.")
+    vol_span = (volume_id_off, volume_id_off + volume_id_size)
+    spans.append(vol_span)
+
+    # Validate ANSI LocalBasePath (required when VolumeIDAndLocalBasePath is set).
+    if local_base_off < li_header_size or local_base_off >= li_size:
+        raise LnkParseError("MALFORMED_LNK", "LocalBasePathOffset out of valid LinkInfo range.")
+    base_ansi, base_ansi_end = _read_c_string_ansi(li, local_base_off, min_offset=li_header_size)
+    base_ansi_span = (local_base_off, base_ansi_end)
+    if _spans_overlap(base_ansi_span, vol_span):
+        raise LnkParseError("MALFORMED_LNK", "LocalBasePath overlaps VolumeID in LinkInfo.")
+    spans.append(base_ansi_span)
+
+    # Validate CommonPathSuffixOffset (ANSI) if non-zero.
+    suffix_ansi = ""
+    if common_suffix_off != 0:
+        if common_suffix_off < li_header_size or common_suffix_off >= li_size:
+            raise LnkParseError("MALFORMED_LNK", "CommonPathSuffixOffset out of valid LinkInfo range.")
+        suffix_ansi, suf_ansi_end = _read_c_string_ansi(li, common_suffix_off, min_offset=li_header_size)
+        suf_ansi_span = (common_suffix_off, suf_ansi_end)
+        for prev in spans:
+            if _spans_overlap(suf_ansi_span, prev):
+                raise LnkParseError("MALFORMED_LNK", "CommonPathSuffix overlaps another LinkInfo field.")
+        spans.append(suf_ansi_span)
+
+    # Optional Unicode extensions when LinkInfoHeaderSize >= 0x24.
+    base_u16: str | None = None
+    suffix_u16: str | None = None
+    if li_header_size >= 0x24:
+        lbp_u_off = struct.unpack_from("<I", li, 0x1C)[0]
+        cps_u_off = struct.unpack_from("<I", li, 0x20)[0]
+        if lbp_u_off != 0:
+            try:
+                base_u16, base_u_end = _read_c_string_utf16(li, lbp_u_off, min_offset=li_header_size)
+            except UnicodeDecodeError as exc:
+                raise LnkParseError("MALFORMED_LNK", "Invalid UTF-16 LocalBasePathUnicode.") from exc
+            u_span = (lbp_u_off, base_u_end)
+            for prev in spans:
+                if _spans_overlap(u_span, prev):
+                    raise LnkParseError("MALFORMED_LNK", "LocalBasePathUnicode overlaps another LinkInfo field.")
+            spans.append(u_span)
+        if cps_u_off != 0:
+            try:
+                suffix_u16, suf_u_end = _read_c_string_utf16(li, cps_u_off, min_offset=li_header_size)
+            except UnicodeDecodeError as exc:
+                raise LnkParseError("MALFORMED_LNK", "Invalid UTF-16 CommonPathSuffixUnicode.") from exc
+            su_span = (cps_u_off, suf_u_end)
+            for prev in spans:
+                if _spans_overlap(su_span, prev):
+                    raise LnkParseError("MALFORMED_LNK", "CommonPathSuffixUnicode overlaps another LinkInfo field.")
+            spans.append(su_span)
+
+    base = base_u16 if base_u16 else base_ansi
+    suffix = suffix_u16 if (suffix_u16 is not None and suffix_u16 != "") else suffix_ansi
+    combined = (base + suffix).strip()
+    if not combined:
+        return None
+    if any(ord(ch) < 32 for ch in combined):
+        raise LnkParseError("MALFORMED_LNK", "Shortcut target contains control characters.")
+    return combined
 
 
 def _decode_ansi(raw: bytes) -> str:
@@ -113,31 +214,7 @@ def parse_lnk_bytes(data: bytes, *, shortcut_dir: Path | None = None) -> ParsedS
         if link_info_size < 0x1C or pos + link_info_size > len(raw):
             raise LnkParseError("MALFORMED_LNK", "Invalid LinkInfo block bounds.")
         li = raw[pos : pos + link_info_size]
-        li_header_size = struct.unpack_from("<I", li, 0x04)[0]
-        li_flags = struct.unpack_from("<I", li, 0x08)[0]
-        if li_flags & _VOLUME_ID_AND_LOCAL_BASE_PATH:
-            local_base_off = struct.unpack_from("<I", li, 0x10)[0]
-            common_suffix_off = struct.unpack_from("<I", li, 0x18)[0]
-            base_path: str | None = None
-            suffix = ""
-            if li_header_size >= 0x24 and len(li) >= 0x24:
-                lbp_u_off = struct.unpack_from("<I", li, 0x1C)[0]
-                cps_u_off = struct.unpack_from("<I", li, 0x20)[0]
-                if lbp_u_off:
-                    base_path = _read_c_string_utf16(li, lbp_u_off)
-                if cps_u_off:
-                    suffix = _read_c_string_utf16(li, cps_u_off)
-            if base_path is None and local_base_off:
-                base_end = li.find(b"\x00", local_base_off)
-                if base_end == -1 or local_base_off >= len(li):
-                    raise LnkParseError("MALFORMED_LNK", "Invalid LocalBasePath offset.")
-                base_path = _decode_ansi(li[local_base_off:base_end])
-            if not suffix and common_suffix_off and common_suffix_off < len(li):
-                suf_end = li.find(b"\x00", common_suffix_off)
-                if suf_end != -1:
-                    suffix = _decode_ansi(li[common_suffix_off:suf_end])
-            if base_path:
-                target_from_info = base_path + suffix
+        target_from_info = _parse_link_info(li)
         pos += link_info_size
 
     description: str | None = None

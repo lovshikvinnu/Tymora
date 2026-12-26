@@ -131,13 +131,28 @@ def build_application_identity(
             file_sha256 = _compute_file_sha256(resolved.canonical_path, file_size, max_hash_bytes)
         except OSError:
             file_sha256 = None
+        # Re-stat after hashing to fail closed if file changed mid-read (TOCTOU guard).
+        st_after = os.stat(resolved.canonical_path)
+        if int(st_after.st_size) != file_size or int(st_after.st_mtime_ns) != file_mtime_ns:
+            raise ExecutablePathError(
+                "FILE_MODIFIED_DURING_CHECK",
+                "Executable changed while computing identity hash.",
+            )
 
     sig_verifier = verifier if verifier is not None else Win32AuthenticodeVerifier()
     sig_res = sig_verifier.verify(resolved.canonical_path)
 
-    # NEVER populate signer_subject / thumbprint unless Authenticode actually verified.
-    signer_subject = sig_res.signer_subject if sig_res.status == "verified" else None
-    signer_thumbprint = sig_res.signer_thumbprint_sha256 if sig_res.status == "verified" else None
+    # NEVER populate signer_subject / thumbprint unless Authenticode verified AND bound a thumbprint.
+    has_bound_signer = (
+        sig_res.status == "verified"
+        and isinstance(sig_res.signer_thumbprint_sha256, str)
+        and len(sig_res.signer_thumbprint_sha256) == 64
+    )
+    signer_subject = sig_res.signer_subject if has_bound_signer else None
+    signer_thumbprint = sig_res.signer_thumbprint_sha256 if has_bound_signer else None
+    effective_sig_status: SignatureStatus = sig_res.status
+    if sig_res.status == "verified" and not has_bound_signer:
+        effective_sig_status = "verified_no_signer_id"
 
     clean_install_id = (
         install_identity.strip()
@@ -149,7 +164,7 @@ def build_application_identity(
         schema_version=APPLICATION_IDENTITY_SCHEMA_VERSION,
         canonical_path=resolved.canonical_path,
         executable_name=resolved.executable_name,
-        signature_status=sig_res.status,
+        signature_status=effective_sig_status,
         signer_subject=signer_subject,
         signer_thumbprint_sha256=signer_thumbprint,
         install_identity=clean_install_id,
@@ -237,6 +252,13 @@ def compare_identities(
             )
 
     if expected.signature_status == "verified":
+        if not expected.signer_thumbprint_sha256:
+            return IdentityMatchResult(
+                matched=False,
+                status="needs_revalidation",
+                reason_code="MISSING_SIGNER_IDENTITY",
+                detail="Expected verified signature lacks a bound signer certificate thumbprint.",
+            )
         if actual.signature_status != "verified":
             return IdentityMatchResult(
                 matched=False,
@@ -244,14 +266,29 @@ def compare_identities(
                 reason_code="SIGNATURE_NO_LONGER_VERIFIED",
                 detail=f"Expected verified signature, observed {actual.signature_status!r}.",
             )
-        if expected.signer_thumbprint_sha256 is not None:
-            if actual.signer_thumbprint_sha256 != expected.signer_thumbprint_sha256:
-                return IdentityMatchResult(
-                    matched=False,
-                    status="needs_revalidation",
-                    reason_code="SIGNER_CHANGED",
-                    detail="Authenticode signer certificate thumbprint changed.",
-                )
+        if actual.signer_thumbprint_sha256 != expected.signer_thumbprint_sha256:
+            return IdentityMatchResult(
+                matched=False,
+                status="needs_revalidation",
+                reason_code="SIGNER_CHANGED",
+                detail="Authenticode signer certificate thumbprint changed.",
+            )
+    elif expected.signature_status == "verified_no_signer_id":
+        if actual.signature_status not in ("verified", "verified_no_signer_id"):
+            return IdentityMatchResult(
+                matched=False,
+                status="needs_revalidation",
+                reason_code="SIGNATURE_NO_LONGER_VERIFIED",
+                detail=f"Expected trusted signature, observed {actual.signature_status!r}.",
+            )
+        # Without a bound signer thumbprint, exact SHA-256 content match is mandatory.
+        if expected.file_sha256 is None or actual.file_sha256 is None:
+            return IdentityMatchResult(
+                matched=False,
+                status="needs_revalidation",
+                reason_code="MISSING_SIGNER_AND_CONTENT_HASH",
+                detail="Cannot verify signer-less trusted executable without SHA-256 content hash.",
+            )
     elif actual.signature_status == "invalid":
         return IdentityMatchResult(
             matched=False,

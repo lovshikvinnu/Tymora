@@ -16,7 +16,6 @@ from collections import deque
 from collections.abc import Mapping
 from datetime import datetime, timezone
 import logging
-import os
 import threading
 import time
 from typing import Callable, Protocol
@@ -37,6 +36,7 @@ from tymora_agent.monitoring.models import (
     RawProcessInfo,
 )
 from tymora_agent.monitoring.win32_process import (
+    KernelWaitError,
     Win32ProcessInspector,
     close_handle_safe,
     open_process_sync_handle,
@@ -47,6 +47,8 @@ DEFAULT_RECONCILE_INTERVAL_SECONDS = 15.0
 DEFAULT_TRANSITION_GRACE_SECONDS = 60.0
 _MAX_EXITED_HISTORY = 4096
 _MAX_SYNC_HANDLES = 63
+
+ExitWaiter = Callable[[list[int], int], int | None]
 
 
 class ProcessInspector(Protocol):
@@ -69,6 +71,7 @@ class ProcessMonitor:
         transition_grace_seconds: float = DEFAULT_TRANSITION_GRACE_SECONDS,
         allow_unc: bool = False,
         enable_kernel_exit_wait: bool = False,
+        exit_waiter: ExitWaiter | None = None,
         compute_hash: bool = True,
         clock_monotonic: Callable[[], float] | None = None,
         clock_utc: Callable[[], datetime] | None = None,
@@ -92,6 +95,12 @@ class ProcessMonitor:
         self._transition_grace = float(transition_grace_seconds)
         self._allow_unc = allow_unc
         self._enable_kernel_exit_wait = enable_kernel_exit_wait
+        self._kernel_wait_active = enable_kernel_exit_wait
+        self._exit_waiter: ExitWaiter = (
+            exit_waiter
+            if exit_waiter is not None
+            else (lambda handles, timeout_ms: wait_for_any_process_exit(handles, timeout_ms=timeout_ms))
+        )
         self._compute_hash = compute_hash
         self._mono = clock_monotonic if clock_monotonic is not None else time.monotonic
         self._utc = clock_utc if clock_utc is not None else (lambda: datetime.now(timezone.utc))
@@ -101,9 +110,6 @@ class ProcessMonitor:
         self._last_exit_monotonic: dict[str, float] = {}
         self._exited_order: deque[ProcessInstanceKey] = deque()
         self._exited_set: set[ProcessInstanceKey] = set()
-
-        # Short-lived identity verification cache keyed by (canonical_path, size, mtime_ns).
-        self._identity_cache: dict[tuple[str, str, int, int], bool] = {}
 
         # Optional kernel exit-wait handles (Win32 SYNCHRONIZE).
         self._exit_handles: dict[ProcessInstanceKey, int] = {}
@@ -135,15 +141,8 @@ class ProcessMonitor:
             close_handle_safe(handle)
         self._exit_handles.clear()
 
-    def _verify_cached(self, app_id: str, expected: ApplicationIdentity, canonical_path: str) -> tuple[bool, str]:
-        try:
-            st = os.stat(canonical_path)
-            cache_key = (app_id, canonical_path, int(st.st_size), int(st.st_mtime_ns))
-        except OSError:
-            return False, "PATH_INACCESSIBLE"
-        cached = self._identity_cache.get(cache_key)
-        if cached is True:
-            return True, "OK"
+    def _verify_live(self, expected: ApplicationIdentity, canonical_path: str) -> tuple[bool, str]:
+        """Freshly verify canonical path, Authenticode signature, and content hash (no weak stat cache)."""
         res = verify_application_identity(
             expected,
             observed_path=canonical_path,
@@ -153,11 +152,7 @@ class ProcessMonitor:
             verifier=self._verifier,
             compute_hash=self._compute_hash,
         )
-        if res.matched:
-            self._identity_cache[cache_key] = True
-            return True, "OK"
-        self._identity_cache.pop(cache_key, None)
-        return False, res.reason_code
+        return (True, "OK") if res.matched else (False, res.reason_code)
 
     def _classify(
         self,
@@ -236,7 +231,7 @@ class ProcessMonitor:
 
         last_reason = "IDENTITY_MISMATCH"
         for app_id, expected in candidates:
-            ok, reason = self._verify_cached(app_id, expected, resolved.canonical_path)
+            ok, reason = self._verify_live(expected, resolved.canonical_path)
             if ok:
                 return ProcessObservation(
                     pid=raw.pid,
@@ -271,7 +266,7 @@ class ProcessMonitor:
         return any(obs.matched_app_id == app_id for obs in self._active_instances.values())
 
     def _track_handle_locked(self, key: ProcessInstanceKey) -> None:
-        if not self._enable_kernel_exit_wait:
+        if not self._kernel_wait_active:
             return
         if key in self._exit_handles or len(self._exit_handles) >= _MAX_SYNC_HANDLES:
             return
@@ -325,9 +320,11 @@ class ProcessMonitor:
                     self._last_exit_monotonic.pop(obs.matched_app_id, None)
 
             self._reconciliation_count += 1
-            self._last_error_code = None
-            if self._state in ("degraded", "restarting"):
-                self._state = "running"
+            # Keep KERNEL_WAIT_FAILED degradation visible until explicit monitor restart.
+            if self._last_error_code != "KERNEL_WAIT_FAILED":
+                self._last_error_code = None
+                if self._state in ("degraded", "restarting"):
+                    self._state = "running"
             return self._build_snapshot_locked(now_mono=now_mono, now_utc=now_utc)
 
     def handle_event(self, event: ProcessEvent) -> ActiveAppSnapshot:
@@ -409,6 +406,7 @@ class ProcessMonitor:
             self._exited_order.clear()
             self._exited_set.clear()
             self._close_all_handles()
+            self._kernel_wait_active = self._enable_kernel_exit_wait
             self._stop_event.clear()
             self._state = "restarting"
             self._last_error_code = None
@@ -445,14 +443,27 @@ class ProcessMonitor:
         last_reconcile = self._mono()
         while not self._stop_event.is_set():
             with self._lock:
-                handle_items = list(self._exit_handles.items())
-            if self._enable_kernel_exit_wait and handle_items:
+                wait_active = self._kernel_wait_active
+                handle_items = list(self._exit_handles.items()) if wait_active else []
+            if wait_active and handle_items:
                 keys = [k for k, _h in handle_items]
                 handles = [h for _k, h in handle_items]
                 # Bounded wait slice (max 500ms) keeps stop() responsive with near-zero CPU,
                 # while full periodic reconciliation still runs ONLY at reconcile_interval.
                 slice_ms = int(min(self._reconcile_interval, 0.5) * 1000)
-                idx = wait_for_any_process_exit(handles, timeout_ms=slice_ms)
+                try:
+                    idx = self._exit_waiter(handles, slice_ms)
+                except KernelWaitError as exc:
+                    with self._lock:
+                        self._kernel_wait_active = False
+                        self._close_all_handles()
+                        self._state = "degraded"
+                        self._last_error_code = "KERNEL_WAIT_FAILED"
+                    logging.getLogger("tymora_agent").warning(
+                        "event=process_exit_wait_failed win32_error=%s fallback=periodic_reconcile",
+                        exc.win32_error,
+                    )
+                    continue
                 if idx is not None and 0 <= idx < len(keys):
                     exited_key = keys[idx]
                     self.handle_event(
