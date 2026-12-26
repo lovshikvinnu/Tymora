@@ -484,7 +484,7 @@ def test_apply_verified_lease_validates_freshness_reconciliation_and_bindings() 
         ctrl.apply_verified_lease(valid, now_utc=now, expected_device_id=dev_id, max_reconciliation_age_seconds=0)
     with pytest.raises(LeaseAuthorizationError):
         ctrl.apply_verified_lease(valid, now_utc=now, expected_device_id=dev_id, max_reconciliation_age_seconds=61)
-    for bad_age in (float("nan"), float("inf"), float("-inf")):
+    for bad_age in (float("nan"), float("inf"), float("-inf"), 10**400, -(10**400)):
         with pytest.raises(LeaseAuthorizationError):
             ctrl.apply_verified_lease(
                 valid,

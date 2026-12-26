@@ -170,12 +170,24 @@ class ExhaustionController:
             raise LeaseAuthorizationError(
                 "expected_device_id is mandatory and must be a non-empty device ID string."
             )
+        if isinstance(max_reconciliation_age_seconds, bool) or not isinstance(
+            max_reconciliation_age_seconds, (int, float)
+        ):
+            raise LeaseAuthorizationError(
+                "max_reconciliation_age_seconds must be a finite number in "
+                f"(0, {MAX_ALLOWED_RECONCILIATION_AGE_SECONDS}]."
+            )
+        try:
+            max_age = float(max_reconciliation_age_seconds)
+        except OverflowError as exc:
+            raise LeaseAuthorizationError(
+                "max_reconciliation_age_seconds must be a finite number in "
+                f"(0, {MAX_ALLOWED_RECONCILIATION_AGE_SECONDS}]."
+            ) from exc
         if (
-            isinstance(max_reconciliation_age_seconds, bool)
-            or not isinstance(max_reconciliation_age_seconds, (int, float))
-            or not math.isfinite(max_reconciliation_age_seconds)
-            or max_reconciliation_age_seconds <= 0
-            or max_reconciliation_age_seconds > MAX_ALLOWED_RECONCILIATION_AGE_SECONDS
+            not math.isfinite(max_age)
+            or max_age <= 0
+            or max_age > MAX_ALLOWED_RECONCILIATION_AGE_SECONDS
         ):
             raise LeaseAuthorizationError(
                 "max_reconciliation_age_seconds must be a finite number in "
@@ -213,15 +225,15 @@ class ExhaustionController:
             )
         server_u = state.server_time.astimezone(timezone.utc)
         reconciliation_age = (now_u - server_u).total_seconds()
-        if reconciliation_age > max_reconciliation_age_seconds:
+        if reconciliation_age > max_age:
             raise LeaseAuthorizationError(
                 f"Reconciliation snapshot is stale ({reconciliation_age:.1f}s old; "
-                f"max allowed {max_reconciliation_age_seconds:.1f}s)."
+                f"max allowed {max_age:.1f}s)."
             )
-        if reconciliation_age < -max_reconciliation_age_seconds:
+        if reconciliation_age < -max_age:
             raise LeaseAuthorizationError(
                 f"Reconciliation snapshot server_time is skewed ahead of now_utc "
-                f"({-reconciliation_age:.1f}s; max allowed {max_reconciliation_age_seconds:.1f}s)."
+                f"({-reconciliation_age:.1f}s; max allowed {max_age:.1f}s)."
             )
 
         lease = reconciliation.verified_lease
