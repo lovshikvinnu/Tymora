@@ -1,4 +1,4 @@
-"""DPAPI credential custody and atomic encrypted credential store (Slice H)."""
+"""DPAPI credential custody (Slice H) and Ed25519/JCS/KRL/lease verification (Slice J)."""
 
 from tymora_agent.security.credential_store import (
     CREDENTIAL_FILENAME,
@@ -19,6 +19,30 @@ from tymora_agent.security.dpapi import (
     DpapiProtector,
     DpapiUnavailableError,
 )
+from tymora_agent.security.ed25519_verify import (
+    KEY_REVOCATION_DOMAIN_SEPARATOR,
+    LEASE_DOMAIN_SEPARATOR,
+    SIGNING_CERT_DOMAIN_SEPARATOR,
+    CertificateVerificationError,
+    KeyRevokedError,
+    LeaseVerificationError,
+    PinnedTrustAnchor,
+    RevocationListError,
+    TrustAnchorError,
+    VerificationError,
+    VerifiedKeyRevocationList,
+    VerifiedLeaseContract,
+    VerifiedSigningCertificate,
+    verify_key_revocation_list_envelope,
+    verify_signed_lease_contract,
+    verify_signing_certificate_envelope,
+)
+from tymora_agent.security.jcs import (
+    JCS_INT_MAX,
+    JCS_INT_MIN,
+    JCSSerializationError,
+    canonicalize_jcs,
+)
 
 __all__ = [
     "CREDENTIAL_FILENAME",
@@ -35,5 +59,24 @@ __all__ = [
     "DpapiProtector",
     "DpapiUnavailableError",
     "ENVELOPE_VERSION",
+    "JCSSerializationError",
+    "JCS_INT_MAX",
+    "JCS_INT_MIN",
+    "KEY_REVOCATION_DOMAIN_SEPARATOR",
+    "KeyRevokedError",
+    "LEASE_DOMAIN_SEPARATOR",
+    "LeaseVerificationError",
     "MAX_DPAPI_DATA_BYTES",
+    "PinnedTrustAnchor",
+    "RevocationListError",
+    "SIGNING_CERT_DOMAIN_SEPARATOR",
+    "TrustAnchorError",
+    "VerificationError",
+    "VerifiedKeyRevocationList",
+    "VerifiedLeaseContract",
+    "VerifiedSigningCertificate",
+    "canonicalize_jcs",
+    "verify_key_revocation_list_envelope",
+    "verify_signed_lease_contract",
+    "verify_signing_certificate_envelope",
 ]
