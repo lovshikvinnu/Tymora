@@ -33,6 +33,8 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 ENROLLMENT_PATH = "/api/v1/agent/enrollments"
 HEARTBEAT_PATH = "/api/v1/agent/heartbeat"
 AGENT_STATE_PATH = "/api/v1/agent/state"
+AGENT_PREFERENCES_PATH = "/api/v1/agent/enforcement-preferences"
+AGENT_LEASE_REPORT_TEMPLATE = "/api/v1/agent/leases/{lease_id}/report"
 
 
 @dataclass(frozen=True, slots=True)
@@ -357,6 +359,7 @@ class BackendHttpClient:
         body: bytes = b"",
         timestamp: int | None = None,
         nonce_b64: str | None = None,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Sign and transmit one ADR-018 HMAC-authenticated request."""
         full_raw_path = self._join_raw_path(raw_path_and_query)
@@ -373,6 +376,10 @@ class BackendHttpClient:
             "Accept": "application/json",
             **auth_headers,
         }
+        if idempotency_key is not None:
+            if not isinstance(idempotency_key, str) or not idempotency_key.strip():
+                raise ValueError("idempotency_key must be a non-empty string.")
+            headers["Idempotency-Key"] = idempotency_key.strip()
         if body:
             headers["Content-Type"] = "application/json"
             headers["Content-Length"] = str(len(body))
@@ -439,6 +446,37 @@ class BackendHttpClient:
             credential=credential,
             method="GET",
             raw_path_and_query=AGENT_STATE_PATH.encode("ascii"),
+        )
+
+    def get_enforcement_preferences(self, credential: DeviceCredential) -> dict[str, Any]:
+        """Fetch read-only synchronized UX preferences from ``GET /api/v1/agent/enforcement-preferences``."""
+        return self.send_authenticated(
+            credential=credential,
+            method="GET",
+            raw_path_and_query=AGENT_PREFERENCES_PATH.encode("ascii"),
+        )
+
+    def send_lease_report(
+        self,
+        credential: DeviceCredential,
+        *,
+        lease_id: str,
+        request_body: bytes,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Transmit exact immutable report bytes to ``POST /api/v1/agent/leases/{lease_id}/report``."""
+        parsed = UUID(lease_id)
+        if parsed.version != 4 or str(parsed) != lease_id:
+            raise ValueError("lease_id must be a canonical lowercase UUIDv4 string.")
+        if not isinstance(request_body, (bytes, bytearray)) or not request_body:
+            raise ValueError("request_body must be non-empty raw JSON bytes.")
+        path = AGENT_LEASE_REPORT_TEMPLATE.format(lease_id=lease_id).encode("ascii")
+        return self.send_authenticated(
+            credential=credential,
+            method="POST",
+            raw_path_and_query=path,
+            body=bytes(request_body),
+            idempotency_key=idempotency_key,
         )
 
     def _host_header(self) -> str:
