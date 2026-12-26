@@ -5,8 +5,8 @@
 - **Status:** Architecture prepared; **implementation is NOT authorized by this handoff**
 - **Architecture source of truth:** [MILESTONE_3_STAGE_3_4_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_3_4_ARCHITECTURE.md)
 - **Repository:** `lovshikvinnu/Tymora`
-- **Expected baseline:** Current `main` after Stage 3.3 PR #27 (`f91ec9f04f58801e0760f8dc7d00cd85f9cded0b35d6620334d56ac98f9b35f3`)
-- **PR #28:** Closed without merge. Do not base implementation on its head or claim its changes/tests are merged.
+- **Expected baseline:** Current `main` after Stage 3.3 PR #28 merge (`948e5dd691fa11202454e819cbc4930105c6e87e4fcaac02557a9554991d9151`); verify current HEAD before implementation.
+- **PR #28:** Merged as `948e5dd`; its T8 tests and audit work are part of the Stage 3.3 baseline.
 
 ## 1. Mandatory instruction to Antigravity
 
@@ -22,8 +22,8 @@ When implementation is authorized:
 
 ## 2. Baseline facts to verify
 
-- Stage 3.3 PRs #21–#27 are merged.
-- PR #28 (T8 integration/release gate) is closed without merge; its 502-test report is not a merged-main validation result.
+- Stage 3.3 PRs #21–#28 are merged (latest merge commit `948e5dd`).
+- PR #28 (T8 integration/release gate) is merged; its reported 502-test result is documented in `docs/testing/TEST_RESULTS.md` Run #26. No GitHub Actions CI is configured.
 - Existing backend is FastAPI + Python 3.12, synchronous SQLAlchemy 2.x, SQLite WAL, Alembic, and explicit `BEGIN IMMEDIATE` write discipline.
 - Existing Stage 3.3 API includes enrollment, owner device reads/revocation, per-device targets, agent state, sequential lease renewal/report, durable Pause/Stop commands, and recovery.
 - Agent request auth is per-device HMAC-SHA256 with byte-exact canonicalization, ±60-second timestamp skew, 10-minute persistent nonce retention, and distinct idempotency keys.
