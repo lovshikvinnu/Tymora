@@ -620,3 +620,62 @@
   - Alembic temp-DB lifecycle (`upgrade head -> check -> downgrade -1 -> upgrade head -> check`) + SQLite checks → `No new upgrade operations detected.`, `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `fk_violations=0`, `table_count=29`, `ALEMBIC_LIFECYCLE_OK` (`exit 0`).
 - **Release/security audit:** Checked zero tracked `.pem`/`.key`/`.db`/`.sqlite`/`.env`/`.pfx`/`.p12` files, inspected `logger.*` call sites for secret material, confirmed exact 33 OpenAPI paths matching frozen contracts, and checked absence of `FORBIDDEN_SECRET_KEYS` keys in `GET /api/v1/agent/state` and the 5 tested owner-facing read responses (scoped check, not an exhaustive proof over untested responses/values).
 - **Warnings:** Pre-existing SQLAlchemy/Alembic `SAWarning`/`UserWarning` on the two expression-based indexes (`uq_entertainment_sessions_single_open`, `uq_focus_sessions_single_open`), `StarletteDeprecationWarning` (`httpx`), and `15` legacy Python `3.12` SQLite datetime adapter deprecation warnings in `test_database.py`.
+
+## Run #27 — Milestone 3 Stage 3.4 Implementation Batch 01: Slices F + G (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-agent-foundation-pair-fg` (based on merged `main` commit `b0252d351c07370b4a1301fe1984f762ce7e56f4381fbd247d77a4d284f8986c`, `PR #34`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Slice F (`windows_agent/tests/test_slice_f_lifecycle.py`): **`8 passed in 0.68s`** (incl. `@pytest.mark.windows` real Win32 named mutex acquisition/duplicate rejection/release and `python -m tymora_agent --once` subprocess clean exit).
+  - Full Windows agent suite (`windows_agent/`, Slices F + G): **`16 passed in 1.00s`** (exit `0`), incl. 3 Windows-native integration tests:
+    - `test_windows_real_named_mutex_single_instance_and_release`
+    - `test_windows_module_entrypoint_clean_exit`
+    - `test_windows_restrictive_owner_only_acl_applied_and_verified`
+  - Full backend regression suite (`backend/tests`): **`575 passed, 1285 warnings in 198.34s`** (exit `0`; zero backend files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+- **Dependencies:** `windows_agent/requirements.txt` has zero third-party runtime dependencies (pure Python 3.12 stdlib + Win32 `ctypes`). `windows_agent/requirements-dev.txt` pins `pytest==9.2.0`.
+
+## Run #28 — PR #36 Independent Review Corrections (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-agent-foundation-pair-fg` (review corrections for `PR #36`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`): **`20 passed in 1.05s`** (exit `0`; up from `16`, `+4` new regression tests covering `ReleaseMutex`/`CloseHandle` failure handling, startup+cleanup double failure, post-migration ACL failure cleanup, and locale-independent Win32 DACL verification).
+  - Real Windows integration test `test_windows_restrictive_owner_only_acl_applied_and_verified` verified via Win32 `GetNamedSecurityInfoW` / `GetSecurityDescriptorControl` / `GetAce` / `ConvertSidToStringSidW` that after stripping extra explicit ACEs (`S-1-3-4`, `S-1-5-18`, `S-1-5-32-544`), `SE_DACL_PROTECTED=True` and strictly one explicit Full Control ACE for the current user SID remain.
+  - Full backend regression suite (`backend/tests`): **`575 passed, 1285 warnings in 197.78s`** (exit `0`; zero backend files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+
+## Run #29 — PR #36 Final Windows ACE Parsing Correction (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-agent-foundation-pair-fg` (final ACE parsing correction for `PR #36`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`): **`21 passed in 1.20s`** (exit `0`; up from `20`, `+1` comprehensive ACE parsing/bounds/malformed-SID regression test).
+  - `test_windows_restrictive_owner_only_acl_applied_and_verified` — PASSED on real Win32 using header-first `read_dacl_snapshot()` + `AclBytesInUse` buffer bounds check + `IsValidSid` + `GetLengthSid` + `ConvertSidToStringSidW`.
+  - Full backend regression suite (`backend/tests`): **`575 passed, 1285 warnings in 189.99s`** (exit `0`; zero backend files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+- **Limitations:** Only `ACCESS_ALLOWED_ACE_TYPE` (`0x00`) and `ACCESS_DENIED_ACE_TYPE` (`0x01`) are supported; any other ACE type fails closed with `AclProtectionError`. NTFS owner-only ACLs restrict other standard users and do not protect against the same interactive user account, local Administrators, or SYSTEM.

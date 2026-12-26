@@ -4,6 +4,16 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 3 Stage 3.4 — Implementation Batch 01: Slices F + G (2026-12-26, open for review)
+
+- **Branch / Baseline:** `feat/m3-stage-3-4-agent-foundation-pair-fg` (from merged `main` at `b0252d351c07370b4a1301fe1984f762ce7e56f4381fbd247d77a4d284f8986c`, `PR #34`).
+- **Slice F (Bootstrap & Lifecycle):** Created standalone `windows_agent/tymora_agent/` package (zero `backend.app` imports, zero third-party runtime dependencies; dev pin `pytest==9.2.0`), explicit `LifecycleMachine` (`NEW`, `STARTING`, `RUNNING`, `STOPPING`, `STOPPED`, `FAILED`), Win32 `ctypes` current-session named mutex (`Local\TymoraEnforcementAgent`) failing closed on errors, secret-free `AgentConfig` (`%LOCALAPPDATA%\Tymora\agent`), rotating privacy-filtered logging (`logs/agent.log`), and minimal `python -m tymora_agent` entrypoint.
+- **Slice G (Local Persistence & Recovery Foundation):** Added proposed `ADR-020`, independent stdlib `sqlite3` WAL store (`agent.db`, `foreign_keys=ON`, `busy_timeout=5000`, `synchronous=FULL`, explicit `BEGIN IMMEDIATE`), `PRAGMA user_version` atomic migrations (`v1`, rejects future versions), `integrity_check`/`foreign_key_check`, corrupt-file preservation, `agent_metadata` (secret-key CHECK), append-only `recovery_journal` (DB triggers), immutable-payload `report_outbox` (`lease_id` PK, unique `idempotency_key`, DB immutability & no-delete triggers, zero wallet/debt tables), and restrictive current-user NTFS ACLs via `icacls`.
+- **Windows Agent Suite (`windows_agent/`):** `pytest -v` → **`20 passed in 1.05s`** (incl. PR #36 review corrections: exception-safe DB init ACL cleanup, `MutexCleanupError` on `ReleaseMutex`/`CloseHandle` failures, startup+cleanup failure isolation preserving original exception, and locale-independent Win32 `GetNamedSecurityInfoW` owner-only DACL enforcement/verification stripping extra explicit ACEs; real Win32 named mutex, real `python -m tymora_agent --once` subprocess exit, and real NTFS owner-only ACL verification).
+- **Out of Scope / Deferred:** DPAPI enrollment, backend HTTP/HMAC client, Ed25519 verification, process discovery/monitoring, lease renewal, usage accounting, app blocking, Named Pipe IPC, notifications, dashboard, installer, and Task Scheduler registration.
+
+---
+
 ## Milestone 3 Stage 3.3 PR H (T8) — Integration & Release Gate (2026-12-26, merged PR #28 at `948e5dd`)
 
 - **Branch / Baseline:** `feat/m3-stage-3-3-pr-h-integration-release-gate` (from merged `main` at `f91ec9f04f58801e0760f8dc7d00cd85f9cded0b35d6620334d56ac98f9b35f3`, `PR #27`); merged to `main` by PR #28 at `948e5dd`.
