@@ -70,6 +70,10 @@ logger = logging.getLogger(__name__)
 DEFAULT_ENROLLMENT_TOKEN_TTL_SECONDS = 600
 MAX_ENROLLMENT_TOKEN_TTL_SECONDS = 86400
 EMPTY_TARGETS_SHA256 = hashlib.sha256(b"[]").hexdigest()
+HEARTBEAT_OFFLINE_THRESHOLD_SECONDS = 120
+HEARTBEAT_MAX_PENDING_REPORTS = 100_000
+HEARTBEAT_MAX_ACTIVE_TARGETS = 256
+_VALID_HEARTBEAT_STATES = frozenset({"healthy", "recovering", "needs_attention"})
 
 HEADER_DEVICE_ID = "x-tymora-device-id"
 HEADER_TIMESTAMP = "x-tymora-timestamp"
@@ -139,6 +143,21 @@ class DeviceSummary:
     revoke_reason: Literal["decommission", "compromise"] | None
     target_version: int
     target_hash: str
+    last_heartbeat_at: datetime | None
+    is_online: bool
+    is_stale: bool
+    health_status: Literal["healthy", "recovering", "needs_attention", "offline"]
+    pending_report_count: int | None
+    active_target_ids: list[UUID]
+
+
+@dataclass(frozen=True, slots=True)
+class HeartbeatResult:
+    device_id: UUID
+    last_heartbeat_at: datetime
+    health_state: Literal["healthy", "recovering", "needs_attention"]
+    pending_report_count: int
+    active_target_ids: list[UUID]
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,7 +196,31 @@ def _parse_strict_uuid(value: UUID | str, *, field_name: str) -> UUID:
         raise ValidationError(str(exc)) from exc
 
 
-def _device_to_summary(device: EnforcementDevice) -> DeviceSummary:
+def _device_to_summary(device: EnforcementDevice, *, now_utc: datetime) -> DeviceSummary:
+    last_hb = coerce_utc(device.last_heartbeat_at) if device.last_heartbeat_at is not None else None
+    reported_state = device.reported_health_state
+    if (
+        device.status == "active"
+        and last_hb is not None
+        and reported_state in _VALID_HEARTBEAT_STATES
+        and timedelta(0) <= (now_utc - last_hb) <= timedelta(seconds=HEARTBEAT_OFFLINE_THRESHOLD_SECONDS)
+    ):
+        is_online = True
+        is_stale = False
+        health_status: Literal["healthy", "recovering", "needs_attention", "offline"] = reported_state  # type: ignore[assignment]
+    else:
+        is_online = False
+        is_stale = True
+        health_status = "offline"
+
+    raw_active_ids = device.active_target_ids if isinstance(device.active_target_ids, list) else []
+    parsed_active_ids: list[UUID] = []
+    for raw_id in raw_active_ids:
+        try:
+            parsed_active_ids.append(parse_uuidv4(raw_id, field_name="active_target_ids"))
+        except ValueError:
+            continue
+
     return DeviceSummary(
         device_id=device.id,
         display_name=device.display_name,
@@ -189,6 +232,12 @@ def _device_to_summary(device: EnforcementDevice) -> DeviceSummary:
         revoke_reason=device.revoke_reason,  # type: ignore[arg-type]
         target_version=device.target_version,
         target_hash=device.target_hash,
+        last_heartbeat_at=last_hb,
+        is_online=is_online,
+        is_stale=is_stale,
+        health_status=health_status,
+        pending_report_count=device.pending_report_count,
+        active_target_ids=parsed_active_ids,
     )
 
 
@@ -450,10 +499,106 @@ def redeem_enrollment_token(
 # T2: Owner-facing device listing & revocation
 # ---------------------------------------------------------------------------
 
-def list_devices(session_factory) -> list[DeviceSummary]:
+def list_devices(session_factory, *, now_utc: datetime | None = None) -> list[DeviceSummary]:
     """Strictly read-only owner listing ordered created_at DESC, id DESC."""
+    resolved_now = ensure_utc(now_utc) if now_utc is not None else utc_now()
     with session_factory() as session:
-        return [_device_to_summary(d) for d in enforcement_repository.list_devices(session)]
+        return [
+            _device_to_summary(d, now_utc=resolved_now)
+            for d in enforcement_repository.list_devices(session)
+        ]
+
+
+def record_device_heartbeat(
+    engine: Engine,
+    *,
+    device_id: UUID | str,
+    health_state: str,
+    pending_report_count: int,
+    active_target_ids: list[UUID] | list[str],
+    now_utc: datetime | None = None,
+) -> HeartbeatResult:
+    """Persist an authenticated device's latest health snapshot atomically under BEGIN IMMEDIATE.
+
+    Preserves last_seen_at, device identity, friendly name, status, credentials,
+    enrollment/replacement provenance, target config/snapshots, sessions, leases,
+    wallet, debt, commands, and recovery records.
+    """
+    parsed_device_id = _parse_strict_uuid(device_id, field_name="device_id")
+    if health_state not in _VALID_HEARTBEAT_STATES:
+        raise ValidationError(
+            "health_state must be 'healthy', 'recovering', or 'needs_attention'."
+        )
+    if (
+        isinstance(pending_report_count, bool)
+        or not isinstance(pending_report_count, int)
+        or not (0 <= pending_report_count <= HEARTBEAT_MAX_PENDING_REPORTS)
+    ):
+        raise ValidationError(
+            f"pending_report_count must be an integer between 0 and {HEARTBEAT_MAX_PENDING_REPORTS}."
+        )
+    if not isinstance(active_target_ids, list) or len(active_target_ids) > HEARTBEAT_MAX_ACTIVE_TARGETS:
+        raise ValidationError(
+            f"active_target_ids must be a list of at most {HEARTBEAT_MAX_ACTIVE_TARGETS} UUIDv4 values."
+        )
+    unique_target_ids: list[UUID] = []
+    seen_targets: set[UUID] = set()
+    for raw_target in active_target_ids:
+        parsed_target = _parse_strict_uuid(raw_target, field_name="active_target_ids")
+        if parsed_target in seen_targets:
+            raise ValidationError(
+                f"Duplicate target ID in active_target_ids: {parsed_target}."
+            )
+        seen_targets.add(parsed_target)
+        unique_target_ids.append(parsed_target)
+
+    sorted_target_ids = sorted(unique_target_ids, key=str)
+    resolved_now = ensure_utc(now_utc) if now_utc is not None else utc_now()
+
+    with immediate_transaction(engine) as session:
+        device = enforcement_repository.get_device_by_id(session, parsed_device_id)
+        if device is None:
+            raise NotFoundError(
+                code="DEVICE_NOT_FOUND",
+                message="Device was not found.",
+            )
+        if device.status != "active":
+            raise ForbiddenError(
+                code="DEVICE_REVOKED",
+                message="Device credential has been revoked.",
+            )
+
+        if sorted_target_ids:
+            target_rows = enforcement_repository.get_targets_by_ids(session, sorted_target_ids)
+            targets_by_id = {row.id: row for row in target_rows}
+            for target_id in sorted_target_ids:
+                row = targets_by_id.get(target_id)
+                if row is None or row.device_id != parsed_device_id or not bool(row.enabled):
+                    raise ValidationError(
+                        "All active_target_ids must refer to enabled targets configured for this device.",
+                        code="INVALID_ACTIVE_TARGET",
+                    )
+
+        device.last_heartbeat_at = resolved_now
+        device.reported_health_state = health_state
+        device.pending_report_count = pending_report_count
+        device.active_target_ids = [str(tid) for tid in sorted_target_ids]
+        session.flush()
+
+    logger.info(
+        "Recorded heartbeat device_id=%s health_state=%s pending_report_count=%d active_targets=%d",
+        parsed_device_id,
+        health_state,
+        pending_report_count,
+        len(sorted_target_ids),
+    )
+    return HeartbeatResult(
+        device_id=parsed_device_id,
+        last_heartbeat_at=resolved_now,
+        health_state=health_state,  # type: ignore[arg-type]
+        pending_report_count=pending_report_count,
+        active_target_ids=sorted_target_ids,
+    )
 
 
 def revoke_device(

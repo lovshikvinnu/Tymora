@@ -2,7 +2,7 @@
 
 - **Feature:** FEAT-103
 - **Stage:** Milestone 3 Stage 3.4
-- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. PR A (atomic active-device enrollment cap) merged in PR #30 (`e016e4d`). PR B (#31) merged as `a7627d1`; it adds audited friendly-name management and Migration `0008_device_management_audits` (`542` local backend tests passed before merge). PR C is now the only authorized slice: authenticated device heartbeat/health reporting and owner-facing freshness metadata.
+- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. PR A (atomic active-device enrollment cap) merged in PR #30 (`e016e4d`). PR B (#31) merged as `a7627d1`; it adds audited friendly-name management and Migration `0008_device_management_audits` (`542` local backend tests passed before merge). PR C (`POST /api/v1/agent/heartbeat`, extended `GET /api/v1/devices`, Migration `0009_device_heartbeat_health`) is implemented and open for independent review (not merged; `550` local backend tests passed).
 - **Architecture source of truth:** [MILESTONE_3_STAGE_3_4_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_3_4_ARCHITECTURE.md)
 - **Repository:** `lovshikvinnu/Tymora`
 - **Expected baseline:** `main` after PR #31 merge (`a7627d122c694550b9b6c0b40f35280517c09a0461104a621f3f6e46bb26a532`); verify current HEAD before implementation.

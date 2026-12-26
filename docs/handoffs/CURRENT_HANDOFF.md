@@ -1,9 +1,9 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-26  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Implementation (PR A and PR B merged; PR C authorized: device heartbeat and health reporting)**  
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Implementation (PR A and PR B merged; PR C implemented and open for review: device heartbeat and health reporting)**  
 **Latest Merged `main` Commit:** `a7627d122c694550b9b6c0b40f35280517c09a0461104a621f3f6e46bb26a532` (`PR #31` audited device friendly-name management).  
-**Active Implementation Branch:** `feat/m3-stage-3-4-device-heartbeat-health` (created from `main` at `a7627d122c694550b9b6c0b40f35280517c09a0461104a621f3f6e46bb26a532`). Current slice: PR C — authenticated device heartbeat/status reporting, persisted health snapshot, and owner-facing freshness metadata; expected next migration `0009` after verifying the actual migration chain.  
+**Active Implementation Branch:** `feat/m3-stage-3-4-device-heartbeat-health` (created from `main` at `a7627d122c694550b9b6c0b40f35280517c09a0461104a621f3f6e46bb26a532`). Current slice: PR C — `POST /api/v1/agent/heartbeat`, extended `GET /api/v1/devices` freshness metadata, and online-only Migration `0009_device_heartbeat_health` (not merged).  
 **Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–H (`PRs #21`–`#28`) are merged into `main`. PR H (#28) is merged as `948e5dd` and is part of `main`. Stage 3.4 architecture is accepted in ADR-019 and PR #29 is merged as `70bc581`. The owner explicitly authorized Stage 3.4 implementation on 2026-12-26. PR A (PR #30) is merged as `e016e4d`; PR B (PR #31) is merged as `a7627d1` and adds owner-managed device friendly names, `DeviceManagementAudit`, and Migration `0008`. PR C is the only currently authorized implementation slice: authenticated device heartbeat/health reporting and owner-facing freshness metadata. Stage 3.5 (Dashboard) remains separately gated.** No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
@@ -27,7 +27,18 @@
 
 ---
 
-## 2. Completed PR B Verification Snapshot (`2026-12-26`, Local)
+## 2. Stage 3.4 PR C Verification Snapshot (`2026-12-26`, Local)
+
+- **Endpoints & contract:** Added HMAC-authenticated `POST /api/v1/agent/heartbeat` (`require_authenticated_device`, `extra="forbid"`, `health_state` in `healthy|recovering|needs_attention`, strict int `pending_report_count` `0..100000`, at most `256` unique enabled target UUIDs owned by the authenticated device, server UTC timestamp, `Cache-Control: no-store`, no `Idempotency-Key`) and extended `GET /api/v1/devices` with `last_heartbeat_at`, `is_online`, `is_stale`, `health_status`, `pending_report_count`, and `active_target_ids` (120-second offline threshold; `last_seen_at` preserved unchanged).
+- **Migration:** Added online-only Migration `0009_device_heartbeat_health` (revises `0008_device_management_audits`, unchanged); adds 4 nullable columns with column-level CHECK constraints on `enforcement_devices`, refuses offline mode, and refuses downgrade when any heartbeat snapshot column is populated.
+- **Tests (Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`; no GitHub Actions CI configured):**
+  - Focused `pytest tests/test_migration_0008.py tests/test_migration_0009.py tests/test_device_heartbeat.py -v` → **`12 passed, 37 warnings in 6.85s`** (exit `0`).
+  - `pytest tests/test_debt_api.py -v` → **`5 passed, 11 warnings in 4.12s`** (exit `0`).
+  - Full backend `pytest -q` → **`550 passed, 822 warnings in 175.12s`** (exit `0`; up from `542`, `+8` new tests).
+  - Temporary-DB Alembic lifecycle `upgrade head -> check -> downgrade -1 -> upgrade head -> check` exited `0` (`No new upgrade operations detected.`, `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `fk_check=[]`, `table_count=31` incl. `alembic_version`, `rev=0009_device_heartbeat_health`, `ALEMBIC_LIFECYCLE_OK`).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+
+### Completed PR B Verification Snapshot (`2026-12-26`, Local)
 
 - **Endpoint & contract:** `PATCH /api/v1/devices/{device_id}/display-name` (strict owner/browser + CSRF, required `Idempotency-Key`, trimmed 1–120 char `display_name`, `extra="forbid"`, returns `{device_id, display_name, replayed}`). Updates only `display_name` atomically under `BEGIN IMMEDIATE` without modifying `device_id`, `status`, credential material/version, enrollment/replacement provenance, targets, or session/lease bindings.
 - **Audit & migration:** Separate append-only `DeviceManagementAudit` (`device_management_audits`) table recording `action='display_name_changed'`, `previous_display_name`, `new_display_name`, `actor_reference`, `idempotency_key` (unique), and `created_at`. Added online-only Migration `0008_device_management_audits` (revises `0007_stage_3_3_agent_commands_and_recovery`, which is unchanged); refuses offline mode and refuses downgrade when audit rows exist.
@@ -133,6 +144,6 @@ Open PR titled "feat(m3): add authenticated device heartbeat and health reportin
 1. **Completed:** Stage 3.2 T6 closeout (`PR #19`), Stage 3.3 architecture baseline (`PR #20`), and Stage 3.3 PR A–H (`PR #21`–`#28`, latest merge `948e5dd`).
 2. **Completed (PR H):** T8 — Integration and release gate merged as PR #28 (`948e5dd`), including four end-to-end cross-component tests and the release/security audit.
 3. **Current stage:** Stage 3.4 Windows desktop enforcement agent (`FEAT-103`, `ADR-013`) is in progress. Stage 3.5 Web dashboard UI (`FEAT-007`) remains separately gated.
-4. **Authorization:** Stage 3.4 implementation is authorized. PR A (#30) and PR B (#31) are merged (latest `main` `a7627d1`). PR C is authorized only for authenticated device heartbeat/health reporting and owner-facing freshness metadata. Enforcement preferences, temporary exclusions, Windows runtime, Stage 3.5, and production release remain gated.
+4. **Authorization:** Stage 3.4 implementation is authorized. PR A (#30) and PR B (#31) are merged (latest `main` `a7627d1`). PR C (`POST /api/v1/agent/heartbeat`, extended `GET /api/v1/devices`, Migration `0009_device_heartbeat_health`) is implemented and open for independent review (not merged). Enforcement preferences, temporary exclusions, Windows runtime, Stage 3.5, and production release remain gated.
 5. **Current PR C contract:** 60-second heartbeat cadence; 120-second online threshold; server-owned timestamps; HMAC + persistent nonce replay protection; privacy-minimal health state, pending report count, and active configured target IDs only. `last_seen_at` retains its existing all-authenticated-request meaning; heartbeat freshness uses a separate timestamp.
 6. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.

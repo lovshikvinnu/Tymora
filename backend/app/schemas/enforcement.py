@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.ids import parse_uuidv4
+
 
 class EnrollmentRedeemRequest(BaseModel):
     """Request body for POST /api/v1/agent/enrollments (D7)."""
@@ -57,6 +59,12 @@ class DeviceResponse(BaseModel):
     revoke_reason: Literal["decommission", "compromise"] | None
     target_version: int
     target_hash: str
+    last_heartbeat_at: datetime | None
+    is_online: bool
+    is_stale: bool
+    health_status: Literal["healthy", "recovering", "needs_attention", "offline"]
+    pending_report_count: int | None
+    active_target_ids: list[UUID]
 
 
 class DeviceListResponse(BaseModel):
@@ -124,3 +132,47 @@ class DeviceDisplayNameUpdateResponse(BaseModel):
     device_id: UUID
     display_name: str
     replayed: bool = False
+
+
+class AgentHeartbeatRequest(BaseModel):
+    """Request body for POST /api/v1/agent/heartbeat (strict, privacy-minimal)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    health_state: Literal["healthy", "recovering", "needs_attention"]
+    pending_report_count: int = Field(strict=True, ge=0, le=100000)
+    active_target_ids: list[UUID] = Field(max_length=256)
+
+    @field_validator("active_target_ids", mode="before")
+    @classmethod
+    def validate_active_target_ids(cls, value: object) -> object:
+        if not isinstance(value, list):
+            raise ValueError("active_target_ids must be a list of UUIDv4 strings.")
+        if len(value) > 256:
+            raise ValueError("active_target_ids must contain at most 256 target IDs.")
+        parsed_ids: list[str] = []
+        seen: set[UUID] = set()
+        for item in value:
+            if not isinstance(item, (str, UUID)):
+                raise ValueError("Each active_target_ids entry must be a UUIDv4 string.")
+            try:
+                parsed = parse_uuidv4(item, field_name="active_target_ids")
+            except ValueError as exc:
+                raise ValueError(str(exc)) from exc
+            if parsed in seen:
+                raise ValueError(f"Duplicate target ID in active_target_ids: {parsed}")
+            seen.add(parsed)
+            parsed_ids.append(str(parsed))
+        return parsed_ids
+
+
+class AgentHeartbeatResponse(BaseModel):
+    """Minimal server-acknowledged heartbeat response (Cache-Control: no-store)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    device_id: UUID
+    last_heartbeat_at: datetime
+    health_state: Literal["healthy", "recovering", "needs_attention"]
+    pending_report_count: int
+    active_target_ids: list[UUID]
