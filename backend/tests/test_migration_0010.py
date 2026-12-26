@@ -51,8 +51,7 @@ def test_0010_upgrade_seeds_single_default_row_and_preserves_0009_data(
         )
     engine.dispose()
 
-    command.upgrade(cfg, "head")
-    command.check(cfg)
+    command.upgrade(cfg, REV_0010)
 
     engine = build_engine(url)
     with engine.connect() as conn:
@@ -77,6 +76,9 @@ def test_0010_upgrade_seeds_single_default_row_and_preserves_0009_data(
         assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
         assert conn.exec_driver_sql("PRAGMA busy_timeout").scalar_one() == 5000
     engine.dispose()
+
+    command.upgrade(cfg, "head")
+    command.check(cfg)
 
 
 def test_0010_check_constraints_reject_invalid_values(
@@ -134,9 +136,9 @@ def test_0010_downgrade_reupgrade_and_refuses_user_modified_data(
 ) -> None:
     cfg, url = _cfg(tmp_path / "downgrade_0010.db")
     monkeypatch.setenv("TYMORA_DATABASE_URL", url)
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, REV_0010)
 
-    # Untouched default row allows clean downgrade -> 0009 and re-upgrade -> head.
+    # Untouched default row allows clean downgrade -> 0009 and re-upgrade -> 0010 -> head.
     command.downgrade(cfg, REV_0009)
     engine = build_engine(url)
     assert "enforcement_preferences" not in inspect(engine).get_table_names()
@@ -145,8 +147,7 @@ def test_0010_downgrade_reupgrade_and_refuses_user_modified_data(
         assert conn.exec_driver_sql("PRAGMA foreign_key_check").fetchall() == []
     engine.dispose()
 
-    command.upgrade(cfg, "head")
-    command.check(cfg)
+    command.upgrade(cfg, REV_0010)
 
     # Once modified, downgrade MUST refuse to discard user preferences.
     engine = build_engine(url)
@@ -182,6 +183,6 @@ def test_0010_rejects_offline_upgrade_and_downgrade(
     with pytest.raises(RuntimeError, match="online-only"):
         command.upgrade(cfg, f"{REV_0009}:{REV_0010}", sql=True)
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, REV_0010)
     with pytest.raises(RuntimeError, match="online-only"):
         command.downgrade(cfg, f"{REV_0010}:{REV_0009}", sql=True)

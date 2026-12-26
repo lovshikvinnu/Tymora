@@ -954,6 +954,16 @@ def complete_command(
         cmd.resolved_at = resolved_now
         tx.flush()
 
+        # Reconcile pending/expired temporary exclusions at this safe boundary (active devices only).
+        if device.status == "active":
+            from app.services import target_exclusion_service
+
+            target_exclusion_service.reconcile_device_exclusions_in_tx(
+                tx,
+                device=device,
+                now_utc=resolved_now,
+            )
+
         resp = AgentCommandCompleteResponse(
             command_id=cmd.id,
             command_type=cmd.command_type,  # type: ignore[arg-type]

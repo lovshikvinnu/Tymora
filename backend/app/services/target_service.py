@@ -27,7 +27,7 @@ from app.core.ids import new_uuid, parse_uuidv4
 from app.core.jcs import canonicalize_jcs
 from app.core.time import coerce_utc, ensure_utc, utc_now
 from app.database.session import immediate_transaction
-from app.models.enforcement import EnforcementTarget, EnforcementTargetSnapshot
+from app.models.enforcement import EnforcementDevice, EnforcementTarget, EnforcementTargetSnapshot
 from app.repositories import enforcement_repository
 
 _TARGET_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")
@@ -124,6 +124,58 @@ def compute_canonical_target_snapshot(targets: Sequence[TargetInputSpec]) -> tup
     return canonical_bytes, digest
 
 
+def compute_effective_target_snapshot(
+    rows: Sequence[EnforcementTarget],
+    excluded_target_ids: set[UUID],
+) -> tuple[bytes, str]:
+    """Compute canonical JCS snapshot bytes and SHA-256 over enabled, non-excluded targets."""
+    effective_specs = [
+        TargetInputSpec(
+            target_key=row.target_key,
+            display_name=row.display_name,
+            enabled=bool(row.enabled) and row.id not in excluded_target_ids,
+            force_terminate=bool(row.force_terminate),
+        )
+        for row in rows
+    ]
+    return compute_canonical_target_snapshot(effective_specs)
+
+
+def sync_effective_target_snapshot_in_tx(
+    session: Session,
+    *,
+    device: EnforcementDevice,
+    excluded_target_ids: set[UUID],
+    now_utc: datetime,
+) -> bool:
+    """Append a new immutable target snapshot iff the effective canonical hash changed.
+
+    Returns True if target_version/target_hash advanced and a snapshot row was inserted.
+    """
+    rows = enforcement_repository.list_targets_for_device(session, device.id)
+    canonical_bytes, new_hash = compute_effective_target_snapshot(rows, excluded_target_ids)
+    if new_hash == device.target_hash:
+        return False
+
+    new_version = device.target_version + 1
+    device.target_version = new_version
+    device.target_hash = new_hash
+    session.flush()
+
+    enforcement_repository.create_target_snapshot(
+        session,
+        EnforcementTargetSnapshot(
+            id=new_uuid(),
+            device_id=device.id,
+            version=new_version,
+            hash=new_hash,
+            canonical_json=canonical_bytes.decode("utf-8"),
+            created_at=now_utc,
+        ),
+    )
+    return True
+
+
 def _to_target_view(row: EnforcementTarget) -> TargetRecordView:
     return TargetRecordView(
         id=row.id,
@@ -166,9 +218,10 @@ def replace_device_targets(
     now_utc: datetime | None = None,
 ) -> DeviceTargetsView:
     """Atomically replace a device's target set and version/snapshot when canonical hash changes."""
+    from app.services import target_exclusion_service
+
     parsed_id = _parse_device_id(device_id)
     validated = _validate_target_inputs(targets)
-    canonical_bytes, new_hash = compute_canonical_target_snapshot(validated)
     resolved_now = ensure_utc(now_utc) if now_utc is not None else utc_now()
 
     with immediate_transaction(engine) as session:
@@ -191,25 +244,25 @@ def replace_device_targets(
             for item in validated
         }
         config_changed = desired_signature != existing_signature
-        snapshot_changed = new_hash != device.target_hash
 
-        # Strict zero-write no-op only when BOTH full mutable config AND enabled snapshot hash match.
-        if not config_changed and not snapshot_changed:
-            return DeviceTargetsView(
-                device_id=device.id,
-                target_version=device.target_version,
-                target_hash=device.target_hash,
-                targets=[_to_target_view(r) for r in existing_rows],
-                changed=False,
-            )
-
+        # Identify removed/disabled targets so non-terminal exclusions are cancelled atomically.
         existing_by_key = {row.target_key: row for row in existing_rows}
-        desired_keys = {item.target_key for item in validated}
+        desired_by_key = {item.target_key: item for item in validated}
+        removed_target_ids = [
+            row.id for row in existing_rows if row.target_key not in desired_by_key
+        ]
+        disabled_target_ids = [
+            row.id
+            for row in existing_rows
+            if row.target_key in desired_by_key
+            and bool(row.enabled)
+            and not desired_by_key[row.target_key].enabled
+        ]
 
         # Sync mutable enforcement_targets config (historical snapshots remain immutable forever).
         if config_changed:
             for row in existing_rows:
-                if row.target_key not in desired_keys:
+                if row.target_key not in desired_by_key:
                     enforcement_repository.delete_target(session, row)
 
             for item in validated:
@@ -241,26 +294,34 @@ def replace_device_targets(
 
             session.flush()
 
-        # Advance target_version and append immutable snapshot ONLY when enabled canonical hash changes.
-        if snapshot_changed:
-            new_version = device.target_version + 1
-            device.target_version = new_version
-            device.target_hash = new_hash
-            session.flush()
-
-            enforcement_repository.create_target_snapshot(
+            target_exclusion_service.cancel_exclusions_for_targets_in_tx(
                 session,
-                EnforcementTargetSnapshot(
-                    id=new_uuid(),
-                    device_id=device.id,
-                    version=new_version,
-                    hash=new_hash,
-                    canonical_json=canonical_bytes.decode("utf-8"),
-                    created_at=resolved_now,
-                ),
+                device_id=device.id,
+                removed_target_ids=removed_target_ids,
+                disabled_target_ids=disabled_target_ids,
+                now_utc=resolved_now,
             )
 
+        excluded_ids = target_exclusion_service.get_effectively_excluded_target_ids_in_tx(
+            session, device.id
+        )
+        snapshot_changed = sync_effective_target_snapshot_in_tx(
+            session,
+            device=device,
+            excluded_target_ids=excluded_ids,
+            now_utc=resolved_now,
+        )
+
         final_rows = enforcement_repository.list_targets_for_device(session, parsed_id)
+        if not config_changed and not snapshot_changed:
+            return DeviceTargetsView(
+                device_id=device.id,
+                target_version=device.target_version,
+                target_hash=device.target_hash,
+                targets=[_to_target_view(r) for r in final_rows],
+                changed=False,
+            )
+
         return DeviceTargetsView(
             device_id=device.id,
             target_version=device.target_version,

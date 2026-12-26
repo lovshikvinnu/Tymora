@@ -300,3 +300,156 @@ class EnforcementPreferences(Base):
     notify_temporary_exclusion: Mapped[bool] = mapped_column(nullable=False, default=True)
     default_extension_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=300)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class TargetTemporaryExclusion(Base):
+    """Per-device, fixed 30-minute temporary exclusion for a configured target (Stage 3.4 PR E).
+
+    target_id intentionally has no foreign key so historical records survive target
+    replacement/removal in enforcement_targets; target_key and target_display_name
+    are immutable identity snapshots captured at request time.
+    """
+
+    __tablename__ = "target_temporary_exclusions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending_activation', 'active', 'pending_restoration', 'ended_early', 'expired', 'cancelled')",
+            name="ck_target_exclusions_status",
+        ),
+        CheckConstraint("duration_seconds = 1800", name="ck_target_exclusions_duration"),
+        CheckConstraint("length(trim(target_key)) BETWEEN 1 AND 255", name="ck_target_exclusions_target_key"),
+        CheckConstraint(
+            "length(trim(target_display_name)) BETWEEN 1 AND 120",
+            name="ck_target_exclusions_target_display_name",
+        ),
+        CheckConstraint("version >= 1", name="ck_target_exclusions_version"),
+        CheckConstraint(
+            "restoration_reason IS NULL OR restoration_reason IN ('early_restore', 'expired')",
+            name="ck_target_exclusions_restoration_reason",
+        ),
+        CheckConstraint(
+            "end_reason IS NULL OR end_reason IN ('early_restore', 'expired', 'target_removed', 'target_disabled')",
+            name="ck_target_exclusions_end_reason",
+        ),
+        CheckConstraint(
+            "(effective_at IS NULL AND expires_at IS NULL) OR "
+            "(effective_at IS NOT NULL AND expires_at IS NOT NULL AND expires_at > effective_at)",
+            name="ck_target_exclusions_effective_pair",
+        ),
+        CheckConstraint(
+            "status != 'pending_activation' OR "
+            "(effective_at IS NULL AND expires_at IS NULL AND restoration_requested_at IS NULL "
+            "AND restoration_reason IS NULL AND ended_at IS NULL AND end_reason IS NULL)",
+            name="ck_target_exclusions_pending_activation_ts",
+        ),
+        CheckConstraint(
+            "status != 'active' OR "
+            "(effective_at IS NOT NULL AND expires_at IS NOT NULL AND restoration_requested_at IS NULL "
+            "AND restoration_reason IS NULL AND ended_at IS NULL AND end_reason IS NULL)",
+            name="ck_target_exclusions_active_ts",
+        ),
+        CheckConstraint(
+            "status != 'pending_restoration' OR "
+            "(effective_at IS NOT NULL AND expires_at IS NOT NULL AND restoration_requested_at IS NOT NULL "
+            "AND restoration_reason IN ('early_restore', 'expired') AND ended_at IS NULL AND end_reason IS NULL)",
+            name="ck_target_exclusions_pending_restoration_ts",
+        ),
+        CheckConstraint(
+            "status NOT IN ('ended_early', 'expired', 'cancelled') OR "
+            "(ended_at IS NOT NULL AND end_reason IS NOT NULL)",
+            name="ck_target_exclusions_terminal_ts",
+        ),
+        CheckConstraint(
+            "status != 'ended_early' OR end_reason = 'early_restore'",
+            name="ck_target_exclusions_ended_early_reason",
+        ),
+        CheckConstraint(
+            "status != 'expired' OR (effective_at IS NOT NULL AND expires_at IS NOT NULL AND end_reason = 'expired')",
+            name="ck_target_exclusions_expired_reason",
+        ),
+        CheckConstraint(
+            "status != 'cancelled' OR end_reason IN ('target_removed', 'target_disabled')",
+            name="ck_target_exclusions_cancelled_reason",
+        ),
+        Index(
+            "uq_target_exclusions_single_non_terminal",
+            "device_id",
+            "target_id",
+            unique=True,
+            sqlite_where=text("status IN ('pending_activation', 'active', 'pending_restoration')"),
+        ),
+        Index("ix_target_exclusions_device_status", "device_id", "status"),
+        Index("ix_target_exclusions_device_target", "device_id", "target_id", "requested_at"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    device_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=False)
+    target_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    target_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    target_display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    duration_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=1800)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    effective_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    restoration_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    restoration_reason: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    end_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class TargetExclusionAudit(Base):
+    """Append-only audit trail for temporary target exclusion lifecycle transitions (Stage 3.4 PR E).
+
+    idempotency_key uses a non-unique index paired with request_hash so post-7-day cache
+    pruning can replay or conflict cleanly instead of triggering permanent unique errors.
+    """
+
+    __tablename__ = "target_exclusion_audits"
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('requested_pending', 'activated', 'restoration_requested', "
+            "'ended_early', 'expired', 'cancelled')",
+            name="ck_target_exclusion_audits_event_type",
+        ),
+        CheckConstraint(
+            "previous_status IS NULL OR previous_status IN "
+            "('pending_activation', 'active', 'pending_restoration', 'ended_early', 'expired', 'cancelled')",
+            name="ck_target_exclusion_audits_prev_status",
+        ),
+        CheckConstraint(
+            "new_status IN ('pending_activation', 'active', 'pending_restoration', 'ended_early', 'expired', 'cancelled')",
+            name="ck_target_exclusion_audits_new_status",
+        ),
+        CheckConstraint("length(trim(actor_reference)) BETWEEN 1 AND 120", name="ck_target_exclusion_audits_actor"),
+        CheckConstraint("length(trim(target_key)) BETWEEN 1 AND 255", name="ck_target_exclusion_audits_target_key"),
+        CheckConstraint(
+            "length(trim(target_display_name)) BETWEEN 1 AND 120",
+            name="ck_target_exclusion_audits_target_display_name",
+        ),
+        CheckConstraint(
+            "(idempotency_key IS NULL AND request_hash IS NULL) OR "
+            "(idempotency_key IS NOT NULL AND length(trim(idempotency_key)) BETWEEN 1 AND 64 "
+            "AND request_hash IS NOT NULL AND length(request_hash) = 64 "
+            "AND request_hash NOT GLOB '*[^0-9a-f]*')",
+            name="ck_target_exclusion_audits_idempotency_pair",
+        ),
+        Index("ix_target_exclusion_audits_exclusion_occurred", "exclusion_id", "occurred_at"),
+        Index("ix_target_exclusion_audits_device_occurred", "device_id", "occurred_at"),
+        Index("ix_target_exclusion_audits_idempotency", "idempotency_key"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    exclusion_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("target_temporary_exclusions.id"), nullable=False)
+    device_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("enforcement_devices.id"), nullable=False)
+    target_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    target_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    target_display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    previous_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    new_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    actor_reference: Mapped[str] = mapped_column(String(120), nullable=False)
+    idempotency_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    request_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    details: Mapped[dict | list | None] = mapped_column(JSON, nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

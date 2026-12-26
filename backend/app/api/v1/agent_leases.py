@@ -45,6 +45,7 @@ def get_agent_state(
 ) -> AgentStateResponse:
     """Strictly read-only reconciliation state for the authenticated active device."""
     response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     return lease_service.get_agent_state(
         session_factory,
         crypto_context=_get_crypto_context(request),

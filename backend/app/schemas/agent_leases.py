@@ -66,10 +66,31 @@ class AgentActiveCommandSummary(BaseModel):
 
 
 class AgentTargetItem(BaseModel):
+    target_id: UUID
     target_key: str
     display_name: str
     enabled: bool
     force_terminate: bool
+    effectively_excluded: bool = False
+
+
+class AgentTargetExclusionState(BaseModel):
+    """Read-only temporary exclusion visibility exposed to the authenticated device."""
+
+    exclusion_id: UUID
+    target_id: UUID
+    target_key: str
+    target_display_name: str
+    status: Literal["pending_activation", "active", "pending_restoration"]
+    duration_seconds: int
+    requested_at: datetime
+    effective_at: datetime | None
+    expires_at: datetime | None
+    restoration_requested_at: datetime | None
+    restoration_reason: Literal["early_restore", "expired"] | None
+    remaining_seconds: int | None
+    effectively_excluded: bool
+    expiry_elapsed: bool
 
 
 class AgentTargetsState(BaseModel):
@@ -77,6 +98,7 @@ class AgentTargetsState(BaseModel):
     target_hash: str
     snapshot_id: UUID | None
     canonical_json: str
+    effective_target_keys: list[str]
     items: list[AgentTargetItem]
 
 
@@ -106,6 +128,7 @@ class AgentStateResponse(BaseModel):
     current_lease: AgentLeaseState | None
     active_command_summary: AgentActiveCommandSummary | None
     targets: AgentTargetsState
+    target_exclusions: list[AgentTargetExclusionState]
     key_revocation_list: SignedKeyRevocationListEnvelope
     entitlement: AgentEntitlementState
     server_time: datetime
