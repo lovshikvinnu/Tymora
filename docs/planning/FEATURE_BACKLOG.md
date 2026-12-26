@@ -107,7 +107,7 @@ All features follow Tymora's permanent documentation rules.
 | --- | --- | --- | --- | --- |
 | `FEAT-005` | Wallet FIFO Spending & Reservation-Aware Credit Expiry | `P0` | `3.1` | `Completed (Merged PR #12 @ ebeda64)` |
 | `FEAT-006` | Debt Accounting, Explicit Extensions & Focus Reward Settlement (Stage 3.2 Subset) | `P1` | `3.2` | `Implemented & Verified (T1–T6 Merged PRs #14–#19 @ be07da5)` |
-| `FEAT-006` | Controlled Entertainment Lifecycle & Leases | `P1` | `3.3` | `Approved (PR #20 merged @ 11798bc; PR A freezes D1–D7 contracts; PR B–H unimplemented and not authorized)` |
+| `FEAT-006` | Controlled Entertainment Lifecycle & Leases | `P1` | `3.3` | `Approved (PR #20 merged @ 11798bc; PR A freezes D1–D7; PRs B–H merged (latest `948e5dd`))` |
 | `FEAT-103` | Windows Desktop App Enforcement Agent | `P1` | `3.4` | `Architecture accepted (ADR-019); implementation separately gated and not authorized` |
 | `FEAT-007` | Dashboard with Wallet, Debt, App Configuration & Timers | `P1` | `3.5` | `Approved (Per-Stage Gate — Unimplemented)` |
 
