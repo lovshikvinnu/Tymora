@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-26  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Architecture Baseline (implementation not authorized)**  
-**Latest Merged `main` Commit:** `948e5dd691fa11202454e819cbc4930105c6e87e4fcaac02557a9554991d9151` (`PR #28` Stage 3.3 T8 integration/release gate; PRs #21–#27 are the preceding merged Stage 3.3 tasks)  
-**Active Implementation Branch:** None. Stage 3.3 PR H (#28) is merged. Stage 3.4 architecture documentation is on `docs/m3-stage-3-4-architecture` and is documentation-only.  
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–H (`PRs #21`–`#28`) are merged into `main`. PR H (#28) is merged as `948e5dd` and is part of `main`. Stage 3.4 architecture planning is authorized and recorded in ADR-019; Stage 3.4 implementation is not authorized. Stage 3.5 (Dashboard) remains separately gated.** No GitHub Actions CI is configured; all reported tests ran locally.
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Implementation (PR A: atomic active-device enrollment cap)**  
+**Latest Merged `main` Commit:** `70bc581e776de63a834997771279cfa0107b54756023de4258e31633cebf808a` (`PR #29` Stage 3.4 architecture baseline).  
+**Active Implementation Branch:** `feat/m3-stage-3-4-device-management` (created from `main` at `70bc581e776de63a834997771279cfa0107b54756023de4258e31633cebf808a`). PR A scope: configurable atomic active-device enrollment cap only. No application code has been committed yet.  
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–H (`PRs #21`–`#28`) are merged into `main`. PR H (#28) is merged as `948e5dd` and is part of `main`. Stage 3.4 architecture is accepted in ADR-019 and PR #29 is merged as `70bc581`. The owner explicitly authorized Stage 3.4 implementation on 2026-12-26. PR A is limited to the atomic enrollment cap. Stage 3.5 (Dashboard) remains separately gated.** No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
@@ -101,5 +101,5 @@
 3. **Next Stages (separately gated; not authorized yet):**
    - **Stage 3.4:** Windows desktop enforcement agent (`FEAT-103`, `ADR-013`)
    - **Stage 3.5:** Web dashboard UI (`FEAT-007`)
-4. **Authorization:** Stage 3.4 architecture planning is authorized and complete. This does **not** authorize Stage 3.4 implementation, Stage 3.5, or any production release tag.
+4. **Authorization:** Stage 3.4 implementation is authorized. Current execution gate is PR A (atomic active-device cap) only. This does **not** authorize Stage 3.5 or a production release tag.
 5. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.
