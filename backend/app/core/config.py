@@ -12,6 +12,7 @@ from sqlalchemy.exc import ArgumentError
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _VALID_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 _ALLOWED_SQLITE_DRIVERS = {"sqlite", "sqlite+pysqlite"}
+DEFAULT_MAX_ACTIVE_ENFORCEMENT_DEVICES = 5
 
 
 def _parse_csv_list(value: str | list[str]) -> list[str]:
@@ -53,6 +54,10 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     sqlite_busy_timeout_ms: int = Field(default=5000, ge=100, le=60000)
     allow_trusted_local_services: bool = False
+    max_active_enforcement_devices: int = Field(
+        default=DEFAULT_MAX_ACTIVE_ENFORCEMENT_DEVICES,
+        ge=1,
+    )
 
     # Stage 3.3 OS-protected key provisioning (D6). No general-purpose bypass flag.
     hmac_master_key_id: str | None = None
@@ -139,6 +144,35 @@ class Settings(BaseSettings):
                 f"TYMORA_LOG_LEVEL must be one of {sorted(_VALID_LOG_LEVELS)}, got {value!r}."
             )
         return normalized
+
+    @field_validator("max_active_enforcement_devices", mode="before")
+    @classmethod
+    def validate_max_active_enforcement_devices(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError(
+                "TYMORA_MAX_ACTIVE_ENFORCEMENT_DEVICES must be a positive integer."
+            )
+        if isinstance(value, int):
+            if value < 1:
+                raise ValueError(
+                    "TYMORA_MAX_ACTIVE_ENFORCEMENT_DEVICES must be a positive integer."
+                )
+            return value
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped.isascii() or not stripped.isdigit():
+                raise ValueError(
+                    "TYMORA_MAX_ACTIVE_ENFORCEMENT_DEVICES must be a positive integer."
+                )
+            parsed = int(stripped)
+            if parsed < 1:
+                raise ValueError(
+                    "TYMORA_MAX_ACTIVE_ENFORCEMENT_DEVICES must be a positive integer."
+                )
+            return parsed
+        raise ValueError(
+            "TYMORA_MAX_ACTIVE_ENFORCEMENT_DEVICES must be a positive integer."
+        )
 
 
 @lru_cache(maxsize=1)

@@ -6,7 +6,7 @@ All functions flush only; transaction boundaries (BEGIN IMMEDIATE) are owned by 
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.models.enforcement import (
@@ -52,6 +52,14 @@ def get_device_by_id(session: Session, device_id: UUID) -> EnforcementDevice | N
     return session.execute(
         select(EnforcementDevice).where(EnforcementDevice.id == device_id)
     ).scalar_one_or_none()
+
+
+def count_active_devices(session: Session) -> int:
+    """Return the number of enforcement devices with status='active'."""
+    stmt = select(func.count(EnforcementDevice.id)).where(
+        EnforcementDevice.status == "active"
+    )
+    return int(session.execute(stmt).scalar_one())
 
 
 def list_devices(session: Session) -> list[EnforcementDevice]:

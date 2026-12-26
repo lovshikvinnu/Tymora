@@ -25,6 +25,7 @@ Copy-Item .env.example .env
    - `TYMORA_HOST=127.0.0.1`
    - `TYMORA_PORT=8000`
    - `TYMORA_DATABASE_URL=sqlite:///./data/tymora.db`
+   - `TYMORA_MAX_ACTIVE_ENFORCEMENT_DEVICES=5` (positive integer; maximum active enrolled enforcement devices per account)
 
 Never commit `.env`, API secrets, or `.db`/`.db-wal`/`.db-shm` files.
 

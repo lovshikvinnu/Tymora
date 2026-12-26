@@ -2,7 +2,7 @@
 
 - **Feature:** FEAT-103
 - **Stage:** Milestone 3 Stage 3.4
-- **Status:** Architecture prepared; **implementation is NOT authorized by this handoff**
+- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. Current authorized slice: PR A — atomic active-device enrollment cap.
 - **Architecture source of truth:** [MILESTONE_3_STAGE_3_4_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_3_4_ARCHITECTURE.md)
 - **Repository:** `lovshikvinnu/Tymora`
 - **Expected baseline:** Current `main` after Stage 3.3 PR #28 merge (`948e5dd691fa11202454e819cbc4930105c6e87e4fcaac02557a9554991d9151`); verify current HEAD before implementation.
@@ -10,17 +10,21 @@
 
 ## 1. Mandatory instruction to Antigravity
 
-Do not write, modify, generate, or delete application code, tests, migrations, installers, workflows, or runtime configuration until the repository owner explicitly authorizes Stage 3.4 implementation after reviewing the architecture. This handoff is a planning artifact only.
+Stage 3.4 implementation is authorized. This handoff does not authorize all work at once: execute only the current PR A slice (configurable active-device enrollment cap) unless a later slice is explicitly opened in the current handoff.
 
-When implementation is authorized:
+Implementation execution rules:
 1. Fetch current `main` and verify its exact HEAD; do not assume it is still the baseline SHA above.
 2. Read the Stage 3.4 architecture end-to-end and all normative predecessors: ADR-010–ADR-018, Stage 3.3 resolution, API addendum, security addendum, database addendum, current handoff, roadmap, and known issues.
 3. Treat Stage 3.3 contracts D1–D7 and all merged implementation behavior as immutable unless a separately reviewed architecture change explicitly supersedes them.
-4. Create a new implementation branch from current `main`; never work on `main` or reuse the docs-only architecture branch.
+4. Use the active implementation branch recorded in CURRENT_HANDOFF.md; never work on `main` or reuse the docs-only architecture branch.
 5. Keep Stage 3.4 separate from Stage 3.5 dashboard implementation.
 6. Work in small, reviewable PRs with exact scope, tests, migration evidence, security review, and release gates. Do not merge with blocking findings or unreviewed head changes.
 
-## 2. Baseline facts to verify
+## 2. Current authorized slice — PR A
+
+Implement only the server-configurable maximum active Windows device count (default 5) and enforce it atomically inside the existing `BEGIN IMMEDIATE` enrollment-token redemption transaction, before token consumption or device creation. Count only `status='active'` devices; revoked historical rows do not count. When the cap is reached, return a clear conflict (`DEVICE_LIMIT_REACHED`) and leave the enrollment token pending/unconsumed. Never auto-revoke or replace another active device. Preserve D7: no enrollment Idempotency-Key, no plaintext secret replay cache, and the HMAC secret is returned only once on initial HTTP 201. Add focused service/API tests, concurrent redemption tests proving the cap cannot be exceeded, and settings validation tests. No migration is expected for this slice unless repository inspection demonstrates a necessary persisted server policy; default/config is environment-backed. Do not implement device rename, heartbeat, preferences, target exclusions, agent runtime, IPC, installer, or dashboard in PR A.
+
+## 3. Baseline facts to verify
 
 - Stage 3.3 PRs #21–#28 are merged (latest merge commit `948e5dd`).
 - PR #28 (T8 integration/release gate) is merged; its reported 502-test result is documented in `docs/testing/TEST_RESULTS.md` Run #26. No GitHub Actions CI is configured.
