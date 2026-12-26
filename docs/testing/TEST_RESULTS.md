@@ -679,3 +679,25 @@
   - `python -m pip check` → `No broken requirements found.` (exit `0`).
   - `git diff --check` → clean (exit `0`).
 - **Limitations:** Only `ACCESS_ALLOWED_ACE_TYPE` (`0x00`) and `ACCESS_DENIED_ACE_TYPE` (`0x01`) are supported; any other ACE type fails closed with `AclProtectionError`. NTFS owner-only ACLs restrict other standard users and do not protect against the same interactive user account, local Administrators, or SYSTEM.
+
+## Run #30 — Milestone 3 Stage 3.4 Implementation Batch 02: Slices H + I (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-dpapi-auth-client-pair-hi` (based on merged `main` commit `decd08df02e3cd9b9b37c9525b7638c239cfba87938c14ca17515bea6e023ba1`, `PR #36`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v tests/test_slice_h_dpapi.py; Pop-Location
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -v backend/tests/test_agent_batch_02_compat.py
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Slice H (`windows_agent/tests/test_slice_h_dpapi.py`): **`6 passed in 0.76s`** (incl. real Win32 DPAPI round-trip, tamper rejection with preserved file, and real Win32 owner-only DACL verification).
+  - Full Windows agent suite (`windows_agent/`, Slices F + G + H + I): **`33 passed in 1.89s`** (exit `0`).
+  - Cross-implementation compatibility (`backend/tests/test_agent_batch_02_compat.py`): **`2 passed, 4 warnings in 3.22s`** (byte-for-byte ADR-018 HMAC canonicalization & signature match + real end-to-end enrollment, heartbeat, wrong-secret `401`, and revoked-device `403` against FastAPI backend).
+  - Full backend regression suite (`backend/tests`): **`577 passed, 1288 warnings in 196.77s`** (exit `0`; up from `575`, `+2` new compat tests; zero backend production files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+- **Dependencies:** Zero third-party runtime dependencies added (`windows_agent/requirements.txt` unchanged).

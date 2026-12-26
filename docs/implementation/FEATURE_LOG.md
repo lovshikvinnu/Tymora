@@ -4,7 +4,17 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
-## Milestone 3 Stage 3.4 — Implementation Batch 01: Slices F + G (2026-12-26, open for review)
+## Milestone 3 Stage 3.4 — Implementation Batch 02: Slices H + I (2026-12-26, open for review)
+
+- **Branch / Baseline:** `feat/m3-stage-3-4-dpapi-auth-client-pair-hi` (from merged `main` at `decd08df02e3cd9b9b37c9525b7638c239cfba87938c14ca17515bea6e023ba1`, `PR #36`).
+- **Slice H (DPAPI Credential Custody):** Added `windows_agent/tymora_agent/security/{dpapi,credential_store}.py` with current-user `CryptProtectData`/`CryptUnprotectData` (`CRYPTPROTECT_UI_FORBIDDEN`, no machine scope, `LocalFree` cleanup, 64 KiB bounds), versioned atomic credential envelope (`device_credential.bin`, magic `TYMORA-CRED\x00`, outer version `1`, inner 49-byte payload `[version(1) | uuidv4(16) | hmac_secret(32)]`), restrictive NTFS owner-only ACL enforcement & Win32 verification, non-secret metadata inspection, explicit owner-authorized deletion, secret-redacted `repr`, and documented Python immutable-`bytes` zeroization limitation.
+- **Slice I (Authenticated Backend Client & Heartbeat):** Added `windows_agent/tymora_agent/network/{errors,hmac_auth,heartbeat,http_client}.py` using pure Python 3.12 stdlib (`http.client` + `ssl.create_default_context()`), HTTPS enforcement for non-loopback hosts, zero redirects, bounded timeout/response size (1 MiB), strict JSON/content-type validation, exact ADR-018 HMAC-SHA256 signing, D7 single-use enrollment redemption (no `Idempotency-Key`, no HMAC, no retries, immediate DPAPI persistence), and privacy-minimal `HeartbeatWorker` (default `recovering`, 60s cadence, bounded exponential backoff, non-overlapping lock, fail-closed `needs_attention` on auth/revocation errors).
+- **Tests:** `windows_agent/` `pytest -v` → **`33 passed in 1.89s`** (incl. real Win32 DPAPI round-trip & tamper rejection); `backend/tests/test_agent_batch_02_compat.py` → **`2 passed in 3.22s`** (byte-for-byte HMAC vector match & end-to-end enrollment/heartbeat/wrong-secret/revocation against real FastAPI backend).
+- **Out of Scope / Deferred:** Ed25519/JCS/KRL verification, `GET /api/v1/agent/state` reconciliation, lease renewal, outbox delivery, process discovery/monitoring, app blocking, Named Pipe IPC, notifications, installer, Task Scheduler, and Stage 3.5 dashboard.
+
+---
+
+## Milestone 3 Stage 3.4 — Implementation Batch 01: Slices F + G (2026-12-26, merged PR #36 at `decd08d`)
 
 - **Branch / Baseline:** `feat/m3-stage-3-4-agent-foundation-pair-fg` (from merged `main` at `b0252d351c07370b4a1301fe1984f762ce7e56f4381fbd247d77a4d284f8986c`, `PR #34`).
 - **Slice F (Bootstrap & Lifecycle):** Created standalone `windows_agent/tymora_agent/` package (zero `backend.app` imports, zero third-party runtime dependencies; dev pin `pytest==9.2.0`), explicit `LifecycleMachine` (`NEW`, `STARTING`, `RUNNING`, `STOPPING`, `STOPPED`, `FAILED`), Win32 `ctypes` current-session named mutex (`Local\TymoraEnforcementAgent`) failing closed on errors, secret-free `AgentConfig` (`%LOCALAPPDATA%\Tymora\agent`), rotating privacy-filtered logging (`logs/agent.log`), and minimal `python -m tymora_agent` entrypoint.
