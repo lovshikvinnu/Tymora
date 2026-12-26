@@ -119,28 +119,16 @@
 
 ---
 
-## 3. Current authorized slice — PR C: Device Heartbeat and Health Reporting
+## 3. Current slice under review — PR D: Backend-Synchronized Enforcement Preferences (`PR #33`, unmerged)
 
-Implement only the backend heartbeat/status reporting foundation for the Stage 3.4 Windows agent, plus owner-facing device health metadata. This is not the Windows agent runtime and not the dashboard.
+PR C (`PR #32`, `bfcd979d8dfb368449a99be573c938995e808e0557800a96b286233fe3b650f9`, Migration `0009_device_heartbeat_health`) is **merged** into `main`.
 
-- Add POST /api/v1/agent/heartbeat using the existing require_authenticated_device dependency and exact Stage 3.3 HMAC-SHA256 canonical request/replay protection. No second authentication scheme and no D1–D7 changes.
-- No Idempotency-Key: each heartbeat uses a unique persisted HMAC nonce. No plaintext credential or replay cache.
-- Strict extra-forbid request: health state healthy | recovering | needs_attention; pending_report_count as strict integer 0–100000; active_target_ids as a bounded list of at most 256 UUIDs. Reject duplicates and malformed values.
-- Validate each active target belongs to this device and is currently enabled/configured. Accept no arbitrary process names, executable paths, or free-form app metadata.
-- Server owns timestamp. Persist heartbeat snapshot atomically under BEGIN IMMEDIATE.
-- Add Migration 0009_device_heartbeat_health after inspecting the actual chain. Do not modify migration 0008. Store separate last_heartbeat_at, reported health state, pending report count, and active target IDs (or a justified normalized representation).
-- Preserve last_seen_at: it already means most recent successful authenticated agent request, not heartbeat-only time.
-- Extend GET /api/v1/devices with last_heartbeat_at, computed is_online/is_stale, health_status, pending_report_count, and active_target_ids. Heartbeat cadence ~60 seconds; offline threshold 120 seconds. No heartbeat or age >120 seconds means derived offline; otherwise expose reported state. Use trusted server UTC.
-- Never expose credentials, ciphertext, key IDs, nonce values, or arbitrary process inventory.
-- Accept heartbeat only for active authenticated devices. Update only health snapshot fields; do not mutate identity, credentials, targets/snapshots, sessions, leases, wallet, debt, commands, or recovery.
-- pending_report_count is informational only; it is not usage proof and must never trigger settlement.
-- Keep heartbeat agent-HMAC-only; owner reads remain behind existing strict browser/CSRF policy. Return no-store responses.
+PR D (`PR #33`, branch `feat/m3-stage-3-4-enforcement-preferences`) is **implemented and open for independent review (not merged)**. No further implementation is authorized while PR #33 remains unmerged.
 
-**Required tests:** exact HMAC body signing; nonce replay and timestamp skew; unknown/revoked/compromised devices; strict schema and bounds; duplicate/unknown/disabled/cross-device targets; atomic rollback; concurrency; server timestamp; owner-list health states and exact 120-second boundary; never-online and stale devices; secret non-disclosure; regression of enrollment, rename, revocation, target snapshots, agent state and D1–D7; Migration 0009 upgrade/downgrade/re-upgrade; full suite, pip check, diff check.
-
-**Out of scope:** enforcement preferences, temporary exclusions, Windows runtime/process monitoring, DPAPI, Named Pipe IPC, installer/updater, React dashboard, simultaneous multi-device sessions, device switching, and any D1–D7 changes.
-
-Open PR titled "feat(m3): add authenticated device heartbeat and health reporting". Report exact head/commit SHA, changed files, tests, migration evidence and limitations. Do not merge.
+- Owner read/update: `GET` and `PUT /api/v1/enforcement-preferences` (strict browser-only, CSRF `X-Tymora-Request` and required `Idempotency-Key` on `PUT`, `BEGIN IMMEDIATE`, `revision` incremented only on effective change, `Cache-Control: no-store`, `Pragma: no-cache`).
+- Agent read: `GET /api/v1/agent/enforcement-preferences` (HMAC via `require_authenticated_device`, read-only, `Cache-Control: no-store`, `Pragma: no-cache`, preserves `last_seen_at`, never updates `last_heartbeat_at`, rejects mutations with `405`/`401`).
+- Migration: online-only `0010_enforcement_preferences` revising `0009_device_heartbeat_health` (Migrations `0007`–`0009` unchanged), seeding singleton default row `id = 1`.
+- **Next stage (separately gated, NOT authorized yet):** PR E (temporary app exclusions).
 
 ## 4. Architectural Boundaries Now Active in Code
 
@@ -160,5 +148,6 @@ Open PR titled "feat(m3): add authenticated device heartbeat and health reportin
 2. **Completed (PR H):** T8 — Integration and release gate merged as PR #28 (`948e5dd`), including four end-to-end cross-component tests and the release/security audit.
 3. **Current stage:** Stage 3.4 Windows desktop enforcement agent (`FEAT-103`, `ADR-013`) is in progress. Stage 3.5 Web dashboard UI (`FEAT-007`) remains separately gated.
 4. **Authorization:** Stage 3.4 implementation is authorized. PR A (#30 @ `e016e4d`), PR B (#31 @ `a7627d1`), and PR C (#32 @ `bfcd979`) are merged. PR D (`GET`/`PUT /api/v1/enforcement-preferences`, `GET /api/v1/agent/enforcement-preferences`, Migration `0010_enforcement_preferences`) is implemented and open for independent review (not merged). PR E (temporary app exclusions), Windows runtime, Stage 3.5, and production release remain separately gated.
-5. **Current PR C contract:** 60-second heartbeat cadence; 120-second online threshold; server-owned timestamps; HMAC + persistent nonce replay protection; privacy-minimal health state, pending report count, and active configured target IDs only. `last_seen_at` retains its existing all-authenticated-request meaning; heartbeat freshness uses a separate timestamp.
-6. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.
+5. **Merged PR C contract (for reference):** 60-second heartbeat cadence; 120-second online threshold; server-owned `last_heartbeat_at`; HMAC + persistent nonce replay protection; privacy-minimal health state, pending report count, and active configured target IDs only (`last_seen_at` retains its all-authenticated-request meaning).
+6. **Current PR D status:** `PR #33` is open for independent review (not merged). No further implementation is authorized while `PR #33` remains unmerged; PR E (temporary app exclusions) stays separately gated.
+7. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.
