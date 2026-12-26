@@ -57,6 +57,7 @@ from app.core.time import coerce_utc, ensure_utc, to_utc_iso, utc_now
 from app.database.session import create_session_factory, immediate_transaction
 from app.models.enforcement import (
     DeviceCredentialAudit,
+    DeviceManagementAudit,
     DeviceRequestNonce,
     EnforcementDevice,
     EnforcementEnrollmentToken,
@@ -148,6 +149,13 @@ class RevokeDeviceResult:
     revoked_at: datetime
     revoke_reason: Literal["decommission", "compromise"]
     replaced_device_id: UUID | None
+    replayed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RenameDeviceResult:
+    device_id: UUID
+    display_name: str
     replayed: bool
 
 
@@ -558,6 +566,103 @@ def revoke_device(
         revoked_at=resolved_now,
         revoke_reason=reason,  # type: ignore[arg-type]
         replaced_device_id=device.replaced_device_id,
+        replayed=False,
+    )
+
+
+def update_device_display_name(
+    engine: Engine,
+    *,
+    device_id: UUID | str,
+    display_name: str,
+    actor_reference: str = "owner",
+    idempotency_key: str,
+    now_utc: datetime | None = None,
+) -> RenameDeviceResult:
+    """Update only a device's cosmetic display_name with an append-only management audit.
+
+    Preserves immutable device_id, status, credential ciphertext/key/version,
+    enrollment history, replacement provenance, target state, and session/lease bindings.
+    """
+    parsed_device_id = _parse_strict_uuid(device_id, field_name="device_id")
+    if not isinstance(display_name, str):
+        raise ValidationError("display_name must be a string.")
+    trimmed_name = display_name.strip()
+    if not (1 <= len(trimmed_name) <= 120):
+        raise ValidationError("display_name must be 1 to 120 characters after trimming.")
+    actor = (
+        actor_reference.strip()
+        if isinstance(actor_reference, str) and actor_reference.strip()
+        else "owner"
+    )
+    if len(actor) > 120:
+        raise ValidationError("actor_reference must not exceed 120 characters.")
+    normalized_key = idempotency_service.validate_idempotency_key(idempotency_key)
+    resolved_now = ensure_utc(now_utc) if now_utc is not None else utc_now()
+
+    request_hash = idempotency_service.compute_request_hash(
+        operation="device_display_name_update",
+        target_resource_id=parsed_device_id,
+        payload={"display_name": trimmed_name},
+    )
+
+    with immediate_transaction(engine) as session:
+        cached = idempotency_service.lookup_cached_response(
+            session,
+            operation="device_display_name_update",
+            idempotency_key=normalized_key,
+            request_hash=request_hash,
+            now_utc=resolved_now,
+        )
+        if cached is not None:
+            data = json.loads(cached.body)
+            return RenameDeviceResult(
+                device_id=UUID(data["device_id"]),
+                display_name=data["display_name"],
+                replayed=True,
+            )
+
+        device = enforcement_repository.get_device_by_id(session, parsed_device_id)
+        if device is None:
+            raise NotFoundError(
+                code="DEVICE_NOT_FOUND",
+                message="Device was not found.",
+            )
+
+        previous_display_name = device.display_name
+        device.display_name = trimmed_name
+        session.flush()
+
+        audit = DeviceManagementAudit(
+            id=new_uuid(),
+            device_id=device.id,
+            action="display_name_changed",
+            previous_display_name=previous_display_name,
+            new_display_name=trimmed_name,
+            actor_reference=actor,
+            idempotency_key=normalized_key,
+            created_at=resolved_now,
+        )
+        enforcement_repository.create_management_audit(session, audit)
+
+        response_payload: dict[str, str] = {
+            "device_id": str(device.id),
+            "display_name": trimmed_name,
+        }
+        idempotency_service.store_cached_response(
+            session,
+            operation="device_display_name_update",
+            idempotency_key=normalized_key,
+            request_hash=request_hash,
+            response_status=200,
+            response_body=json.dumps(response_payload),
+            now_utc=resolved_now,
+        )
+
+    logger.info("Updated display_name for device_id=%s", parsed_device_id)
+    return RenameDeviceResult(
+        device_id=parsed_device_id,
+        display_name=trimmed_name,
         replayed=False,
     )
 

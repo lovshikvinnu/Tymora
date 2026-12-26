@@ -316,7 +316,7 @@ def test_0007_downgrade_removes_only_stage33_schema(tmp_path: Path, monkeypatch)
 def test_0007_downgrade_refuses_to_destroy_stage33_records(tmp_path: Path, monkeypatch) -> None:
     cfg, url = _cfg(tmp_path / "downgrade_refusal.db")
     monkeypatch.setenv("TYMORA_DATABASE_URL", url)
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, REV_0007)
     engine = build_engine(url)
     with engine.begin() as conn:
         conn.execute(

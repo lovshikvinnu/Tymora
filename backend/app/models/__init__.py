@@ -2,7 +2,7 @@
 
 from app.models.base import Base
 from app.models.enforcement import (
-    DeviceCredentialAudit, DeviceRequestNonce, EnforcementDevice,
+    DeviceCredentialAudit, DeviceManagementAudit, DeviceRequestNonce, EnforcementDevice,
     EnforcementEnrollmentToken, EnforcementTarget, EnforcementTargetSnapshot,
     LeaseRecoveryAudit, SessionCommand, SessionCommandEvent,
 )
@@ -40,6 +40,7 @@ __all__ = [
     "CreditLotReservation",
     "DebtLot",
     "DeviceCredentialAudit",
+    "DeviceManagementAudit",
     "DeviceRequestNonce",
     "EnforcementDevice",
     "EnforcementEnrollmentToken",

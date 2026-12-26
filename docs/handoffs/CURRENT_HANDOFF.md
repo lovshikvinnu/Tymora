@@ -1,9 +1,9 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-26  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Implementation (PR B: owner-managed device friendly names and audit)**  
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Implementation (PR B implemented, open for review: owner-managed device friendly names and audit)**  
 **Latest Merged `main` Commit:** `e016e4d3362abf1f42b8c2f56560e8f667fba6232fbf0c20cb50555e033f5f7c` (`PR #30` atomic active-device enrollment cap).  
-**Active Implementation Branch:** `feat/m3-stage-3-4-device-friendly-name` (created from `main` at `e016e4d3362abf1f42b8c2f56560e8f667fba6232fbf0c20cb50555e033f5f7c`). Current authorized slice: PR B — owner-managed device friendly-name changes with a dedicated append-only audit record.  
+**Active Implementation Branch:** `feat/m3-stage-3-4-device-friendly-name` (created from `main` at `e016e4d3362abf1f42b8c2f56560e8f667fba6232fbf0c20cb50555e033f5f7c`). Current slice: PR B — `PATCH /api/v1/devices/{device_id}/display-name`, dedicated append-only `DeviceManagementAudit` (`device_management_audits`), and Migration `0008_device_management_audits`.  
 **Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–H (`PRs #21`–`#28`) are merged into `main`. PR H (#28) is merged as `948e5dd` and is part of `main`. Stage 3.4 architecture is accepted in ADR-019 and PR #29 is merged as `70bc581`. The owner explicitly authorized Stage 3.4 implementation on 2026-12-26. PR A (PR #30) is merged as `e016e4d`; PR B is limited to owner-managed device friendly-name changes and a dedicated audit record. Stage 3.5 (Dashboard) remains separately gated.** No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
@@ -27,7 +27,18 @@
 
 ---
 
-## 2. PR H T8 Integration & Release Gate Snapshot (`2026-12-26`, Local)
+## 2. Stage 3.4 PR B Verification Snapshot (`2026-12-26`, Local)
+
+- **Endpoint & contract:** `PATCH /api/v1/devices/{device_id}/display-name` (strict owner/browser + CSRF, required `Idempotency-Key`, trimmed 1–120 char `display_name`, `extra="forbid"`, returns `{device_id, display_name, replayed}`). Updates only `display_name` atomically under `BEGIN IMMEDIATE` without modifying `device_id`, `status`, credential material/version, enrollment/replacement provenance, targets, or session/lease bindings.
+- **Audit & migration:** Separate append-only `DeviceManagementAudit` (`device_management_audits`) table recording `action='display_name_changed'`, `previous_display_name`, `new_display_name`, `actor_reference`, `idempotency_key` (unique), and `created_at`. Added online-only Migration `0008_device_management_audits` (revises `0007_stage_3_3_agent_commands_and_recovery`, which is unchanged); refuses offline mode and refuses downgrade when audit rows exist.
+- **Tests (Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`; no GitHub Actions CI configured):**
+  - Focused `pytest tests/test_migration_0007.py tests/test_migration_0008.py tests/test_device_friendly_name.py -v` → **`23 passed, 55 warnings in 20.44s`** (exit `0`).
+  - `pytest tests/test_migration_0006.py -v` → **`19 passed, 48 warnings in 7.37s`** (exit `0`).
+  - Full backend `pytest -q` → **`542 passed, 802 warnings in 288.60s`** (exit `0`; up from `531`, `+11` new tests).
+  - Temporary-DB Alembic lifecycle `upgrade head -> check -> downgrade -1 -> upgrade head -> check` exited `0` (`No new upgrade operations detected.`, `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000`, `fk_check=[]`, `table_count=31` incl. `alembic_version`, `rev=0008_device_management_audits`, `ALEMBIC_LIFECYCLE_OK`).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+
+### Previous PR H T8 Integration & Release Gate Snapshot (`2026-12-26`, Local)
 
 - **Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, SQLite `3.53.1` (`WAL`, `foreign_keys=1`, `busy_timeout=5000`). **No GitHub Actions CI is configured.**
 - **Integration suite:** `tests/test_stage_3_3_integration.py` passed **`4 passed, 0 failed`** (`3.19s`, `exit 0`).
@@ -101,5 +112,5 @@
 3. **Next Stages (separately gated; not authorized yet):**
    - **Stage 3.4:** Windows desktop enforcement agent (`FEAT-103`, `ADR-013`)
    - **Stage 3.5:** Web dashboard UI (`FEAT-007`)
-4. **Authorization:** Stage 3.4 implementation is authorized. Current execution gate is PR B (owner-managed device friendly-name changes and dedicated audit) only. This does **not** authorize heartbeat/health reporting, enforcement preferences, temporary exclusions, Windows agent runtime, Stage 3.5, or a production release tag.
+4. **Authorization:** Stage 3.4 implementation is authorized. PR A (PR #30) is merged as `e016e4d`. PR B (owner-managed device friendly-name changes, `device_management_audits`, and Migration `0008_device_management_audits`) is implemented and open for independent review (not merged). This does **not** authorize heartbeat/health reporting, enforcement preferences, temporary exclusions, Windows agent runtime, Stage 3.5, or a production release tag.
 5. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.

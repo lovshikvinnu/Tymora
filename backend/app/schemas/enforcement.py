@@ -98,3 +98,29 @@ class DeviceRevokeResponse(BaseModel):
     revoke_reason: Literal["decommission", "compromise"]
     replaced_device_id: UUID | None
     replayed: bool = False
+
+
+class DeviceDisplayNameUpdateRequest(BaseModel):
+    """Request body for PATCH /api/v1/devices/{device_id}/display-name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str
+
+    @field_validator("display_name")
+    @classmethod
+    def validate_display_name(cls, value: str) -> str:
+        trimmed = value.strip()
+        if not (1 <= len(trimmed) <= 120):
+            raise ValueError("display_name must be 1 to 120 characters after trimming.")
+        return trimmed
+
+
+class DeviceDisplayNameUpdateResponse(BaseModel):
+    """Response body for PATCH /api/v1/devices/{device_id}/display-name."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    device_id: UUID
+    display_name: str
+    replayed: bool = False

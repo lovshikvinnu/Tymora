@@ -2,7 +2,7 @@
 
 - **Feature:** FEAT-103
 - **Stage:** Milestone 3 Stage 3.4
-- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. PR A (atomic active-device enrollment cap) merged in PR #30. Current authorized slice: PR B — owner-managed device friendly-name changes with a dedicated audit record.
+- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. PR A (atomic active-device enrollment cap) merged in PR #30 (`e016e4d`). PR B (`PATCH /api/v1/devices/{device_id}/display-name`, dedicated append-only `DeviceManagementAudit` / `device_management_audits`, and Migration `0008_device_management_audits`) implemented and open for independent review (not merged; `542` local backend tests passed).
 - **Architecture source of truth:** [MILESTONE_3_STAGE_3_4_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_3_4_ARCHITECTURE.md)
 - **Repository:** `lovshikvinnu/Tymora`
 - **Expected baseline:** Current `main` after Stage 3.3 PR #28 merge (`948e5dd691fa11202454e819cbc4930105c6e87e4fcaac02557a9554991d9151`); verify current HEAD before implementation.
