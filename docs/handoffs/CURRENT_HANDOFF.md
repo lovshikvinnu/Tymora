@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-26  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Implementation (PR A, PR B, PR C, and PR D merged; PR E implemented and open for review: auditable temporary app exclusions)**
-**Latest Merged `main` Commit:** `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b` (`PR #33` backend-synchronized enforcement preferences).
-**Active Implementation Branch:** `feat/m3-stage-3-4-temporary-app-exclusions` (created from `main` at `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`). Current slice: PR E — `GET`/`POST /api/v1/devices/{device_id}/target-exclusions`, `POST /api/v1/devices/{device_id}/target-exclusions/{exclusion_id}/restore`, read-only exclusion exposure in `GET /api/v1/agent/state`, safe-boundary snapshot integration, `TargetTemporaryExclusion`/`TargetExclusionAudit`, and online-only Migration `0011_temporary_target_exclusions` (open for independent review, not merged).
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–H (`PRs #21`–`#28`) are merged into `main`. PR H (#28) is merged as `948e5dd` and is part of `main`. Stage 3.4 architecture is accepted in ADR-019 and PR #29 is merged as `70bc581`. The owner explicitly authorized Stage 3.4 implementation on 2026-12-26. PR A (PR #30) is merged as `e016e4d`; PR B (PR #31) is merged as `a7627d1`; PR C (PR #32) is merged as `bfcd979`; PR D (PR #33) is merged as `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`. PR E is implemented and open for independent review (not merged). Windows runtime, Stage 3.5 (Dashboard), and all subsequent slices remain separately gated.** No GitHub Actions CI is configured; all reported tests ran locally.
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Implementation (Backend PR A–E merged; Implementation Batch 01 — Slices F + G implemented and open for review)**
+**Latest Merged `main` Commit:** `b0252d351c07370b4a1301fe1984f762ce7e56f4381fbd247d77a4d284f8986c` (`PR #34` auditable temporary app exclusions).
+**Active Implementation Branch:** `feat/m3-stage-3-4-agent-foundation-pair-fg` (created from `main` at `b0252d351c07370b4a1301fe1984f762ce7e56f4381fbd247d77a4d284f8986c`). Current batch: **Batch 01 (Slices F + G)** — standalone `windows_agent/` bootstrap, lifecycle, Win32 single-instance mutex, rotating privacy-filtered logging, independent stdlib `sqlite3` WAL persistence, `PRAGMA user_version` migrations, integrity checks, append-only recovery journal, immutable-payload outbox, NTFS owner-only ACLs, and proposed `ADR-020` (open for independent review, not merged).
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), **Stage 3.3 PR A–H (`PRs #21`–`#28`, merge `948e5dd`)**, Stage 3.4 architecture (`PR #29`, `70bc581`), and **Stage 3.4 backend PR A–E (`PRs #30`–`#34`, latest merge `b0252d351c07370b4a1301fe1984f762ce7e56f4381fbd247d77a4d284f8986c`) are merged into `main`. PR #35 is a separate docs-only reconciliation PR (not modified or merged here). Batch 01 (Slices F + G) is implemented and open for independent review (not merged). DPAPI, backend HTTP client, HMAC signing, Ed25519 verification, process monitoring, enforcement, Named Pipe IPC, notifications, installer, Task Scheduler, and Stage 3.5 (Dashboard) remain separately gated.** No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
@@ -27,7 +27,14 @@
 
 ---
 
-## 2. Stage 3.4 PR E Verification Snapshot (`2026-12-26`, Local)
+## 2. Stage 3.4 Implementation Batch 01 — Slices F + G Snapshot (`2026-12-26`, Local)
+
+- **Slice F (Bootstrap & Lifecycle):** Standalone `windows_agent/tymora_agent/` package (zero imports from `backend.app`, zero third-party runtime dependencies; dev pin `pytest==9.2.0`), explicit `LifecycleMachine` (`NEW -> STARTING -> RUNNING -> STOPPING -> STOPPED | FAILED`), Win32 `ctypes` current-session named mutex (`Local\TymoraEnforcementAgent`) failing closed on errors, secret-free `AgentConfig` (`%LOCALAPPDATA%\Tymora\agent`), rotating bounded privacy-filtered logging (`logs/agent.log`), and minimal `python -m tymora_agent` entrypoint.
+- **Slice G (Local Persistence & Recovery Foundation):** Independent stdlib `sqlite3` WAL store (`agent.db`, proposed `ADR-020`, `foreign_keys = ON`, `busy_timeout = 5000`, `synchronous = FULL`, explicit `BEGIN IMMEDIATE`), `PRAGMA user_version` atomic migrations (version `1`, rejects future versions), `integrity_check`/`foreign_key_check`, corrupt-file preservation, `agent_metadata` (secret-key CHECK), append-only `recovery_journal` (DB triggers), immutable-payload `report_outbox` (`lease_id` PK, unique `idempotency_key`, DB immutability & no-delete triggers, zero wallet/debt tables), and NTFS current-user-only ACLs via `icacls`.
+- **Windows Agent Tests:** `windows_agent/` `pytest -v` -> **`16 passed in 1.00s`** (incl. real Win32 named mutex, real `python -m tymora_agent --once` subprocess exit, and real NTFS owner-only ACL verification).
+- **Backend changes:** Zero changes to backend APIs, migrations, financial services, or Stage 3.3 contracts.
+
+### Completed PR E Verification Snapshot (`2026-12-26`, Local — merged at `b0252d3`)
 
 - **Endpoints & contracts:**
   - Owner read: `GET /api/v1/devices/{device_id}/target-exclusions` (strict browser-only, `Cache-Control: no-store`, `Pragma: no-cache`, strictly read-only — never mutates DB state).

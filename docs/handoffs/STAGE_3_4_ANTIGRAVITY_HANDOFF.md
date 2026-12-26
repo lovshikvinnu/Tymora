@@ -2,15 +2,15 @@
 
 - **Feature:** FEAT-103
 - **Stage:** Milestone 3 Stage 3.4
-- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. PR A (#30 @ `e016e4d`), PR B (#31 @ `a7627d1`, Migration `0008`), PR C (#32 @ `bfcd979`, Migration `0009`), and PR D (#33 @ `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`, Migration `0010_enforcement_preferences`) are merged. PR E (temporary app exclusions, Migration `0011_temporary_target_exclusions`) is implemented and open for independent review (not merged; `575` local backend tests passed). Windows runtime and Stage 3.5 remain separately gated.
+- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. Backend PR A (#30 @ `e016e4d`), PR B (#31 @ `a7627d1`, Migration `0008`), PR C (#32 @ `bfcd979`, Migration `0009`), PR D (#33 @ `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`, Migration `0010_enforcement_preferences`), and PR E (#34 @ `b0252d351c07370b4a1301fe1984f762ce7e56f4381fbd247d77a4d284f8986c`, Migration `0011_temporary_target_exclusions`) are merged. **Implementation Batch 01 (Slices F + G — standalone Windows agent bootstrap/lifecycle and local SQLite WAL persistence/recovery foundation)** is implemented on `feat/m3-stage-3-4-agent-foundation-pair-fg` and open for independent review (not merged). Subsequent Windows agent slices and Stage 3.5 remain separately gated.
 - **Architecture source of truth:** [MILESTONE_3_STAGE_3_4_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_3_4_ARCHITECTURE.md)
 - **Repository:** `lovshikvinnu/Tymora`
-- **Expected baseline:** `main` after PR #33 merge (`53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`); verify current HEAD before implementation.
+- **Expected baseline:** `main` after PR #34 merge (`b0252d351c07370b4a1301fe1984f762ce7e56f4381fbd247d77a4d284f8986c`); verify current HEAD before implementation.
 - **PR #28:** Merged as `948e5dd`; its T8 tests and audit work are part of the Stage 3.3 baseline.
 
 ## 1. Mandatory instruction to Antigravity
 
-PR E (temporary app exclusions) is currently implemented and **open for independent review (not merged)**. **No further implementation is authorized while PR E remains unmerged.** Windows runtime, Stage 3.5 dashboard, and any later slice remain separately gated until explicitly authorized after PR E is reviewed and merged.
+Implementation Batch 01 (**Slices F + G**: standalone `windows_agent/` bootstrap/lifecycle and local SQLite WAL persistence/recovery foundation) is currently implemented and **open for independent review (not merged)**. **No further implementation is authorized while Batch 01 remains unmerged.** Later Windows agent slices (DPAPI, backend HTTP/HMAC client, Ed25519 verification, process monitoring, enforcement, Named Pipe IPC, installer/Task Scheduler), Stage 3.5 dashboard, and any subsequent work remain separately gated.
 
 Implementation execution rules (for future authorized slices only):
 1. Fetch current `main` and verify its exact HEAD; do not assume it is still the baseline SHA above.

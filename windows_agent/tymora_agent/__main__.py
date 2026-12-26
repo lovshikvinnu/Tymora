@@ -9,7 +9,9 @@ import threading
 
 from tymora_agent.application import TymoraAgentApp
 from tymora_agent.config import AgentConfig
+from tymora_agent.platform.windows_acl import protect_directory_current_user
 from tymora_agent.platform.windows_instance import AlreadyRunningError
+from tymora_agent.storage import AgentDatabase
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -52,7 +54,19 @@ def main(argv: list[str] | None = None) -> int:
         if sig is not None:
             signal.signal(sig, _signal_handler)
 
-    app = TymoraAgentApp(config)
+    database = AgentDatabase(config.db_path)
+
+    def _on_start(cfg: AgentConfig, logger) -> None:
+        if sys.platform == "win32":
+            protect_directory_current_user(cfg.log_dir)
+        version = database.initialize()
+        logger.info("event=local_db_initialized schema_version=%d", version)
+
+    def _on_stop(logger) -> None:
+        database.close()
+        logger.info("event=local_db_closed")
+
+    app = TymoraAgentApp(config, on_start=_on_start, on_stop=_on_stop)
     if args.once:
         stop_event.set()
 

@@ -1,0 +1,299 @@
+"""Tests for Slice G: independent SQLite WAL store, migrations, integrity, outbox, and Windows ACLs."""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sqlite3
+import sys
+from threading import Barrier
+from uuid import uuid4
+
+import pytest
+
+from tymora_agent.platform.windows_acl import (
+    get_current_user_sid,
+    protect_directory_current_user,
+    verify_owner_only_acl,
+)
+from tymora_agent.storage import (
+    CURRENT_SCHEMA_VERSION,
+    SQLITE_BUSY_TIMEOUT_MS,
+    AgentDatabase,
+    CorruptDatabaseError,
+    DuplicateLeaseReportError,
+    ImmutableOutboxError,
+    UnsupportedSchemaVersionError,
+    get_schema_version,
+)
+from tymora_agent.storage import repository
+
+
+def test_db_init_pragmas_schema_version_and_no_wallet_or_debt_tables(tmp_path: Path) -> None:
+    db_path = tmp_path / "agent" / "agent.db"
+    with AgentDatabase(db_path, enforce_windows_acl=False) as db:
+        conn = db.get_connection()
+        assert str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
+        assert int(conn.execute("PRAGMA foreign_keys").fetchone()[0]) == 1
+        assert int(conn.execute("PRAGMA busy_timeout").fetchone()[0]) == SQLITE_BUSY_TIMEOUT_MS
+        assert int(conn.execute("PRAGMA synchronous").fetchone()[0]) == 2  # FULL
+        assert get_schema_version(conn) == CURRENT_SCHEMA_VERSION
+
+        tables = {
+            str(row[0])
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+        assert {"agent_metadata", "recovery_journal", "report_outbox"}.issubset(tables)
+        # Wallet and debt tables belong exclusively to the backend.
+        for forbidden in (
+            "wallet_transactions",
+            "credit_lots",
+            "wallet_allocations",
+            "debt_lots",
+            "extension_authorizations",
+        ):
+            assert forbidden not in tables
+
+    # Re-opening is idempotent and preserves schema version.
+    with AgentDatabase(db_path, enforce_windows_acl=False) as db2:
+        assert get_schema_version(db2.get_connection()) == CURRENT_SCHEMA_VERSION
+
+
+def test_unsupported_future_schema_version_rejected_without_modification(tmp_path: Path) -> None:
+    db_path = tmp_path / "future" / "agent.db"
+    with AgentDatabase(db_path, enforce_windows_acl=False) as db:
+        with db.immediate_transaction() as conn:
+            repository.set_metadata(conn, key="agent_id", value="keep-me")
+        db.get_connection().execute(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION + 5}")
+
+    with pytest.raises(UnsupportedSchemaVersionError):
+        AgentDatabase(db_path, enforce_windows_acl=False).initialize()
+
+    # Original metadata and future version remain completely untouched.
+    raw = sqlite3.connect(str(db_path))
+    try:
+        assert int(raw.execute("PRAGMA user_version").fetchone()[0]) == CURRENT_SCHEMA_VERSION + 5
+        assert raw.execute("SELECT value FROM agent_metadata WHERE key = 'agent_id'").fetchone()[0] == "keep-me"
+    finally:
+        raw.close()
+
+
+def test_transaction_commit_rollback_and_metadata_secret_guard(tmp_path: Path) -> None:
+    db_path = tmp_path / "tx" / "agent.db"
+    with AgentDatabase(db_path, enforce_windows_acl=False) as db:
+        with db.immediate_transaction() as conn:
+            repository.set_metadata(conn, key="last_sync_status", value="clean")
+        assert repository.get_metadata(db.get_connection(), "last_sync_status") == "clean"
+
+        # Rollback preserves prior state.
+        with pytest.raises(RuntimeError, match="abort"):
+            with db.immediate_transaction() as conn:
+                repository.set_metadata(conn, key="last_sync_status", value="dirty")
+                raise RuntimeError("abort")
+        assert repository.get_metadata(db.get_connection(), "last_sync_status") == "clean"
+
+        # Secret/credential keys forbidden by CHECK constraint.
+        for bad_key in ("hmac_secret", "device_credential", "enrollment_token", "private_key"):
+            with pytest.raises(sqlite3.IntegrityError):
+                with db.immediate_transaction() as conn:
+                    repository.set_metadata(conn, key=bad_key, value="never-store-this")
+
+
+def test_concurrent_write_serialization_across_connections(tmp_path: Path) -> None:
+    db_path = tmp_path / "conc" / "agent.db"
+    db = AgentDatabase(db_path, enforce_windows_acl=False)
+    db.initialize()
+    db.close()
+
+    barrier = Barrier(4)
+
+    def _worker(idx: int) -> str:
+        conn = db.connect()
+        try:
+            barrier.wait()
+            with db.immediate_transaction(connection=conn):
+                repository.append_journal_entry(
+                    conn,
+                    event_type="concurrent_probe",
+                    state="pending",
+                    reference_id=f"ref-{idx}",
+                )
+            return f"ok-{idx}"
+        finally:
+            conn.close()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(_worker, range(4)))
+    assert sorted(results) == [f"ok-{i}" for i in range(4)]
+
+    with AgentDatabase(db_path, enforce_windows_acl=False) as verify_db:
+        entries = repository.list_journal_entries(verify_db.get_connection())
+        assert len(entries) == 4
+
+
+def test_recovery_journal_append_only_immutability(tmp_path: Path) -> None:
+    db_path = tmp_path / "journal" / "agent.db"
+    with AgentDatabase(db_path, enforce_windows_acl=False) as db:
+        with db.immediate_transaction() as conn:
+            row_id = repository.append_journal_entry(
+                conn,
+                event_type="startup_reconciliation",
+                state="pending",
+                reference_id="lease-abc",
+                details_json='{"step":"init"}',
+            )
+        assert row_id >= 1
+        with pytest.raises(sqlite3.DatabaseError, match="append-only; UPDATE is prohibited"):
+            with db.immediate_transaction() as conn:
+                conn.execute("UPDATE recovery_journal SET state = 'resolved' WHERE id = ?", (row_id,))
+        with pytest.raises(sqlite3.DatabaseError, match="append-only; DELETE is prohibited"):
+            with db.immediate_transaction() as conn:
+                conn.execute("DELETE FROM recovery_journal WHERE id = ?", (row_id,))
+
+
+def test_outbox_uniqueness_immutability_retry_and_acknowledgement(tmp_path: Path) -> None:
+    db_path = tmp_path / "outbox" / "agent.db"
+    lease_1 = str(uuid4())
+    lease_2 = str(uuid4())
+    idem_1 = str(uuid4())
+    payload = '{"reported_active_seconds":30,"sequence_number":1}'
+
+    with AgentDatabase(db_path, enforce_windows_acl=False) as db:
+        with db.immediate_transaction() as conn:
+            rec = repository.enqueue_outbox_report(
+                conn,
+                lease_id=lease_1,
+                idempotency_key=idem_1,
+                request_body=payload,
+                created_at="2026-12-26T10:00:00Z",
+            )
+        assert rec.status == "pending"
+        assert rec.request_body == payload
+        assert rec.retry_count == 0
+        assert rec.acknowledged_at is None
+
+        # Duplicate lease_id rejected.
+        with pytest.raises(DuplicateLeaseReportError):
+            with db.immediate_transaction() as conn:
+                repository.enqueue_outbox_report(
+                    conn,
+                    lease_id=lease_1,
+                    idempotency_key=str(uuid4()),
+                    request_body=payload,
+                )
+
+        # Duplicate idempotency_key rejected.
+        with pytest.raises(DuplicateLeaseReportError):
+            with db.immediate_transaction() as conn:
+                repository.enqueue_outbox_report(
+                    conn,
+                    lease_id=lease_2,
+                    idempotency_key=idem_1,
+                    request_body=payload,
+                )
+
+        # SQLite triggers block mutating lease_id, idempotency_key, request_body, created_at, or DELETE.
+        for bad_sql, params in (
+            ("UPDATE report_outbox SET request_body = '{}' WHERE lease_id = ?", (lease_1,)),
+            ("UPDATE report_outbox SET idempotency_key = 'other' WHERE lease_id = ?", (lease_1,)),
+            ("UPDATE report_outbox SET created_at = '2020-01-01T00:00:00Z' WHERE lease_id = ?", (lease_1,)),
+            ("DELETE FROM report_outbox WHERE lease_id = ?", (lease_1,)),
+        ):
+            with pytest.raises(sqlite3.DatabaseError):
+                with db.immediate_transaction() as conn:
+                    conn.execute(bad_sql, params)
+
+        # Retry metadata updates cleanly without changing payload/idempotency identity.
+        with db.immediate_transaction() as conn:
+            retried = repository.record_outbox_retry(
+                conn,
+                lease_id=lease_1,
+                last_error_code="NETWORK_TIMEOUT",
+                last_attempt_at="2026-12-26T10:00:05Z",
+                next_retry_at="2026-12-26T10:00:10Z",
+            )
+        assert retried.retry_count == 1
+        assert retried.request_body == payload
+        assert retried.idempotency_key == idem_1
+        assert retried.last_error_code == "NETWORK_TIMEOUT"
+
+        # Acknowledge is idempotent and preserves original payload.
+        with db.immediate_transaction() as conn:
+            ack1 = repository.mark_outbox_acknowledged(
+                conn,
+                lease_id=lease_1,
+                acknowledged_at="2026-12-26T10:00:12Z",
+            )
+            ack2 = repository.mark_outbox_acknowledged(
+                conn,
+                lease_id=lease_1,
+                acknowledged_at="2026-12-26T10:05:00Z",
+            )
+        assert ack1.status == "acknowledged"
+        assert ack1.acknowledged_at == "2026-12-26T10:00:12Z"
+        assert ack2.acknowledged_at == ack1.acknowledged_at
+        assert ack1.request_body == payload
+        assert repository.list_pending_outbox_reports(db.get_connection()) == []
+
+        # Cannot record retry or needs_attention after acknowledgement.
+        with pytest.raises(ImmutableOutboxError):
+            with db.immediate_transaction() as conn:
+                repository.record_outbox_retry(conn, lease_id=lease_1, last_error_code="LATE")
+        with pytest.raises(ImmutableOutboxError):
+            with db.immediate_transaction() as conn:
+                repository.mark_outbox_needs_attention(conn, lease_id=lease_1, last_error_code="LATE")
+
+        # CHECK constraint rejects status='acknowledged' with NULL acknowledged_at.
+        with pytest.raises(sqlite3.IntegrityError):
+            with db.immediate_transaction() as conn:
+                conn.execute(
+                    "INSERT INTO report_outbox (lease_id, idempotency_key, request_body, created_at, status) "
+                    "VALUES (?, ?, '{}', '2026-12-26T10:00:00Z', 'acknowledged')",
+                    (str(uuid4()), str(uuid4())),
+                )
+
+
+def test_corrupt_database_preserved_untouched_and_fails_closed(tmp_path: Path) -> None:
+    # Case 1: garbage bytes / invalid header
+    corrupt_path = tmp_path / "corrupt" / "agent.db"
+    corrupt_path.parent.mkdir(parents=True, exist_ok=True)
+    garbage = b"NOT_A_VALID_SQLITE_DATABASE_CONTENT_12345"
+    corrupt_path.write_bytes(garbage)
+
+    with pytest.raises(CorruptDatabaseError):
+        AgentDatabase(corrupt_path, enforce_windows_acl=False).initialize()
+    assert corrupt_path.read_bytes() == garbage  # preserved byte-for-byte!
+
+    # Case 2: empty file
+    empty_path = tmp_path / "empty" / "agent.db"
+    empty_path.parent.mkdir(parents=True, exist_ok=True)
+    empty_path.write_bytes(b"")
+    with pytest.raises(CorruptDatabaseError):
+        AgentDatabase(empty_path, enforce_windows_acl=False).initialize()
+    assert empty_path.exists() and empty_path.stat().st_size == 0
+
+    # Case 3: truncated header
+    trunc_path = tmp_path / "trunc" / "agent.db"
+    trunc_path.parent.mkdir(parents=True, exist_ok=True)
+    trunc_path.write_bytes(b"SQLite")
+    with pytest.raises(CorruptDatabaseError):
+        AgentDatabase(trunc_path, enforce_windows_acl=False).initialize()
+    assert trunc_path.read_bytes() == b"SQLite"
+
+
+@pytest.mark.windows
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-native NTFS ACL test")
+def test_windows_restrictive_owner_only_acl_applied_and_verified(tmp_path: Path) -> None:
+    agent_dir = tmp_path / "protected_agent"
+    db_path = agent_dir / "agent.db"
+    sid = get_current_user_sid()
+
+    with AgentDatabase(db_path, enforce_windows_acl=True) as db:
+        assert db.owner_sid == sid
+        verify_owner_only_acl(agent_dir, expected_sid=sid)
+        verify_owner_only_acl(db_path, expected_sid=sid)
+
+    # Log dir can be protected identically.
+    log_dir = agent_dir / "logs"
+    protect_directory_current_user(log_dir, sid=sid)
+    verify_owner_only_acl(log_dir, expected_sid=sid)
