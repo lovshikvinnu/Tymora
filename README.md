@@ -8,7 +8,7 @@ Tymora is a personal time-intelligence and productivity reward system. Users ear
 
 ## Current Status
 
-**Phase:** Tymora `v0.1` — **Milestones 1–2 (`PR #9`), Milestone 3 Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 `T1`–`T6` (`PRs #14`–`#19` @ `be07da5`), Stage 3.3 Architecture Baseline (`PR #20` @ `11798bc`), and Stage 3.3 PR A–G (`PRs #21`–`#27`, latest `f91ec9f`) Merged**; Stage 3.3 **PR H (T8 — Integration & Release Gate)** implemented pending review/merge (`502` local backend tests; **no GitHub Actions CI configured**); **Stage 3.4 and Stage 3.5 remain unimplemented and gated per stage**
+**Phase:** Tymora `v0.1` — **Milestones 1–2 (`PR #9`), Milestone 3 Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 `T1`–`T6` (`PRs #14`–`#19` @ `be07da5`), Stage 3.3 Architecture Baseline (`PR #20` @ `11798bc`), and Stage 3.3 PR A–H (`PRs #21`–`#28`, merge `948e5dd`) Merged**; Stage 3.3 **PR H (#28, T8 — Integration & Release Gate)** merged (`502` local backend tests; **no GitHub Actions CI configured**); **Stage 3.4 and Stage 3.5 remain unimplemented and gated per stage**
 
 - Approved architecture decisions: [docs/adr/README.md](docs/adr/README.md) (`ADR-001`–`ADR-004`, `ADR-006`, `ADR-008`–`ADR-018` accepted; `ADR-005` and `ADR-007` superseded by `ADR-011`/`ADR-012`)
 - Implementation status & active handoff:
