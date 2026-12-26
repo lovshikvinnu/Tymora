@@ -43,7 +43,11 @@ from tymora_agent.security.ed25519_verify import (
     verify_key_revocation_list_envelope,
     verify_signed_lease_contract,
 )
-from tymora_agent.security.jcs import JCSSerializationError, canonicalize_jcs
+from tymora_agent.security.jcs import (
+    JCSSerializationError,
+    canonicalize_jcs,
+    loads_json_strict,
+)
 from tymora_agent.storage.database import AgentDatabase
 from tymora_agent.storage.repository import (
     append_journal_entry,
@@ -108,9 +112,11 @@ def verify_canonical_targets_snapshot(
         raise StateValidationError("Canonical target snapshot SHA-256 does not match target_hash.")
 
     try:
-        parsed = json.loads(targets.canonical_json)
-    except json.JSONDecodeError as exc:
-        raise StateValidationError("targets.canonical_json is not valid JSON.") from exc
+        parsed = loads_json_strict(targets.canonical_json)
+    except (json.JSONDecodeError, JCSSerializationError) as exc:
+        raise StateValidationError(
+            f"targets.canonical_json is not valid unambiguous JSON ({type(exc).__name__})."
+        ) from exc
     if not isinstance(parsed, list):
         raise StateValidationError("targets.canonical_json must be a JSON array.")
     try:
@@ -507,6 +513,20 @@ def reconcile_agent_state(
                 advance_krl_version=verified_krl.list_version,
                 verified_krl=verified_krl,
             )
+        if state.current_lease.status in ("active", "unsettled_missing") and (
+            state.session.status != "active"
+        ):
+            return _fail_and_record(
+                database,
+                status="needs_attention",
+                reason_code="LEASE_SESSION_STATUS_MISMATCH",
+                detail=f"Unsettled lease ({state.current_lease.status}) incompatible with session status {state.session.status!r}.",
+                now_iso=now_iso,
+                reference_id=state.current_lease.lease_id,
+                pending_outbox=pending_outbox,
+                advance_krl_version=verified_krl.list_version,
+                verified_krl=verified_krl,
+            )
         if (
             state.current_lease.signing_key_id is not None
             and state.current_lease.signing_key_id in verified_krl.revoked_kids
@@ -536,7 +556,13 @@ def reconcile_agent_state(
                 state=state,
             )
 
+    # Validate unresolved command bindings against frozen Stage 3.3 semantics (ADR-010):
+    # - Command sequence_number is per-session command sequence (independent of lease sequence_number).
+    # - An unresolved command requires an active session (paused/completed sessions cannot hold one).
+    # - If current_lease is present, command.lease_id MUST equal current_lease.lease_id.
+    # - Zero-lease commands (command.lease_id=None) are valid ONLY when current_lease is None.
     if state.active_command_summary is not None:
+        cmd = state.active_command_summary
         if state.session is None:
             return _fail_and_record(
                 database,
@@ -544,19 +570,56 @@ def reconcile_agent_state(
                 reason_code="COMMAND_WITHOUT_SESSION",
                 detail="active_command_summary present without an active session.",
                 now_iso=now_iso,
-                reference_id=state.active_command_summary.command_id,
+                reference_id=cmd.command_id,
                 pending_outbox=pending_outbox,
                 advance_krl_version=verified_krl.list_version,
                 verified_krl=verified_krl,
             )
-        if state.active_command_summary.status == "recovery_required":
+        if state.session.status != "active":
+            return _fail_and_record(
+                database,
+                status="needs_attention",
+                reason_code="COMMAND_SESSION_STATUS_MISMATCH",
+                detail=f"Unresolved command incompatible with session status {state.session.status!r}.",
+                now_iso=now_iso,
+                reference_id=cmd.command_id,
+                pending_outbox=pending_outbox,
+                advance_krl_version=verified_krl.list_version,
+                verified_krl=verified_krl,
+            )
+        if state.current_lease is not None:
+            if cmd.lease_id != state.current_lease.lease_id:
+                return _fail_and_record(
+                    database,
+                    status="needs_attention",
+                    reason_code="COMMAND_LEASE_MISMATCH",
+                    detail="Unresolved command lease_id does not match current unsettled lease.",
+                    now_iso=now_iso,
+                    reference_id=cmd.command_id,
+                    pending_outbox=pending_outbox,
+                    advance_krl_version=verified_krl.list_version,
+                    verified_krl=verified_krl,
+                )
+        elif cmd.lease_id is not None:
+            return _fail_and_record(
+                database,
+                status="needs_attention",
+                reason_code="COMMAND_LEASE_MISMATCH",
+                detail="Unresolved command references a lease_id while backend reports no current lease.",
+                now_iso=now_iso,
+                reference_id=cmd.command_id,
+                pending_outbox=pending_outbox,
+                advance_krl_version=verified_krl.list_version,
+                verified_krl=verified_krl,
+            )
+        if cmd.status == "recovery_required":
             return _fail_and_record(
                 database,
                 status="needs_attention",
                 reason_code="COMMAND_RECOVERY_REQUIRED",
                 detail="Backend reports an unresolved command in recovery_required state.",
                 now_iso=now_iso,
-                reference_id=state.active_command_summary.command_id,
+                reference_id=cmd.command_id,
                 pending_outbox=pending_outbox,
                 advance_krl_version=verified_krl.list_version,
                 verified_krl=verified_krl,
@@ -602,6 +665,8 @@ def reconcile_agent_state(
                 expected_contract_version=lease.contract_version,
                 expected_extension_authorization_id=lease.extension_authorization_id,
                 check_extension_authorization_id=True,
+                expected_issued_at=lease.issued_at,
+                expected_expires_at=lease.expires_at,
             )
         except KeyRevokedError as exc:
             return _fail_and_record(

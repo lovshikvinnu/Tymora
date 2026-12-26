@@ -25,6 +25,7 @@ from tymora_agent.network.errors import (
 from tymora_agent.network.heartbeat import ALLOWED_HEALTH_STATES, HeartbeatAck, HeartbeatPayload
 from tymora_agent.network.hmac_auth import HmacAuthError, decode_device_secret, sign_request
 from tymora_agent.security.credential_store import CredentialStore, DeviceCredential
+from tymora_agent.security.jcs import JCSSerializationError, loads_json_strict
 
 DEFAULT_TIMEOUT_SECONDS = 10.0
 DEFAULT_MAX_RESPONSE_BYTES = 1024 * 1024  # 1 MiB
@@ -154,9 +155,11 @@ def _parse_json_object(resp: RawHttpResponse) -> dict[str, Any]:
             f"Expected application/json response, got {content_type!r}."
         )
     try:
-        parsed = json.loads(resp.body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise MalformedResponseError("Backend response is not valid UTF-8 JSON.") from exc
+        parsed = loads_json_strict(resp.body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, JCSSerializationError) as exc:
+        raise MalformedResponseError(
+            f"Backend response is not valid unambiguous UTF-8 JSON ({type(exc).__name__})."
+        ) from exc
     if not isinstance(parsed, dict):
         raise MalformedResponseError("Backend JSON response must be an object.")
     return parsed

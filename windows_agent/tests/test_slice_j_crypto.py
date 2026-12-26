@@ -31,6 +31,7 @@ from tymora_agent.security.jcs import (
     JCS_INT_MIN,
     JCSSerializationError,
     canonicalize_jcs,
+    loads_json_strict,
 )
 
 NOW = datetime(2026, 12, 26, 12, 0, 0, tzinfo=timezone.utc)
@@ -450,3 +451,58 @@ def test_signed_lease_verification_bindings_revocation_and_tampering() -> None:
     )
     assert verified_ext.entitlement_type == "extension"
     assert verified_ext.extension_authorization_id == ext_id
+
+
+def test_lease_timestamp_binding_and_strict_json_duplicate_key_rejection() -> None:
+    root_priv = Ed25519PrivateKey.generate()
+    online_priv = Ed25519PrivateKey.generate()
+    anchor = PinnedTrustAnchor.from_raw_bytes(root_priv.public_key().public_bytes_raw())
+    krl = verify_key_revocation_list_envelope(
+        trust_anchor=anchor, envelope=_make_krl_envelope(root_priv), now_utc=NOW
+    )
+    issued = NOW - timedelta(seconds=5)
+    expires = NOW + timedelta(seconds=55)
+    contract = _make_lease_contract(
+        root_priv, online_priv, issued_at=issued, expires_at=expires
+    )
+
+    # Exact UTC match (including equivalent +00:00 offset) succeeds.
+    assert verify_signed_lease_contract(
+        trust_anchor=anchor,
+        contract=contract,
+        verified_krl=krl,
+        now_utc=NOW,
+        expected_issued_at=issued,
+        expected_expires_at=expires,
+    ).issued_at == issued
+
+    # Differing issued_at or expires_at fails closed even with valid signature.
+    with pytest.raises(LeaseVerificationError, match="issued_at"):
+        verify_signed_lease_contract(
+            trust_anchor=anchor,
+            contract=contract,
+            verified_krl=krl,
+            now_utc=NOW,
+            expected_issued_at=issued + timedelta(seconds=1),
+            expected_expires_at=expires,
+        )
+    with pytest.raises(LeaseVerificationError, match="expires_at"):
+        verify_signed_lease_contract(
+            trust_anchor=anchor,
+            contract=contract,
+            verified_krl=krl,
+            now_utc=NOW,
+            expected_issued_at=issued,
+            expected_expires_at=expires - timedelta(microseconds=1),
+        )
+
+    # Duplicate keys at top level, nested objects, inside arrays, and non-standard constants rejected.
+    for bad_json in (
+        '{"a":1,"a":2}',
+        '{"outer":{"k":"revoked","k":"active"}}',
+        '[{"display_name":"A","target_key":"a.exe","target_key":"b.exe"}]',
+        '{"x":NaN}',
+        '{"x":Infinity}',
+    ):
+        with pytest.raises(JCSSerializationError):
+            loads_json_strict(bad_json)

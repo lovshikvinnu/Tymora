@@ -42,6 +42,7 @@ from tymora_agent.security.jcs import (
     JCS_INT_MIN,
     JCSSerializationError,
     canonicalize_jcs,
+    loads_json_strict,
 )
 
 __all__ = [
@@ -76,6 +77,7 @@ __all__ = [
     "VerifiedLeaseContract",
     "VerifiedSigningCertificate",
     "canonicalize_jcs",
+    "loads_json_strict",
     "verify_key_revocation_list_envelope",
     "verify_signed_lease_contract",
     "verify_signing_certificate_envelope",

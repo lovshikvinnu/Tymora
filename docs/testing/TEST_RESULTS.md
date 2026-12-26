@@ -772,3 +772,22 @@
   - `python -m pip check` → `No broken requirements found.` (exit `0`).
   - `git diff --check` → clean (exit `0`).
 - **Dependencies:** Added pinned `cryptography==51.0.1` to `windows_agent/requirements.txt` (matching `backend/requirements.txt`).
+
+## Run #35 — PR #38 Independent Review Corrections (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-crypto-reconciliation-pair-jk` (review fixes for `PR #38`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -v backend/tests/test_agent_batch_03_compat.py
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`): **`49 passed in 7.41s`** (exit `0`; up from `46`, `+3` new regression tests covering duplicate JSON object key rejection across `http_client`, `jcs.loads_json_strict`, and embedded `canonical_json`, signed lease `issued_at`/`expires_at` UTC-instant binding, and frozen Stage 3.3 command/session/lease cross-field validation + restart baseline preservation).
+  - Cross-implementation compatibility (`backend/tests/test_agent_batch_03_compat.py`): **`2 passed, 4 warnings in 7.22s`** (exit `0`).
+  - Full backend regression suite (`backend/tests`): **`579 passed, 1291 warnings in 376.75s (0:06:16)`** (exit `0`; zero backend files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).

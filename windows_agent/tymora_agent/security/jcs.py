@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from decimal import Decimal
+import json
 from typing import Any
 
 JCS_INT_MAX = (2**53) - 1  #  9007199254740991
@@ -121,3 +122,29 @@ def canonicalize_jcs(value: Any) -> bytes:
     out: list[bytes] = []
     _serialize(value, out)
     return b"".join(out)
+
+
+def _reject_duplicate_object_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise JCSSerializationError(
+                f"Duplicate JSON object member name rejected: {key!r}."
+            )
+        obj[key] = value
+    return obj
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise JCSSerializationError(f"Non-standard JSON constant {token!r} is forbidden.")
+
+
+def loads_json_strict(text: str) -> Any:
+    """Decode JSON rejecting duplicate object keys at every nesting depth and NaN/Infinity."""
+    if not isinstance(text, str):
+        raise JCSSerializationError("JSON input must be a string.")
+    return json.loads(
+        text,
+        object_pairs_hook=_reject_duplicate_object_keys,
+        parse_constant=_reject_json_constant,
+    )

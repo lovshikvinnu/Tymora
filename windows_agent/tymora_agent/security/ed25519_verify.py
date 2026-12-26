@@ -401,6 +401,8 @@ def verify_signed_lease_contract(
     expected_contract_version: int | None = None,
     expected_extension_authorization_id: str | None = None,
     check_extension_authorization_id: bool = False,
+    expected_issued_at: datetime | None = None,
+    expected_expires_at: datetime | None = None,
 ) -> VerifiedLeaseContract:
     """Verify an Ed25519/JCS signed lease contract against pinned root trust and verified KRL."""
     if not isinstance(trust_anchor, PinnedTrustAnchor):
@@ -488,6 +490,14 @@ def verify_signed_lease_contract(
         raise LeaseVerificationError(
             "Lease extension_authorization_id does not match expected value."
         )
+    if expected_issued_at is not None:
+        exp_issued = _ensure_aware_utc(expected_issued_at, "expected_issued_at")
+        if issued_at != exp_issued:
+            raise LeaseVerificationError("Lease issued_at does not match expected timestamp.")
+    if expected_expires_at is not None:
+        exp_expires = _ensure_aware_utc(expected_expires_at, "expected_expires_at")
+        if expires_at != exp_expires:
+            raise LeaseVerificationError("Lease expires_at does not match expected timestamp.")
 
     # Verify root-signed certificate matches the payload's signing key ID and is valid now.
     cert = verify_signing_certificate_envelope(

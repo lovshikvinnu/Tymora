@@ -536,6 +536,7 @@ def test_reconcile_adversarial_failures_and_fail_closed_states(tmp_path: Path) -
                 "command_id": str(uuid4()), "command_type": "pause",
                 "status": "recovery_required", "lease_id": lid, "sequence_number": 1,
             },
+            current_lease={**lease_meta, "signing_key_id": "ok-k1"},
         )
         o_cmd = reconcile_agent_state(
             credential_store=store,
@@ -588,6 +589,259 @@ def test_reconcile_adversarial_failures_and_fail_closed_states(tmp_path: Path) -
         assert not any("wallet" in t or "debt" in t or "credit" in t for t in tables)
     finally:
         db.close()
+        close_logging(logger)
+
+    log_text = (cfg.log_dir / "agent.log").read_text(encoding="utf-8")
+    assert sec.hex() not in log_text
+
+
+def test_reconcile_review_blockers_timestamps_duplicate_keys_and_command_bindings(
+    tmp_path: Path,
+) -> None:
+    """PR #38 security review regressions: timestamp binding, duplicate JSON keys, command invariants."""
+    root_priv = Ed25519PrivateKey.generate()
+    online_priv = Ed25519PrivateKey.generate()
+    anchor = PinnedTrustAnchor.from_raw_bytes(root_priv.public_key().public_bytes_raw())
+    cfg, logger, db, store, did, sec = _setup_agent(tmp_path)
+    try:
+        krl = _make_krl(root_priv, list_version=3)
+        sid = str(uuid4())
+        lid = str(uuid4())
+        snap_id = str(uuid4())
+        canonical_json = '[{"display_name":"Alpha","force_terminate":false,"target_key":"alpha.exe"}]'
+        t_hash = hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
+        items = [
+            {
+                "target_id": str(uuid4()),
+                "target_key": "alpha.exe",
+                "display_name": "Alpha",
+                "enabled": True,
+                "force_terminate": False,
+                "effectively_excluded": False,
+            }
+        ]
+
+        # Seed a known good reconciled baseline so we can assert failures NEVER clobber it.
+        good_baseline = _make_state_payload(
+            device_id=did,
+            krl=krl,
+            target_version=1,
+            target_hash=t_hash,
+            canonical_json=canonical_json,
+            snapshot_id=snap_id,
+            effective_target_keys=["alpha.exe"],
+            items=items,
+        )
+        o_base = reconcile_agent_state(
+            credential_store=store,
+            http_client=BackendHttpClient(
+                "https://hub.example.com", transport=lambda *_a: _json_resp(200, good_baseline)
+            ),
+            database=db,
+            trust_anchor=anchor,
+            now_utc=NOW,
+        )
+        assert o_base.status == "reconciled"
+        pending_outbox_lid = str(uuid4())
+        with db.immediate_transaction() as conn:
+            enqueue_outbox_report(
+                conn,
+                lease_id=pending_outbox_lid,
+                idempotency_key=str(uuid4()),
+                request_body='{"reported_active_seconds":5}',
+                created_at=_iso_z(NOW),
+            )
+
+        # 1. Valid-signature lease contract with mismatched API issued_at or expires_at -> needs_attention!
+        lease_meta, contract = _make_signed_lease(
+            root_priv,
+            online_priv,
+            device_id=did,
+            session_id=sid,
+            lease_id=lid,
+            target_hash=t_hash,
+        )
+        lease_meta["target_snapshot_id"] = snap_id
+        session_active = {
+            "id": sid,
+            "device_id": did,
+            "status": "active",
+            "started_at": _iso_z(NOW - timedelta(minutes=1)),
+            "paused_at": None,
+            "total_active_seconds": 10,
+            "credits_deducted_seconds": 10,
+        }
+        for bad_field, shifted in (
+            ("issued_at", _iso_z(NOW - timedelta(seconds=6))),
+            ("expires_at", _iso_z(NOW + timedelta(seconds=54))),
+        ):
+            bad_meta = {**lease_meta, bad_field: shifted}
+            bad_state = _make_state_payload(
+                device_id=did,
+                krl=krl,
+                target_version=1,
+                target_hash=t_hash,
+                canonical_json=canonical_json,
+                snapshot_id=snap_id,
+                effective_target_keys=["alpha.exe"],
+                items=items,
+                session=session_active,
+                current_lease=bad_meta,
+            )
+            outcome = reconcile_agent_state(
+                credential_store=store,
+                http_client=BackendHttpClient(
+                    "https://hub.example.com", transport=lambda *_a, s=bad_state: _json_resp(200, s)
+                ),
+                database=db,
+                trust_anchor=anchor,
+                now_utc=NOW,
+                signed_lease_contract=contract,
+            )
+            assert outcome.status == "needs_attention"
+            assert outcome.reason_code == "INVALID_LEASE_CONTRACT"
+            assert bad_field in outcome.detail
+
+        # 2. Duplicate JSON keys at top level and nested in API response -> needs_attention.
+        raw_top_dup = (
+            '{"device":{"device_id":"' + did + '"},"device":{"device_id":"' + did + '"}}'
+        ).encode("utf-8")
+        raw_nested_dup = (
+            json.dumps(good_baseline).replace(
+                '"status": "active"', '"status": "revoked", "status": "active"', 1
+            )
+        ).encode("utf-8")
+        for raw_dup in (raw_top_dup, raw_nested_dup):
+            dup_resp = RawHttpResponse(200, {"content-type": "application/json"}, raw_dup)
+            outcome = reconcile_agent_state(
+                credential_store=store,
+                http_client=BackendHttpClient("https://hub.example.com", transport=lambda *_a, r=dup_resp: r),
+                database=db,
+                trust_anchor=anchor,
+                now_utc=NOW,
+            )
+            assert outcome.status == "needs_attention"
+            assert outcome.reason_code == "INVALID_BACKEND_RESPONSE"
+
+        # 3. Duplicate JSON keys inside embedded targets.canonical_json (even matching SHA-256!) -> needs_attention.
+        dup_canonical = (
+            '[{"display_name":"Alpha","force_terminate":false,"target_key":"evil.exe","target_key":"alpha.exe"}]'
+        )
+        dup_target_state = _make_state_payload(
+            device_id=did,
+            krl=krl,
+            target_version=2,
+            target_hash=hashlib.sha256(dup_canonical.encode("utf-8")).hexdigest(),
+            canonical_json=dup_canonical,
+            snapshot_id=str(uuid4()),
+            effective_target_keys=["alpha.exe"],
+            items=items,
+        )
+        o_dup_canon = reconcile_agent_state(
+            credential_store=store,
+            http_client=BackendHttpClient(
+                "https://hub.example.com", transport=lambda *_a: _json_resp(200, dup_target_state)
+            ),
+            database=db,
+            trust_anchor=anchor,
+            now_utc=NOW,
+        )
+        assert o_dup_canon.status == "needs_attention"
+        assert o_dup_canon.reason_code == "INVALID_TARGET_SNAPSHOT"
+
+        # 4. Command cross-field invariants (frozen Stage 3.3 semantics).
+        def _reconcile_cmd(sess: dict, lease: dict | None, cmd: dict):
+            st = _make_state_payload(
+                device_id=did,
+                krl=krl,
+                target_version=1,
+                target_hash=t_hash,
+                canonical_json=canonical_json,
+                snapshot_id=snap_id,
+                effective_target_keys=["alpha.exe"],
+                items=items,
+                session=sess,
+                current_lease=lease,
+                active_command=cmd,
+            )
+            return reconcile_agent_state(
+                credential_store=store,
+                http_client=BackendHttpClient(
+                    "https://hub.example.com", transport=lambda *_a: _json_resp(200, st)
+                ),
+                database=db,
+                trust_anchor=anchor,
+                now_utc=NOW,
+            )
+
+        # 4a. Wrong lease_id vs current_lease -> COMMAND_LEASE_MISMATCH.
+        assert _reconcile_cmd(
+            session_active,
+            lease_meta,
+            {"command_id": str(uuid4()), "command_type": "pause", "status": "pending", "lease_id": str(uuid4()), "sequence_number": 1},
+        ).reason_code == "COMMAND_LEASE_MISMATCH"
+        # 4b. Null lease_id while current_lease is active -> COMMAND_LEASE_MISMATCH.
+        assert _reconcile_cmd(
+            session_active,
+            lease_meta,
+            {"command_id": str(uuid4()), "command_type": "pause", "status": "pending", "lease_id": None, "sequence_number": 1},
+        ).reason_code == "COMMAND_LEASE_MISMATCH"
+        # 4c. Non-null lease_id while current_lease is None -> COMMAND_LEASE_MISMATCH.
+        assert _reconcile_cmd(
+            session_active,
+            None,
+            {"command_id": str(uuid4()), "command_type": "stop", "status": "acknowledged", "lease_id": lid, "sequence_number": 1},
+        ).reason_code == "COMMAND_LEASE_MISMATCH"
+        # 4d. Paused session with unresolved command -> COMMAND_SESSION_STATUS_MISMATCH.
+        session_paused = {**session_active, "status": "paused", "paused_at": _iso_z(NOW)}
+        assert _reconcile_cmd(
+            session_paused,
+            None,
+            {"command_id": str(uuid4()), "command_type": "stop", "status": "pending", "lease_id": None, "sequence_number": 1},
+        ).reason_code == "COMMAND_SESSION_STATUS_MISMATCH"
+        # 4e. Completed session with unresolved command -> COMMAND_SESSION_STATUS_MISMATCH.
+        session_completed = {**session_active, "status": "completed"}
+        assert _reconcile_cmd(
+            session_completed,
+            None,
+            {"command_id": str(uuid4()), "command_type": "stop", "status": "recovery_required", "lease_id": None, "sequence_number": 1},
+        ).reason_code == "COMMAND_SESSION_STATUS_MISMATCH"
+        # 4f. Paused session with unsettled active lease -> LEASE_SESSION_STATUS_MISMATCH.
+        assert _reconcile_cmd(
+            session_paused,
+            lease_meta,
+            {"command_id": str(uuid4()), "command_type": "pause", "status": "pending", "lease_id": lid, "sequence_number": 1},
+        ).reason_code == "LEASE_SESSION_STATUS_MISMATCH"
+
+        # 4g. Valid zero-lease command (current_lease=None, cmd.lease_id=None, active session) -> recovering.
+        o_zero_cmd = _reconcile_cmd(
+            session_active,
+            None,
+            {"command_id": str(uuid4()), "command_type": "pause", "status": "pending", "lease_id": None, "sequence_number": 2},
+        )
+        assert o_zero_cmd.status == "recovering" and o_zero_cmd.reason_code == "PENDING_COMMAND"
+
+        # 4h. Valid bound command with independent command sequence_number (3 != lease seq 1) -> recovering.
+        o_bound_cmd = _reconcile_cmd(
+            session_active,
+            lease_meta,
+            {"command_id": str(uuid4()), "command_type": "stop", "status": "acknowledged", "lease_id": lid, "sequence_number": 3},
+        )
+        assert o_bound_cmd.status == "recovering" and o_bound_cmd.reason_code == "PENDING_COMMAND"
+
+        # 5. Restart check: baseline target hash/version/KRL preserved and outbox untouched.
+        db.close()
+        db2 = AgentDatabase(cfg.db_path, enforce_windows_acl=False)
+        db2.initialize()
+        assert get_metadata(db2.get_connection(), META_LAST_TARGET_VERSION) == "1"
+        assert get_metadata(db2.get_connection(), META_LAST_TARGET_HASH) == t_hash
+        assert get_metadata(db2.get_connection(), META_LAST_KRL_VERSION) == "3"
+        outbox_rows = db2.get_connection().execute("SELECT lease_id, status FROM report_outbox").fetchall()
+        assert [(r["lease_id"], r["status"]) for r in outbox_rows] == [(pending_outbox_lid, "pending")]
+        db2.close()
+    finally:
+        if db.is_open:
+            db.close()
         close_logging(logger)
 
     log_text = (cfg.log_dir / "agent.log").read_text(encoding="utf-8")
