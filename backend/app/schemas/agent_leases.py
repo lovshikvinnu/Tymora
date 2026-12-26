@@ -66,10 +66,50 @@ class AgentActiveCommandSummary(BaseModel):
 
 
 class AgentTargetItem(BaseModel):
+    target_id: UUID
     target_key: str
     display_name: str
     enabled: bool
     force_terminate: bool
+    effectively_excluded: bool = False
+
+
+class AgentTargetExclusionState(BaseModel):
+    """Read-only temporary exclusion visibility exposed to the authenticated device.
+
+    ``expires_at`` is the earliest server UTC time the exclusion becomes eligible for
+    restoration. Effective restoration occurs at the next safe boundary; therefore
+    ``expiry_elapsed=true`` does NOT mean the target is already restored when
+    ``effectively_excluded=true``.
+    """
+
+    exclusion_id: UUID
+    target_id: UUID
+    target_key: str
+    target_display_name: str
+    status: Literal["pending_activation", "active", "pending_restoration"]
+    duration_seconds: int
+    requested_at: datetime
+    effective_at: datetime | None
+    expires_at: datetime | None = Field(
+        default=None,
+        description=(
+            "Earliest server UTC timestamp at which the exclusion becomes eligible "
+            "for restoration; effective restoration may occur later at the next safe boundary."
+        ),
+    )
+    restoration_requested_at: datetime | None
+    restoration_reason: Literal["early_restore", "expired"] | None
+    remaining_seconds: int | None
+    effectively_excluded: bool = Field(
+        description="True while the target remains omitted from the current effective snapshot."
+    )
+    expiry_elapsed: bool = Field(
+        description=(
+            "True when server UTC >= expires_at while still non-terminal; "
+            "does NOT mean the target is already restored."
+        )
+    )
 
 
 class AgentTargetsState(BaseModel):
@@ -77,6 +117,7 @@ class AgentTargetsState(BaseModel):
     target_hash: str
     snapshot_id: UUID | None
     canonical_json: str
+    effective_target_keys: list[str]
     items: list[AgentTargetItem]
 
 
@@ -106,6 +147,7 @@ class AgentStateResponse(BaseModel):
     current_lease: AgentLeaseState | None
     active_command_summary: AgentActiveCommandSummary | None
     targets: AgentTargetsState
+    target_exclusions: list[AgentTargetExclusionState]
     key_revocation_list: SignedKeyRevocationListEnvelope
     entitlement: AgentEntitlementState
     server_time: datetime

@@ -2,15 +2,15 @@
 
 - **Feature:** FEAT-103
 - **Stage:** Milestone 3 Stage 3.4
-- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. PR A (#30 @ `e016e4d`), PR B (#31 @ `a7627d1`, Migration `0008`), and PR C (#32 @ `bfcd979`, Migration `0009`) are merged. PR D (`GET`/`PUT /api/v1/enforcement-preferences`, `GET /api/v1/agent/enforcement-preferences`, singleton `EnforcementPreferences`, Migration `0010_enforcement_preferences`) is implemented and open for independent review (not merged; `559` local backend tests passed). PR E (temporary app exclusions) remains separately gated.
+- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. PR A (#30 @ `e016e4d`), PR B (#31 @ `a7627d1`, Migration `0008`), PR C (#32 @ `bfcd979`, Migration `0009`), and PR D (#33 @ `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`, Migration `0010_enforcement_preferences`) are merged. PR E (temporary app exclusions, Migration `0011_temporary_target_exclusions`) is implemented and open for independent review (not merged; `575` local backend tests passed). Windows runtime and Stage 3.5 remain separately gated.
 - **Architecture source of truth:** [MILESTONE_3_STAGE_3_4_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_3_4_ARCHITECTURE.md)
 - **Repository:** `lovshikvinnu/Tymora`
-- **Expected baseline:** `main` after PR #32 merge (`bfcd979d8dfb368449a99be573c938995e808e0557800a96b286233fe3b650f9`); verify current HEAD before implementation.
+- **Expected baseline:** `main` after PR #33 merge (`53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`); verify current HEAD before implementation.
 - **PR #28:** Merged as `948e5dd`; its T8 tests and audit work are part of the Stage 3.3 baseline.
 
 ## 1. Mandatory instruction to Antigravity
 
-PR D (`PR #33` — backend-synchronized enforcement preferences) is currently implemented and **open for independent review (not merged)**. **No further implementation is authorized while PR D (`PR #33`) remains unmerged.** PR E (temporary app exclusions), Windows runtime, Stage 3.5 dashboard, and any later slice remain separately gated until explicitly authorized after PR #33 is reviewed and merged.
+PR E (temporary app exclusions) is currently implemented and **open for independent review (not merged)**. **No further implementation is authorized while PR E remains unmerged.** Windows runtime, Stage 3.5 dashboard, and any later slice remain separately gated until explicitly authorized after PR E is reviewed and merged.
 
 Implementation execution rules (for future authorized slices only):
 1. Fetch current `main` and verify its exact HEAD; do not assume it is still the baseline SHA above.
@@ -20,25 +20,26 @@ Implementation execution rules (for future authorized slices only):
 5. Keep Stage 3.4 separate from Stage 3.5 dashboard implementation.
 6. Work in small, reviewable PRs with exact scope, tests, migration evidence, security review, and release gates. Do not merge with blocking findings or unreviewed head changes.
 
-## 2. Current slice under review — PR D: Backend-Synchronized Enforcement Preferences (`PR #33`, unmerged)
+## 2. Current slice under review — PR E: Temporary App Exclusions (open, unmerged)
 
-PR C (`PR #32`, `bfcd979d8dfb368449a99be573c938995e808e0557800a96b286233fe3b650f9`, Migration `0009_device_heartbeat_health`) is **merged** into `main`.
+PR D (`PR #33`, `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`, Migration `0010_enforcement_preferences`) is **merged** into `main`.
 
-PR D (`PR #33`, branch `feat/m3-stage-3-4-enforcement-preferences`) is **implemented and open for independent review (not merged)**. Do not start PR E or modify PR D scope except to address review findings.
+PR E (branch `feat/m3-stage-3-4-temporary-app-exclusions`, baseline `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`) is **implemented and open for independent review (not merged)**. Do not start Windows runtime or modify PR E scope except to address review findings.
 
-**Implemented PR D scope**
-- Singleton `EnforcementPreferences` model (`enforcement_preferences`, fixed `id = 1`, `schema_version = 1`, monotonic `revision`, `exhaustion_mode`, `save_warning_seconds` `0..120`, `close_wait_seconds` `0..120`, 7 strict-bool presentation-only notification flags, `default_extension_seconds` `1..900`, `updated_at`).
-- Online-only Alembic Migration `0010_enforcement_preferences` revising `0009_device_heartbeat_health` (Migrations `0007`–`0009` unchanged); seeds exactly one default row, refuses offline mode, and refuses downgrade if the row is missing, duplicated, or modified from defaults.
-- Owner endpoints: `GET /api/v1/enforcement-preferences` and `PUT /api/v1/enforcement-preferences` under strict browser-only security and CSRF (`_STRICT_BROWSER_ONLY_OWNER_PREFIXES`), required `Idempotency-Key` on `PUT`, `BEGIN IMMEDIATE`, `revision` incremented only on effective change, `Cache-Control: no-store`, `Pragma: no-cache`.
-- Agent endpoint: `GET /api/v1/agent/enforcement-preferences` using existing `require_authenticated_device` HMAC authentication, read-only, `Cache-Control: no-store`, `Pragma: no-cache`, preserves `last_seen_at`, never updates `last_heartbeat_at`, rejects mutations (`405` with HMAC, `401` without).
-- Strict separation preserved: UX preferences cannot modify policy caps, wallet, debt, credit allocations, extension quotes/authorizations, sessions, leases/reports, device credentials/enrollment, targets/snapshots, or commands/recovery state.
+**Implemented PR E scope**
+- `TargetTemporaryExclusion` (`target_temporary_exclusions`) and append-only `TargetExclusionAudit` (`target_exclusion_audits`) models; fixed `1,800s` duration; immutable `(target_id, target_key, target_display_name)` audit snapshot surviving target removal/replacement; SQLite `BEFORE UPDATE`/`BEFORE DELETE` triggers enforcing DB-level audit immutability; operation-scoped non-unique `ix_target_exclusion_audits_op_idempotency` on `(operation, idempotency_key)` paired with `request_hash` and `device_id`/`exclusion_id` checks for post-7-day cache-prune replay/conflict safety.
+- Online-only Alembic Migration `0011_temporary_target_exclusions` revising `0010_enforcement_preferences` (Migrations `0007`–`0010` unchanged); refuses offline mode and refuses downgrade when exclusion/audit history exists.
+- Owner endpoints under `/api/v1/devices/{device_id}/target-exclusions`: `GET` (strictly read-only), `POST` (create fixed 30-min exclusion), and `POST /{exclusion_id}/restore` (early restore), all under strict browser-only security/CSRF, required `Idempotency-Key` on mutations, `extra="forbid"`, `Cache-Control: no-store`, and `Pragma: no-cache`.
+- Agent read-only visibility via extended `GET /api/v1/agent/state` (`target_exclusions`, `targets.effective_target_keys`, `targets.items[].target_id`/`effectively_excluded`, `Pragma: no-cache`), preserving `require_authenticated_device` HMAC authentication and device isolation.
+- Safe-boundary reconciliation inside `BEGIN IMMEDIATE` in `lease_service.renew_lease` (before next lease issuance), `lease_service.report_lease`, and `command_service.complete_command` (active devices only). Signed leases and historical target snapshots are never mutated; `EnforcementTarget.enabled` is never set to `false`. `PUT /api/v1/devices/{device_id}/targets` keeps its frozen Stage 3.3 immediate-snapshot contract (new immutable snapshot version; issued leases keep their own bound snapshot hash); `expires_at` is earliest eligibility and `expiry_elapsed=true` does not imply already restored.
+- Verification: `40 passed` focused (`test_migration_0011.py`, `test_target_exclusions.py`, `test_database.py`), `575 passed, 1285 warnings in 354.40s` full suite, `ALEMBIC_LIFECYCLE_OK` (`table_count=34`, `rev=0011_temporary_target_exclusions`, `fk_check=[]`, both audit immutability triggers present), `pip check` clean, `git diff --check` clean.
 
-**Next stage (separately gated, NOT authorized yet):** PR E — temporary app exclusions. Do not begin PR E until PR #33 is merged and PR E is explicitly authorized.
+**Next stage (separately gated, NOT authorized yet):** Windows enforcement agent runtime. Do not begin Windows runtime or Stage 3.5 until PR E is merged and explicitly authorized.
 
 ## 3. Baseline facts to verify
 
 - Stage 3.3 PRs #21–#28 are merged (latest merge commit `948e5dd`).
-- PR #28 (T8 integration/release gate), PR #30 (atomic active-device cap, `e016e4d`), PR #31 (audited friendly-name management, `a7627d1`, Migration `0008_device_management_audits`), and PR #32 (authenticated device heartbeat/health reporting, `bfcd979`, Migration `0009_device_heartbeat_health`) are merged. Latest merged `main` is `bfcd979d8dfb368449a99be573c938995e808e0557800a96b286233fe3b650f9`. PR #33 (PR D, Migration `0010_enforcement_preferences`) is open for independent review and not merged. PR #28's reported 502-test result is documented in `docs/testing/TEST_RESULTS.md` Run #26. No GitHub Actions CI is configured.
+- PR #28 (T8 integration/release gate), PR #30 (atomic active-device cap, `e016e4d`), PR #31 (audited friendly-name management, `a7627d1`, Migration `0008_device_management_audits`), PR #32 (authenticated device heartbeat/health reporting, `bfcd979`, Migration `0009_device_heartbeat_health`), and PR #33 (backend-synchronized enforcement preferences, `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`, Migration `0010_enforcement_preferences`) are merged. Latest merged `main` is `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`. PR E (Migration `0011_temporary_target_exclusions`) is open for independent review and not merged. PR #28's reported 502-test result is documented in `docs/testing/TEST_RESULTS.md` Run #26. No GitHub Actions CI is configured.
 - Existing backend is FastAPI + Python 3.12, synchronous SQLAlchemy 2.x, SQLite WAL, Alembic, and explicit `BEGIN IMMEDIATE` write discipline.
 - Existing Stage 3.3 API includes enrollment, owner device reads/revocation, per-device targets, agent state, sequential lease renewal/report, durable Pause/Stop commands, and recovery.
 - Agent request auth is per-device HMAC-SHA256 with byte-exact canonicalization, ±60-second timestamp skew, 10-minute persistent nonce retention, and distinct idempotency keys.
@@ -104,15 +105,14 @@ PR D (`PR #33`, branch `feat/m3-stage-3-4-enforcement-preferences`) is **impleme
 - No claims that user-space enforcement is tamper-proof.
 - No auto-merge with unresolved findings or unreviewed changes.
 
-## 6. Expected delivery structure after PR D (`PR #33`) is merged
+## 6. Expected delivery structure after PR E is merged
 
 Propose a task/PR sequence after rechecking the repository. Do not assume the exact split below is mandatory; preserve the architecture and risk gates:
-1. PR E — temporary app exclusions (next separately gated backend slice; NOT authorized while PR #33 is unmerged).
-2. Agent lifecycle, persistence, credential custody, and reconciliation.
-3. Process discovery/identity and event monitoring.
-4. Lease accounting and enforcement/cutoff.
-5. Named Pipe IPC and integration.
-6. Installer/update/uninstall and release gate.
+1. Agent lifecycle, persistence, credential custody, and reconciliation (NOT authorized while PR E is unmerged).
+2. Process discovery/identity and event monitoring.
+3. Lease accounting and enforcement/cutoff.
+4. Named Pipe IPC and integration.
+5. Installer/update/uninstall and release gate.
 
 Every PR must state:
 - Exact scope and explicit out-of-scope list.
@@ -123,4 +123,4 @@ Every PR must state:
 - Failure/recovery behavior.
 - Whether the next task is authorized or remains gated.
 
-**Stop while PR D (`PR #33`) is under independent review. Do not merge; do not begin PR E (temporary app exclusions), Windows runtime, Stage 3.5 dashboard, or any later slice without a new explicit authorization after PR #33 is merged.**
+**Stop while PR E is under independent review. Do not merge; do not begin Windows runtime, Stage 3.5 dashboard, or any later slice without a new explicit authorization after PR E is merged.**

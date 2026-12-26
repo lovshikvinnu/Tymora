@@ -48,6 +48,7 @@ from app.repositories import (
     debt_repository,
     enforcement_repository,
     entertainment_repository,
+    target_exclusion_repository,
     wallet_repository,
 )
 from app.schemas.agent_leases import (
@@ -57,6 +58,7 @@ from app.schemas.agent_leases import (
     AgentLeaseState,
     AgentSessionState,
     AgentStateResponse,
+    AgentTargetExclusionState,
     AgentTargetItem,
     AgentTargetsState,
     IssuedLeaseResponse,
@@ -74,6 +76,7 @@ from app.services import (
     device_service,
     entertainment_policy_service,
     idempotency_service,
+    target_exclusion_service,
     wallet_service,
 )
 from app.services.device_service import ServiceUnavailableError
@@ -649,6 +652,24 @@ def get_agent_state(
             session, device
         )
         target_rows = enforcement_repository.list_targets_for_device(session, device.id)
+        non_terminal_exclusions = (
+            target_exclusion_repository.list_non_terminal_exclusions_for_device(
+                session, device.id
+            )
+        )
+        excluded_target_ids = {
+            e.target_id
+            for e in non_terminal_exclusions
+            if e.status in target_exclusion_repository.EFFECTIVE_EXCLUDED_STATUSES
+        }
+        effective_target_keys = sorted(
+            (
+                t.target_key
+                for t in target_rows
+                if bool(t.enabled) and t.id not in excluded_target_ids
+            ),
+            key=lambda key: key.encode("utf-16-be"),
+        )
         active_policy = entertainment_policy_service.get_active_entertainment_policy_or_error(
             session
         )
@@ -747,16 +768,43 @@ def get_agent_state(
                 target_hash=snapshot_hash,
                 snapshot_id=snapshot_id,
                 canonical_json=canonical_json,
+                effective_target_keys=effective_target_keys,
                 items=[
                     AgentTargetItem(
+                        target_id=t.id,
                         target_key=t.target_key,
                         display_name=t.display_name,
                         enabled=bool(t.enabled),
                         force_terminate=bool(t.force_terminate),
+                        effectively_excluded=t.id in excluded_target_ids,
                     )
                     for t in target_rows
                 ],
             ),
+            target_exclusions=[
+                AgentTargetExclusionState(
+                    exclusion_id=e.id,
+                    target_id=e.target_id,
+                    target_key=e.target_key,
+                    target_display_name=e.target_display_name,
+                    status=e.status,  # type: ignore[arg-type]
+                    duration_seconds=e.duration_seconds,
+                    requested_at=view.requested_at,
+                    effective_at=view.effective_at,
+                    expires_at=view.expires_at,
+                    restoration_requested_at=view.restoration_requested_at,
+                    restoration_reason=view.restoration_reason,
+                    remaining_seconds=view.remaining_seconds,
+                    effectively_excluded=view.effectively_excluded,
+                    expiry_elapsed=view.expiry_elapsed,
+                )
+                for e in non_terminal_exclusions
+                for view in (
+                    target_exclusion_service.compute_exclusion_view(
+                        e, now_utc=resolved_now
+                    ),
+                )
+            ],
             key_revocation_list=SignedKeyRevocationListEnvelope(
                 revocation_list=dict(ctx.key_revocation_list),
                 root_signature=ctx.key_revocation_list_signature,
@@ -894,6 +942,14 @@ def renew_lease(
             )
             prior_entitlement_type = prior.entitlement_type
 
+        # 5b. Safe-boundary reconciliation for temporary target exclusions BEFORE issuing
+        #     the next signed lease so no new lease can ever bind an obsolete target snapshot.
+        target_exclusion_service.reconcile_device_exclusions_in_tx(
+            tx,
+            device=device,
+            now_utc=resolved_now,
+        )
+
         # 6. Attempt next lease issuance (explicitly passing active policy max_lease_seconds).
         next_lease, denial_reason = _try_issue_next_lease_in_tx(
             tx,
@@ -970,7 +1026,7 @@ def report_lease(
         device = _assert_active_device(
             enforcement_repository.get_device_by_id(tx, parsed_device_id)
         )
-        return _settle_lease_in_tx(
+        settlement = _settle_lease_in_tx(
             tx,
             device=device,
             lease_id=parsed_lease_id,
@@ -981,3 +1037,10 @@ def report_lease(
             report_idempotency_key=normalized_key,
             resolved_now=resolved_now,
         )
+        if not settlement.replayed:
+            target_exclusion_service.reconcile_device_exclusions_in_tx(
+                tx,
+                device=device,
+                now_utc=resolved_now,
+            )
+        return settlement

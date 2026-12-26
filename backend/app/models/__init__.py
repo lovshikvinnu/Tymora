@@ -5,6 +5,7 @@ from app.models.enforcement import (
     DeviceCredentialAudit, DeviceManagementAudit, DeviceRequestNonce, EnforcementDevice,
     EnforcementEnrollmentToken, EnforcementPreferences, EnforcementTarget, EnforcementTargetSnapshot,
     LeaseRecoveryAudit, SessionCommand, SessionCommandEvent,
+    TargetExclusionAudit, TargetTemporaryExclusion,
 )
 from app.models.debt import (
     DebtLot,
@@ -64,6 +65,8 @@ __all__ = [
     "LeaseRecoveryAudit",
     "SessionCommand",
     "SessionCommandEvent",
+    "TargetExclusionAudit",
+    "TargetTemporaryExclusion",
     "RewardPolicy",
     "WalletAllocation",
     "WalletTransaction",
