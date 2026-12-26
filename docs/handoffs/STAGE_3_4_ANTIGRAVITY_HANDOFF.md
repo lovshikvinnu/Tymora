@@ -2,15 +2,15 @@
 
 - **Feature:** FEAT-103
 - **Stage:** Milestone 3 Stage 3.4
-- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. PR A (atomic active-device enrollment cap) merged in PR #30 (`e016e4d`). PR B (`PATCH /api/v1/devices/{device_id}/display-name`, dedicated append-only `DeviceManagementAudit` / `device_management_audits`, and Migration `0008_device_management_audits`) implemented and open for independent review (not merged; `542` local backend tests passed).
+- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. PR A (atomic active-device enrollment cap) merged in PR #30 (`e016e4d`). PR B (#31) merged as `a7627d1`; it adds audited friendly-name management and Migration `0008_device_management_audits` (`542` local backend tests passed before merge). PR C is now the only authorized slice: authenticated device heartbeat/health reporting and owner-facing freshness metadata.
 - **Architecture source of truth:** [MILESTONE_3_STAGE_3_4_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_3_4_ARCHITECTURE.md)
 - **Repository:** `lovshikvinnu/Tymora`
-- **Expected baseline:** Current `main` after Stage 3.3 PR #28 merge (`948e5dd691fa11202454e819cbc4930105c6e87e4fcaac02557a9554991d9151`); verify current HEAD before implementation.
+- **Expected baseline:** `main` after PR #31 merge (`a7627d122c694550b9b6c0b40f35280517c09a0461104a621f3f6e46bb26a532`); verify current HEAD before implementation.
 - **PR #28:** Merged as `948e5dd`; its T8 tests and audit work are part of the Stage 3.3 baseline.
 
 ## 1. Mandatory instruction to Antigravity
 
-Stage 3.4 implementation is authorized. This handoff does not authorize all work at once: execute only the current PR B slice (owner-managed device friendly-name changes and dedicated audit) unless a later slice is explicitly opened in the current handoff.
+Stage 3.4 implementation is authorized. This handoff does not authorize all work at once: execute only the current PR C slice (authenticated device heartbeat/health reporting and owner-facing freshness metadata) unless a later slice is explicitly opened in the current handoff.
 
 Implementation execution rules:
 1. Fetch current `main` and verify its exact HEAD; do not assume it is still the baseline SHA above.
@@ -20,14 +20,47 @@ Implementation execution rules:
 5. Keep Stage 3.4 separate from Stage 3.5 dashboard implementation.
 6. Work in small, reviewable PRs with exact scope, tests, migration evidence, security review, and release gates. Do not merge with blocking findings or unreviewed head changes.
 
-## 2. Current authorized slice — PR B
+## 3. Current authorized slice — PR C: Device Heartbeat and Health Reporting
 
-Implement only owner-managed friendly display-name changes for an existing enrolled device, plus a dedicated append-only device-management audit record. Add a browser/owner mutation endpoint following existing owner-route security conventions and require the established `Idempotency-Key` behavior for the mutation. Validate trimmed names with the existing 1–120 character rule. Preserve immutable `device_id`, HMAC credential material/version, enrollment-token history, replacement provenance, target state, and session/lease bindings. Never modify `DeviceCredentialAudit` to represent a display-name change; create a semantically separate audit model/table and Alembic migration if required. Audit old name, new name, device ID, actor reference consistent with existing local-owner conventions, and trusted UTC timestamp. Make update plus audit insertion atomic under `BEGIN IMMEDIATE`; idempotent replay must return the original successful outcome without duplicate audit rows, and mismatched key reuse must conflict. Add service/API/schema/repository/migration tests including missing device, invalid names, replay, mismatch, rollback, and immutable security identity. Do not implement heartbeat/health reporting, synchronized preferences, temporary exclusions, process monitoring, Windows runtime, Named Pipe IPC, installer/updater, dashboard, or simultaneous multi-device sessions.
+Implement only the backend heartbeat/status reporting foundation for the Stage 3.4 Windows agent, plus owner-facing device health metadata. This is not the Windows agent runtime and not the dashboard.
+
+**API and authentication**
+- Add POST /api/v1/agent/heartbeat, protected by the existing require_authenticated_device dependency and exact Stage 3.3 HMAC-SHA256 canonical request/replay protection. Do not invent a second authentication scheme or alter D1–D7.
+- No Idempotency-Key is required for heartbeat: each request is authenticated with a unique persisted HMAC nonce. Do not add a plaintext credential or replay cache.
+- Strict request schema (extra=forbid): reported health state healthy | recovering | needs_attention, non-negative strict integer pending_report_count with a documented defensive upper bound, and a bounded list of active configured target UUIDs. Reject duplicates and malformed values.
+- Validate every reported active target belongs to this device and is enabled/configured for it. Do not accept arbitrary process names, executable paths, or free-form app metadata.
+- Server owns the heartbeat timestamp; never trust a client-supplied timestamp. Persist heartbeat snapshot atomically under BEGIN IMMEDIATE.
+
+**Persistence and owner read model**
+- Add Migration 0009_device_heartbeat_health (inspect actual migration chain first; revise 0008_device_management_audits without modifying it). Store a dedicated last_heartbeat_at, reported health state, pending report count, and active target IDs (or a normalized equivalent justified by existing schema conventions) on the device record.
+- Preserve last_seen_at semantics: it is already updated by successful authenticated agent requests and must not be repurposed as heartbeat-only time.
+- Extend GET /api/v1/devices with non-secret fields: last_heartbeat_at, computed is_online, computed is_stale, health_status, pending_report_count, and active_target_ids.
+- Heartbeat cadence is approximately 60 seconds; online threshold is 120 seconds. Derive offline when no heartbeat exists or heartbeat age is greater than 120 seconds; otherwise expose the reported healthy, recovering, or needs_attention state. Make stale/offline status explicit; never imply old cached data is current. Use trusted server UTC time for the calculation.
+- Never expose HMAC credentials, ciphertext, key IDs, nonce values, or other secrets. Do not return arbitrary process inventory.
+
+**Atomicity and boundaries**
+- Accept heartbeat only for an active authenticated device; revoked/compromised devices remain rejected by existing auth.
+- Update only heartbeat/health snapshot fields. Do not mutate device identity, friendly name, credential material/version, enrollment/replacement provenance, targets, target snapshots, sessions, leases, wallet, debt, or command/recovery state.
+- Do not treat pending report count as proof of usage or settle any lease. It is informational health metadata only.
+- Preserve strict browser-only owner route behavior; heartbeat is agent-HMAC-only, not a browser-owner route.
+- Keep response minimal and Cache-Control: no-store.
+
+**Tests**
+- HMAC success and exact body signing; nonce replay rejected; timestamp skew; unknown/revoked/compromised device rejection.
+- Strict schema, extra fields, strict integer behavior, bounds, duplicate target IDs, cross-device/disabled/unknown target rejection.
+- Atomic snapshot update and rollback; concurrent heartbeat requests; server timestamp rather than client timestamp.
+- Owner device list healthy/recovering/needs_attention/offline derivation, exact 120-second boundary, never-online device, stale metadata, revoked device behavior.
+- Secret non-disclosure and regression tests for enrollment, rename, revocation, target snapshots, agent state, and D1–D7.
+- Migration 0009 upgrade/downgrade/re-upgrade and schema integrity; full backend suite, pip check, git diff --check.
+
+**Explicitly out of scope:** enforcement preferences, temporary exclusions, Windows background runtime, process monitoring, DPAPI, Named Pipe IPC, installer/updater, React dashboard, simultaneous multi-device sessions, device switching, and any change to Stage 3.3 D1–D7.
+
+Open a PR titled feat(m3): add authenticated device heartbeat and health reporting. Report exact head/commit SHA, changed files, tests, migration evidence, and limitations. Do not merge.
 
 ## 3. Baseline facts to verify
 
 - Stage 3.3 PRs #21–#28 are merged (latest merge commit `948e5dd`).
-- PR #28 (T8 integration/release gate) is merged; its reported 502-test result is documented in `docs/testing/TEST_RESULTS.md` Run #26. No GitHub Actions CI is configured.
+- PR #28 (T8 integration/release gate), PR #30 (atomic active-device cap), and PR #31 (audited friendly-name management) are merged. Latest main is `a7627d122c694550b9b6c0b40f35280517c09a0461104a621f3f6e46bb26a532`. PR #28's reported 502-test result is documented in `docs/testing/TEST_RESULTS.md` Run #26. No GitHub Actions CI is configured.
 - Existing backend is FastAPI + Python 3.12, synchronous SQLAlchemy 2.x, SQLite WAL, Alembic, and explicit `BEGIN IMMEDIATE` write discipline.
 - Existing Stage 3.3 API includes enrollment, owner device reads/revocation, per-device targets, agent state, sequential lease renewal/report, durable Pause/Stop commands, and recovery.
 - Agent request auth is per-device HMAC-SHA256 with byte-exact canonicalization, ±60-second timestamp skew, 10-minute persistent nonce retention, and distinct idempotency keys.
@@ -112,4 +145,4 @@ Every PR must state:
 - Failure/recovery behavior.
 - Whether the next task is authorized or remains gated.
 
-**Stop after architecture review. Wait for explicit owner authorization before implementation.**
+**Stop after PR C implementation and PR creation. Do not merge; wait for independent review. Do not begin enforcement preferences, temporary exclusions, Windows runtime, or any later slice without a new explicit authorization.**
