@@ -31,6 +31,7 @@ DEFAULT_MAX_RESPONSE_BYTES = 1024 * 1024  # 1 MiB
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 ENROLLMENT_PATH = "/api/v1/agent/enrollments"
 HEARTBEAT_PATH = "/api/v1/agent/heartbeat"
+AGENT_STATE_PATH = "/api/v1/agent/state"
 
 
 @dataclass(frozen=True, slots=True)
@@ -427,6 +428,14 @@ class BackendHttpClient:
             health_state=health,
             pending_report_count=pending,
             active_target_ids=targets,
+        )
+
+    def get_agent_state(self, credential: DeviceCredential) -> dict[str, Any]:
+        """Fetch raw authenticated reconciliation snapshot from ``GET /api/v1/agent/state``."""
+        return self.send_authenticated(
+            credential=credential,
+            method="GET",
+            raw_path_and_query=AGENT_STATE_PATH.encode("ascii"),
         )
 
     def _host_header(self) -> str:

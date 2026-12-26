@@ -752,3 +752,23 @@
   - Full backend regression suite (`backend/tests`): **`577 passed, 1288 warnings in 404.32s (0:06:44)`** (exit `0`; zero backend files modified).
   - `python -m pip check` → `No broken requirements found.` (exit `0`).
   - `git diff --check` → clean (exit `0`).
+
+## Run #34 — Milestone 3 Stage 3.4 Implementation Batch 03: Slices J + K (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-crypto-reconciliation-pair-jk` (based on merged `main` commit `f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79`, `PR #37`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -v backend/tests/test_agent_batch_03_compat.py
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`, Slices F–K): **`46 passed in 7.24s`** (exit `0`; up from `39`, `+5` Slice J crypto tests + `+2` Slice K reconciliation/adversarial/restart-recovery tests).
+  - Cross-implementation compatibility (`backend/tests/test_agent_batch_03_compat.py`): **`2 passed, 4 warnings in 3.80s`** (exit `0`; byte-for-byte RFC 8785 JCS match + real enrollment, target snapshot, `GET /api/v1/agent/state`, real Ed25519/JCS signed lease verification, wrong-root `INVALID_KRL`, missing-contract `LEASE_CONTRACT_REQUIRED`, tampered-lease `INVALID_LEASE_CONTRACT`, and revoked-device `DEVICE_REVOKED`).
+  - Full backend regression suite (`backend/tests`): **`579 passed, 1291 warnings in 386.62s (0:06:26)`** (exit `0`; up from `577`, `+2` new compat tests; zero backend production files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+- **Dependencies:** Added pinned `cryptography==51.0.1` to `windows_agent/requirements.txt` (matching `backend/requirements.txt`).

@@ -4,6 +4,16 @@ Detailed milestone log of engineering progress, decisions, files touched, migrat
 
 ---
 
+## Milestone 3 Stage 3.4 — Implementation Batch 03: Slices J + K (2026-12-26, open for review)
+
+- **Branch / Baseline:** `feat/m3-stage-3-4-crypto-reconciliation-pair-jk` (from merged `main` at `f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79`, `PR #37`).
+- **Slice J (Cryptographic Verification):** Added pinned `cryptography==51.0.1` to `windows_agent/requirements.txt` and added `windows_agent/tymora_agent/security/{jcs,ed25519_verify}.py` (zero backend imports). Implements strict RFC 8785 JCS canonicalization, `PinnedTrustAnchor` (immutable offline Ed25519 root public key), root-signed online signing certificate verification (`Tymora-SigningCert-v1\n`), root-signed KRL verification with expiry/rollback rejection (`Tymora-KeyRevocation-v1\n`), and signed lease contract verification (`Tymora-Lease-v1\n`) with full identity/session/lease/sequence/entitlement/target-hash/kid/validity/revocation checks.
+- **Slice K (Backend State Reconciliation):** Added `BackendHttpClient.get_agent_state()` (`GET /api/v1/agent/state`) and `windows_agent/tymora_agent/reconciliation/{models,state_reconciler}.py`. Implements strict `AgentStateResponse` parsing, canonical JCS target snapshot SHA-256 + UTF-16 order + `effective_target_keys` + temporary-exclusion consistency checks, ±60s clock-skew validation, persisted KRL anti-rollback (`last_verified_krl_version`), optional signed-lease verification, append-only `recovery_journal` recording inside `BEGIN IMMEDIATE`, and fail-closed `reconciled` / `recovering` / `needs_attention` outcomes (always reporting `health_state="recovering"` until monitoring/enforcement exist).
+- **Tests (Run #34):** `windows_agent/` `pytest -v` → **`46 passed in 7.24s`**; `backend/tests/test_agent_batch_03_compat.py` → **`2 passed, 4 warnings in 3.80s`**; full `backend/tests` `pytest -q` → **`579 passed, 1291 warnings in 386.62s (0:06:26)`**; `pip check` clean; `git diff --check` clean.
+- **Out of Scope / Deferred:** Lease renewal/usage accounting, outbox delivery, process discovery/monitoring, app blocking, Named Pipe IPC, installer/updater/Task Scheduler, and Stage 3.5 dashboard.
+
+---
+
 ## Milestone 3 Stage 3.4 — Implementation Batch 02: Slices H + I (2026-12-26, merged PR #37 at `f59edd8`)
 
 - **Branch / Merge:** `feat/m3-stage-3-4-dpapi-auth-client-pair-hi` (from `decd08df02e3cd9b9b37c9525b7638c239cfba87938c14ca17515bea6e023ba1`, `PR #36`); **merged** into `main` via `PR #37` at `f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79`.
