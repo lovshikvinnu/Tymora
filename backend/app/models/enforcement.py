@@ -25,6 +25,9 @@ class EnforcementDevice(Base):
         CheckConstraint("revoke_reason IS NULL OR revoke_reason IN ('decommission', 'compromise')", name="ck_enforcement_devices_revoke_reason"),
         CheckConstraint("target_version >= 0", name="ck_enforcement_devices_target_version"),
         CheckConstraint("length(target_hash) = 64 AND target_hash NOT GLOB '*[^0-9a-f]*'", name="ck_enforcement_devices_target_hash"),
+        CheckConstraint("reported_health_state IS NULL OR reported_health_state IN ('healthy', 'recovering', 'needs_attention')", name="ck_enforcement_devices_reported_health_state"),
+        CheckConstraint("pending_report_count IS NULL OR pending_report_count BETWEEN 0 AND 100000", name="ck_enforcement_devices_pending_report_count"),
+        CheckConstraint("active_target_ids IS NULL OR json_type(active_target_ids) = 'array'", name="ck_enforcement_devices_active_target_ids"),
     )
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
     display_name: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -39,6 +42,10 @@ class EnforcementDevice(Base):
     revoke_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
     target_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     target_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945")
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reported_health_state: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    pending_report_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    active_target_ids: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
 
 
 class EnforcementEnrollmentToken(Base):

@@ -123,6 +123,14 @@ def list_targets_for_device(session: Session, device_id: UUID) -> list[Enforceme
     return list(session.execute(stmt).scalars().all())
 
 
+def get_targets_by_ids(session: Session, target_ids: list[UUID]) -> list[EnforcementTarget]:
+    """Return enforcement targets matching the supplied IDs."""
+    if not target_ids:
+        return []
+    stmt = select(EnforcementTarget).where(EnforcementTarget.id.in_(target_ids))
+    return list(session.execute(stmt).scalars().all())
+
+
 def create_target(session: Session, target: EnforcementTarget) -> EnforcementTarget:
     session.add(target)
     session.flush()

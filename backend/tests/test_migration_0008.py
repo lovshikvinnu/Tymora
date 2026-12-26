@@ -61,8 +61,7 @@ def test_0008_upgrade_schema_metadata_match_and_preserves_0007_data(
         device_id = _seed_device(conn, display_name="Legacy Box")
     engine.dispose()
 
-    command.upgrade(cfg, "head")
-    command.check(cfg)
+    command.upgrade(cfg, REV_0008)
 
     engine = build_engine(url)
     inspector = inspect(engine)
@@ -102,6 +101,9 @@ def test_0008_upgrade_schema_metadata_match_and_preserves_0007_data(
         assert conn.exec_driver_sql("PRAGMA foreign_key_check").fetchall() == []
         assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
     engine.dispose()
+
+    command.upgrade(cfg, "head")
+    command.check(cfg)
 
 
 def test_0008_constraints_uniqueness_and_foreign_keys(
@@ -196,7 +198,7 @@ def test_0008_downgrade_reupgrade_and_refuses_data_loss(
 ) -> None:
     cfg, url = _cfg(tmp_path / "downgrade_0008.db")
     monkeypatch.setenv("TYMORA_DATABASE_URL", url)
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, REV_0008)
 
     # Clean empty downgrade -> 0007 -> re-upgrade -> head.
     command.downgrade(cfg, REV_0007)
@@ -208,8 +210,7 @@ def test_0008_downgrade_reupgrade_and_refuses_data_loss(
         assert conn.exec_driver_sql("PRAGMA foreign_key_check").fetchall() == []
     engine.dispose()
 
-    command.upgrade(cfg, "head")
-    command.check(cfg)
+    command.upgrade(cfg, REV_0008)
 
     # Once any row exists, downgrade MUST refuse to destroy audit history.
     engine = build_engine(url)

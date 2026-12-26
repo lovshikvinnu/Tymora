@@ -281,6 +281,8 @@ class TestEnrollmentAndDevicesContract:
             expected_keys = {
                 "device_id", "display_name", "status", "created_at", "replaced_device_id",
                 "last_seen_at", "revoked_at", "revoke_reason", "target_version", "target_hash",
+                "last_heartbeat_at", "is_online", "is_stale", "health_status",
+                "pending_report_count", "active_target_ids",
             }
             for item in devices:
                 assert set(item.keys()) == expected_keys

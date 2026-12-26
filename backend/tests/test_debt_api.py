@@ -707,6 +707,7 @@ class TestT5SecurityAndScopeBoundaries:
             }
             assert {p for p in route_paths if "/agent/" in p} == {
                 "/api/v1/agent/enrollments",
+                "/api/v1/agent/heartbeat",
                 "/api/v1/agent/state",
                 "/api/v1/agent/leases/renew",
                 "/api/v1/agent/leases/{lease_id}/report",
