@@ -829,3 +829,23 @@
   - Full backend regression suite (`backend/tests`): **`579 passed, 1291 warnings in 359.14s (0:05:59)`** (exit `0`; zero backend files modified).
   - `python -m pip check` → `No broken requirements found.` (exit `0`).
   - `git diff --check` → clean (exit `0`).
+
+## Run #38 — Milestone 3 Stage 3.4 Implementation Batch 05: Slices N + O (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-clock-accounting-pair-no` (based on merged `main` commit `48832d74894de023a0810b509210cf1c5df43fafa33c0c74bca0c0c2f762e0cb`, `PR #39`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -v backend/tests/test_agent_batch_05_compat.py
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`, Slices F–O): **`71 passed in 8.97s`** (exit `0`; up from `62`, `+3` Slice N clock/outbox tests + `+6` Slice O preference/cutoff/Win32-adapter tests).
+  - Cross-implementation compatibility (`backend/tests/test_agent_batch_05_compat.py`): **`1 passed, 4 warnings in 9.72s`** (exit `0`; real FastAPI enrollment, synchronized enforcement preferences, Ed25519/JCS signed lease, shared clock, immutable `report_outbox` persistence, real delivery to `POST /api/v1/agent/leases/{lease_id}/report`, and exact idempotent replay with `available_balance_seconds=588` = `600 - 12`, zero debt).
+  - Full backend regression suite (`backend/tests`): **`580 passed, 1294 warnings in 356.56s (0:05:56)`** (exit `0`; up from `579`, `+1` new compat test; zero backend production files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+- **Migrations / Dependencies:** Zero backend migrations, zero local agent SQLite migrations (`agent.db` remains v1), zero new runtime dependencies (`cryptography==51.0.1`).

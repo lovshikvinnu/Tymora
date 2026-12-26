@@ -2,7 +2,7 @@
 
 Standalone per-user Windows background enforcement agent package for **Tymora** (Milestone 3, Stage 3.4).
 
-## Implemented Scope (Batches 01–04 — Slices F, G, H, I, J, K, L, M)
+## Implemented Scope (Batches 01–05 — Slices F, G, H, I, J, K, L, M, N, O)
 
 - **Slice F — Bootstrap & Lifecycle:**
   - Explicit lifecycle state machine (`NEW`, `STARTING`, `RUNNING`, `STOPPING`, `STOPPED`, `FAILED`) with strict transition validation and no duplicate initialization.
@@ -42,10 +42,18 @@ Standalone per-user Windows background enforcement agent package for **Tymora** 
   - Standard-user detection strategy: Win32 `CreateToolhelp32Snapshot` + `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` for initial scan and low-frequency periodic reconciliation (default `15s`) + kernel `WaitForMultipleObjects` on `SYNCHRONIZE` handles for matched target process exit notifications.
   - PID-reuse-safe `ProcessInstanceKey(pid, creation_filetime_100ns, session_id)`, interactive-session isolation, unrelated child rejection, duplicate/out-of-order event rejection, failure degradation/recovery, and read-only `ActiveAppSnapshot` (multiple processes for one app count once; 60s transition grace aid only — never grants allowance or charges time).
   - Real Windows benchmarks (counts only, zero app names logged): process scan `297` processes (`126` accessible) in `68.29 ms` (`65.5 KiB` peak heap); cold full app discovery `190` entries (`101` available, `82` verified, `17` unsigned, `7` ambiguous, `82` unavailable) in `26.46 s` (`876.1 KiB` peak heap — run on-demand only, never inside the monitoring loop).
+- **Slice N — Shared Entertainment Clock & Durable Report Delivery (`tymora_agent/accounting/`):**
+  - `SharedEntertainmentClock` runs a single shared monotonic clock across all active verified configured apps (multiple apps/processes never multiply; productive apps don't cancel; 60s transition grace never charges or grants allowance; sleep/suspend, backward jumps, and monitor degradation never invent usage).
+  - Strictly gated on `ReconciliationOutcome.status == "reconciled"` with a verified `VerifiedLeaseContract` (never treats `health_state="recovering"` as permission); bounds `reported_active_seconds` to `[0, authorized_seconds]` and respects UTC expiry offline.
+  - `persist_lease_report()` and `deliver_pending_reports()` reuse the existing `report_outbox` schema verbatim (zero migrations, zero wallet/debt tables): transactional `BEGIN IMMEDIATE` persistence before send, immutable payload/key retry with bounded backoff, ambiguous `TransportError`/5xx retry safety, and permanent/4xx `needs_attention` marking.
+- **Slice O — Graceful Exhaustion & Cutoff (`tymora_agent/enforcement/`):**
+  - Strict `EnforcementPreferencesSnapshot` parser matching `GET /api/v1/agent/enforcement-preferences`.
+  - `ExhaustionController` (`authorized` → `save_warning` [default `30s`] → `graceful_close_requested` [default `30s`] → `blocked` | `needs_attention`) respecting all three UX modes (`close_and_lock`, `close_without_persistent_lock`, `keep_open_during_grace`); `authorized_grace_usage_seconds` is always `0`.
+  - Privacy-safe `Win32WindowActionAdapter` (`WM_CLOSE`, conservative `#32770`/disabled-owner save-prompt detection, zero title reading); force termination is off by default and never overrides an active save prompt.
 
 ## Explicitly Out of Scope (Later Slices)
 
-Lease issuance/renewal, usage accounting, shared entertainment clock, report-outbox delivery, app closing/blocking/termination, enforcement exhaustion UX, Named Pipe IPC, notifications, dashboard, installer/updater/uninstall, and Task Scheduler registration.
+Named Pipe IPC, foreground UI, React dashboard / Stage 3.5, installer/updater/uninstaller, Task Scheduler registration, new backend financial/accounting semantics, simultaneous multi-device sessions, browser/domain blocking, and kernel/admin enforcement.
 
 ## Running Tests
 
