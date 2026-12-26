@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-26  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Implementation (PR B implemented, open for review: owner-managed device friendly names and audit)**  
-**Latest Merged `main` Commit:** `e016e4d3362abf1f42b8c2f56560e8f667fba6232fbf0c20cb50555e033f5f7c` (`PR #30` atomic active-device enrollment cap).  
-**Active Implementation Branch:** `feat/m3-stage-3-4-device-friendly-name` (created from `main` at `e016e4d3362abf1f42b8c2f56560e8f667fba6232fbf0c20cb50555e033f5f7c`). Current slice: PR B — `PATCH /api/v1/devices/{device_id}/display-name`, dedicated append-only `DeviceManagementAudit` (`device_management_audits`), and Migration `0008_device_management_audits`.  
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–H (`PRs #21`–`#28`) are merged into `main`. PR H (#28) is merged as `948e5dd` and is part of `main`. Stage 3.4 architecture is accepted in ADR-019 and PR #29 is merged as `70bc581`. The owner explicitly authorized Stage 3.4 implementation on 2026-12-26. PR A (PR #30) is merged as `e016e4d`; PR B is limited to owner-managed device friendly-name changes and a dedicated audit record. Stage 3.5 (Dashboard) remains separately gated.** No GitHub Actions CI is configured; all reported tests ran locally.
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Implementation (PR A and PR B merged; PR C authorized: device heartbeat and health reporting)**  
+**Latest Merged `main` Commit:** `a7627d122c694550b9b6c0b40f35280517c09a0461104a621f3f6e46bb26a532` (`PR #31` audited device friendly-name management).  
+**Active Implementation Branch:** `feat/m3-stage-3-4-device-heartbeat-health` (created from `main` at `a7627d122c694550b9b6c0b40f35280517c09a0461104a621f3f6e46bb26a532`). Current slice: PR C — authenticated device heartbeat/status reporting, persisted health snapshot, and owner-facing freshness metadata; expected next migration `0009` after verifying the actual migration chain.  
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–H (`PRs #21`–`#28`) are merged into `main`. PR H (#28) is merged as `948e5dd` and is part of `main`. Stage 3.4 architecture is accepted in ADR-019 and PR #29 is merged as `70bc581`. The owner explicitly authorized Stage 3.4 implementation on 2026-12-26. PR A (PR #30) is merged as `e016e4d`; PR B (PR #31) is merged as `a7627d1` and adds owner-managed device friendly names, `DeviceManagementAudit`, and Migration `0008`. PR C is the only currently authorized implementation slice: authenticated device heartbeat/health reporting and owner-facing freshness metadata. Stage 3.5 (Dashboard) remains separately gated.** No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
@@ -27,7 +27,7 @@
 
 ---
 
-## 2. Stage 3.4 PR B Verification Snapshot (`2026-12-26`, Local)
+## 2. Completed PR B Verification Snapshot (`2026-12-26`, Local)
 
 - **Endpoint & contract:** `PATCH /api/v1/devices/{device_id}/display-name` (strict owner/browser + CSRF, required `Idempotency-Key`, trimmed 1–120 char `display_name`, `extra="forbid"`, returns `{device_id, display_name, replayed}`). Updates only `display_name` atomically under `BEGIN IMMEDIATE` without modifying `device_id`, `status`, credential material/version, enrollment/replacement provenance, targets, or session/lease bindings.
 - **Audit & migration:** Separate append-only `DeviceManagementAudit` (`device_management_audits`) table recording `action='display_name_changed'`, `previous_display_name`, `new_display_name`, `actor_reference`, `idempotency_key` (unique), and `created_at`. Added online-only Migration `0008_device_management_audits` (revises `0007_stage_3_3_agent_commands_and_recovery`, which is unchanged); refuses offline mode and refuses downgrade when audit rows exist.
@@ -93,7 +93,7 @@
 
 ---
 
-## 3. Architectural Boundaries Now Active in Code
+## 4. Architectural Boundaries Now Active in Code
 
 1. **Wallet vs Debt Separation:** Debt lives exclusively in `debt_lots` and `debt_repayment_allocations`; it never expires and never creates `wallet_transactions` rows or negative wallet balances.
 2. **Authoritative Consent & Exposure:** Extension quotes (`300s` TTL) create no debt or exposure; empty `{}` confirmations create immutable `ExtensionAuthorization` exposure (`<= 900s`, global `debt + active_exposure + new <= 3600s`); only positive accepted extension lease usage creates a `DebtLot`; `unsettled_missing` and unused released/revoked seconds create zero debt; every authorization mutation reconciles `consumed_seconds == SUM(debt_lots.amount_seconds)` fail-closed inside `BEGIN IMMEDIATE`.
@@ -105,12 +105,13 @@
 
 ---
 
-## 4. Current Authorized Gate
+## 5. Current Authorized Gate
 
 1. **Completed:** Stage 3.2 T6 closeout (`PR #19`), Stage 3.3 architecture baseline (`PR #20`), and Stage 3.3 PR A–H (`PR #21`–`#28`, latest merge `948e5dd`).
 2. **Completed (PR H):** T8 — Integration and release gate merged as PR #28 (`948e5dd`), including four end-to-end cross-component tests and the release/security audit.
 3. **Next Stages (separately gated; not authorized yet):**
    - **Stage 3.4:** Windows desktop enforcement agent (`FEAT-103`, `ADR-013`)
    - **Stage 3.5:** Web dashboard UI (`FEAT-007`)
-4. **Authorization:** Stage 3.4 implementation is authorized. PR A (PR #30) is merged as `e016e4d`. PR B (owner-managed device friendly-name changes, `device_management_audits`, and Migration `0008_device_management_audits`) is implemented and open for independent review (not merged). This does **not** authorize heartbeat/health reporting, enforcement preferences, temporary exclusions, Windows agent runtime, Stage 3.5, or a production release tag.
-5. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.
+4. **Authorization:** Stage 3.4 implementation is authorized. PR A (#30) and PR B (#31) are merged (latest `main` `a7627d1`). PR C is authorized only for authenticated device heartbeat/health reporting and owner-facing freshness metadata. Enforcement preferences, temporary exclusions, Windows runtime, Stage 3.5, and production release remain gated.
+5. **Current PR C contract:** 60-second heartbeat cadence; 120-second online threshold; server-owned timestamps; HMAC + persistent nonce replay protection; privacy-minimal health state, pending report count, and active configured target IDs only. `last_seen_at` retains its existing all-authenticated-request meaning; heartbeat freshness uses a separate timestamp.
+6. **Workspace Hygiene:** Preserve pre-existing untracked `graphify-out/` and `scripts/` directories.
