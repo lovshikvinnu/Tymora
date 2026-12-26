@@ -110,6 +110,7 @@ class TestDatabaseInfrastructureAndMigrations:
             "idempotency_records",
             "enforcement_devices",
             "enforcement_enrollment_tokens",
+            "enforcement_preferences",
             "device_credential_audits",
             "device_management_audits",
             "enforcement_targets",

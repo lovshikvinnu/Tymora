@@ -77,8 +77,7 @@ def test_0009_upgrade_preserves_0008_data_and_matches_models(
         )
     engine.dispose()
 
-    command.upgrade(cfg, "head")
-    command.check(cfg)
+    command.upgrade(cfg, REV_0009)
 
     engine = build_engine(url)
     cols = {c["name"] for c in inspect(engine).get_columns("enforcement_devices")}
@@ -102,6 +101,9 @@ def test_0009_upgrade_preserves_0008_data_and_matches_models(
         assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
         assert conn.exec_driver_sql("PRAGMA busy_timeout").scalar_one() == 5000
     engine.dispose()
+
+    command.upgrade(cfg, "head")
+    command.check(cfg)
 
 
 def test_0009_check_constraints_enforced(
@@ -159,9 +161,9 @@ def test_0009_downgrade_reupgrade_and_refuses_data_loss(
 ) -> None:
     cfg, url = _cfg(tmp_path / "downgrade_0009.db")
     monkeypatch.setenv("TYMORA_DATABASE_URL", url)
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, REV_0009)
 
-    # Clean empty downgrade -> 0008 -> re-upgrade -> head.
+    # Clean empty downgrade -> 0008 -> re-upgrade -> 0009.
     command.downgrade(cfg, REV_0008)
     engine = build_engine(url)
     cols_down = {c["name"] for c in inspect(engine).get_columns("enforcement_devices")}
@@ -171,8 +173,7 @@ def test_0009_downgrade_reupgrade_and_refuses_data_loss(
         assert conn.exec_driver_sql("PRAGMA foreign_key_check").fetchall() == []
     engine.dispose()
 
-    command.upgrade(cfg, "head")
-    command.check(cfg)
+    command.upgrade(cfg, REV_0009)
 
     # Once any heartbeat column is populated, downgrade MUST refuse to destroy data.
     engine = build_engine(url)
