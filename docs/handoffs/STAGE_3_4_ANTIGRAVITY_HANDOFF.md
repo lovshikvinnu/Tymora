@@ -2,10 +2,10 @@
 
 - **Feature:** FEAT-103
 - **Stage:** Milestone 3 Stage 3.4
-- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. PR A (atomic active-device enrollment cap) merged in PR #30 (`e016e4d`). PR B (#31) merged as `a7627d1`; it adds audited friendly-name management and Migration `0008_device_management_audits` (`542` local backend tests passed before merge). PR C (`POST /api/v1/agent/heartbeat`, extended `GET /api/v1/devices`, Migration `0009_device_heartbeat_health`) is implemented and open for independent review (not merged; `550` local backend tests passed).
+- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. PR A (#30 @ `e016e4d`), PR B (#31 @ `a7627d1`, Migration `0008`), and PR C (#32 @ `bfcd979`, Migration `0009`) are merged. PR D (`GET`/`PUT /api/v1/enforcement-preferences`, `GET /api/v1/agent/enforcement-preferences`, singleton `EnforcementPreferences`, Migration `0010_enforcement_preferences`) is implemented and open for independent review (not merged; `559` local backend tests passed). PR E (temporary app exclusions) remains separately gated.
 - **Architecture source of truth:** [MILESTONE_3_STAGE_3_4_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_3_4_ARCHITECTURE.md)
 - **Repository:** `lovshikvinnu/Tymora`
-- **Expected baseline:** `main` after PR #31 merge (`a7627d122c694550b9b6c0b40f35280517c09a0461104a621f3f6e46bb26a532`); verify current HEAD before implementation.
+- **Expected baseline:** `main` after PR #32 merge (`bfcd979d8dfb368449a99be573c938995e808e0557800a96b286233fe3b650f9`); verify current HEAD before implementation.
 - **PR #28:** Merged as `948e5dd`; its T8 tests and audit work are part of the Stage 3.3 baseline.
 
 ## 1. Mandatory instruction to Antigravity

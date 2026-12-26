@@ -260,3 +260,43 @@ class DeviceRequestNonce(Base):
     request_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class EnforcementPreferences(Base):
+    """Singleton UX enforcement preferences synchronized to enrolled agents (Stage 3.4 PR D)."""
+
+    __tablename__ = "enforcement_preferences"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_enforcement_preferences_singleton_id"),
+        CheckConstraint("schema_version = 1", name="ck_enforcement_preferences_schema_version"),
+        CheckConstraint("revision >= 1", name="ck_enforcement_preferences_revision"),
+        CheckConstraint(
+            "exhaustion_mode IN ('close_and_lock', 'close_without_persistent_lock', 'keep_open_during_grace')",
+            name="ck_enforcement_preferences_exhaustion_mode",
+        ),
+        CheckConstraint("save_warning_seconds BETWEEN 0 AND 120", name="ck_enforcement_preferences_save_warning"),
+        CheckConstraint("close_wait_seconds BETWEEN 0 AND 120", name="ck_enforcement_preferences_close_wait"),
+        CheckConstraint("notify_low_balance IN (0, 1)", name="ck_enforcement_preferences_notify_low_balance"),
+        CheckConstraint("notify_exhaustion IN (0, 1)", name="ck_enforcement_preferences_notify_exhaustion"),
+        CheckConstraint("notify_save_work IN (0, 1)", name="ck_enforcement_preferences_notify_save_work"),
+        CheckConstraint("notify_extension_debt IN (0, 1)", name="ck_enforcement_preferences_notify_extension_debt"),
+        CheckConstraint("notify_agent_health IN (0, 1)", name="ck_enforcement_preferences_notify_agent_health"),
+        CheckConstraint("notify_connectivity IN (0, 1)", name="ck_enforcement_preferences_notify_connectivity"),
+        CheckConstraint("notify_temporary_exclusion IN (0, 1)", name="ck_enforcement_preferences_notify_temporary_exclusion"),
+        CheckConstraint("default_extension_seconds BETWEEN 1 AND 900", name="ck_enforcement_preferences_default_extension"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    schema_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    exhaustion_mode: Mapped[str] = mapped_column(String(36), nullable=False, default="close_and_lock")
+    save_warning_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
+    close_wait_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
+    notify_low_balance: Mapped[bool] = mapped_column(nullable=False, default=True)
+    notify_exhaustion: Mapped[bool] = mapped_column(nullable=False, default=True)
+    notify_save_work: Mapped[bool] = mapped_column(nullable=False, default=True)
+    notify_extension_debt: Mapped[bool] = mapped_column(nullable=False, default=True)
+    notify_agent_health: Mapped[bool] = mapped_column(nullable=False, default=True)
+    notify_connectivity: Mapped[bool] = mapped_column(nullable=False, default=True)
+    notify_temporary_exclusion: Mapped[bool] = mapped_column(nullable=False, default=True)
+    default_extension_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=300)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

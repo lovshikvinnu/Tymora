@@ -26,6 +26,7 @@ AGENT_HMAC_HEADERS = (
 
 _OWNER_ROUTE_PREFIXES = (
     "/api/v1/devices",
+    "/api/v1/enforcement-preferences",
     "/api/v1/sessions",
     "/api/v1/policy",
     "/api/v1/wallet",
@@ -38,6 +39,7 @@ _OWNER_ROUTE_PREFIXES = (
 # remain Host-checked per ADR-006 while still rejecting all non-browser mutations.
 _STRICT_BROWSER_ONLY_OWNER_PREFIXES = (
     "/api/v1/devices",
+    "/api/v1/enforcement-preferences",
     "/api/v1/entertainment-sessions",
 )
 _ENROLLMENT_PATH = "/api/v1/agent/enrollments"
