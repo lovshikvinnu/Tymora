@@ -791,3 +791,41 @@
   - Full backend regression suite (`backend/tests`): **`579 passed, 1291 warnings in 376.75s (0:06:16)`** (exit `0`; zero backend files modified).
   - `python -m pip check` → `No broken requirements found.` (exit `0`).
   - `git diff --check` → clean (exit `0`).
+
+## Run #36 — Milestone 3 Stage 3.4 Implementation Batch 04: Slices L + M (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-app-discovery-monitoring-pair-lm` (based on merged `main` commit `4bf72238af2b60aac6b5365324855da74eb1da6449e784ff610c82ad6f292b69`, `PR #38`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`, Slices F–M): **`58 passed in 6.80s`** (exit `0`; up from `49`, `+5` Slice L discovery/identity tests incl. real Windows Authenticode & NTFS junction canonicalization + `+4` Slice M monitoring tests incl. real Win32 Toolhelp process scan & kernel `SYNCHRONIZE` exit notification).
+  - Full backend regression suite (`backend/tests`, incl. `test_agent_batch_02_compat.py` and `test_agent_batch_03_compat.py`): **`579 passed, 1291 warnings in 358.58s (0:05:58)`** (exit `0`; zero backend files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).
+- **Real Windows Benchmarks (standard user, zero elevation, counts only — zero app names recorded):**
+  - Win32 process scan (`Win32ProcessInspector`): `SESSION_ID=1 PROCS=297 ACCESSIBLE=126 SCAN_MS=68.29 CUR_KB=61.5 PEAK_KB=65.5` (~0.45% of one core at `15s` reconciliation cadence).
+  - Cold full app discovery (`discover_installed_applications(compute_hash=False)`): `TOTAL=190 AVAIL=101 UNAVAIL=82 AMBIG=7 VERIFIED=82 UNSIGNED=17 DISCOVERY_MS=26464.3 PEAK_KB=876.1`.
+- **Dependencies:** Zero new runtime dependencies added (`windows_agent/requirements.txt` unchanged at `cryptography==51.0.1`).
+
+## Run #37 — PR #39 Independent Review Corrections (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-app-discovery-monitoring-pair-lm` (review fixes for `PR #39`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `cryptography 51.0.1`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`): **`62 passed in 7.37s`** (exit `0`; up from `58`, `+4` new regression tests covering same-size/same-`mtime_ns` executable replacement after cache removal, explicit `verified_no_signer_id` + missing thumbprint `MISSING_SIGNER_IDENTITY` enforcement, mocked `WAIT_FAILED` degradation/periodic fallback + real Win32 `WaitForMultipleObjects` invalid-handle `KernelWaitError`, and strict MS-SHLLINK `LinkInfo` adversarial header/offset/overlap/alignment/truncation validation).
+  - Full backend regression suite (`backend/tests`): **`579 passed, 1291 warnings in 359.14s (0:05:59)`** (exit `0`; zero backend files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).

@@ -2,15 +2,15 @@
 
 - **Feature:** FEAT-103
 - **Stage:** Milestone 3 Stage 3.4
-- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. Backend PR A–E (`#30`–`#34`, PR #34 @ `b0252d3`), **Batch 01 (PR #36, Slices F + G, merged at `decd08df02e3cd9b9b37c9525b7638c239cfba87938c14ca17515bea6e023ba1`)**, and **Batch 02 (PR #37, Slices H + I, merged at `f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79`)** are merged. **Implementation Batch 03 (Slices J + K — Ed25519/JCS/cert/KRL/lease cryptographic verification and `GET /api/v1/agent/state` reconciliation)** is implemented on `feat/m3-stage-3-4-crypto-reconciliation-pair-jk` and open for independent review (not merged). Subsequent Windows agent slices and Stage 3.5 remain separately gated.
+- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. Backend PR A–E (`#30`–`#34`, PR #34 @ `b0252d3`), **Batch 01 (PR #36, Slices F + G, merged at `decd08df02e3cd9b9b37c9525b7638c239cfba87938c14ca17515bea6e023ba1`)**, **Batch 02 (PR #37, Slices H + I, merged at `f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79`)**, and **Batch 03 (PR #38, Slices J + K, merged at `4bf72238af2b60aac6b5365324855da74eb1da6449e784ff610c82ad6f292b69`)** are merged. **Implementation Batch 04 (Slices L + M — installed application discovery/identity and Windows process monitoring foundation)** is implemented on `feat/m3-stage-3-4-app-discovery-monitoring-pair-lm` and open for independent review (not merged). Batch 05+ and Stage 3.5 remain separately gated.
 - **Architecture source of truth:** [MILESTONE_3_STAGE_3_4_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_3_4_ARCHITECTURE.md)
 - **Repository:** `lovshikvinnu/Tymora`
-- **Expected baseline:** `main` after PR #37 merge (`f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79`); verify current HEAD before implementation.
+- **Expected baseline:** `main` after PR #38 merge (`4bf72238af2b60aac6b5365324855da74eb1da6449e784ff610c82ad6f292b69`); verify current HEAD before implementation.
 - **PR #28:** Merged as `948e5dd`; its T8 tests and audit work are part of the Stage 3.3 baseline.
 
 ## 1. Mandatory instruction to Antigravity
 
-Implementation Batch 02 (**PR #37**, Slices H + I) is **merged** into `main` at `f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79` (merged baseline: `39 passed` Windows agent tests, `577 passed` backend tests, `pip check` clean, `git diff --check` clean). **Batch 03 (Slices J + K: cryptographic verification and `GET /api/v1/agent/state` reconciliation)** is implemented on `feat/m3-stage-3-4-crypto-reconciliation-pair-jk` and **open for independent review (not merged)**. **No further implementation is authorized while Batch 03 remains unmerged.** Later Windows agent slices (lease renewal/usage accounting, outbox delivery, process discovery/monitoring, enforcement/blocking, Named Pipe IPC, installer/Task Scheduler), Stage 3.5 dashboard, and any subsequent work remain separately gated.
+Implementation Batch 03 (**PR #38**, Slices J + K) is **merged** into `main` at `4bf72238af2b60aac6b5365324855da74eb1da6449e784ff610c82ad6f292b69` (merged baseline: `49 passed` Windows agent tests, `579 passed` backend tests, `pip check` clean, `git diff --check` clean). **Batch 04 (Slices L + M: installed application discovery/identity and Windows process monitoring foundation)** is implemented on `feat/m3-stage-3-4-app-discovery-monitoring-pair-lm` and **open for independent review (not merged)**. **No further implementation is authorized while Batch 04 remains unmerged.** Batch 05+ (lease renewal/usage accounting, shared entertainment clock, report outbox delivery, app blocking/termination, Named Pipe IPC, installer/updater/Task Scheduler) and Stage 3.5 dashboard remain separately gated.
 
 Implementation execution rules (for future authorized slices only):
 1. Fetch current `main` and verify its exact HEAD; do not assume it is still the baseline SHA above.
@@ -20,15 +20,14 @@ Implementation execution rules (for future authorized slices only):
 5. Keep Stage 3.4 separate from Stage 3.5 dashboard implementation.
 6. Work in small, reviewable PRs with exact scope, tests, migration evidence, security review, and release gates. Do not merge with blocking findings or unreviewed head changes.
 
-## 2. Current batch under review — Batch 03: Slices J + K (open, unmerged)
+## 2. Current batch under review — Batch 04: Slices L + M (open, unmerged)
 
-- **PR #37 (Batch 02: Slices H + I)** is **merged** into `main` at `f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79` (`39 passed` Windows agent tests, `577 passed, 1288 warnings` backend tests, `pip check` clean, `git diff --check` clean; see `TEST_RESULTS.md` Run #33).
-- **PR E (`PR #34`, Migration `0011_temporary_target_exclusions`)** is **merged** into `main` at `b0252d351c07370b4a1301fe1984f762ce7e56f4381fbd247d77a4d284f8986c`.
+- **PR #38 (Batch 03: Slices J + K)** is **merged** into `main` at `4bf72238af2b60aac6b5365324855da74eb1da6449e784ff610c82ad6f292b69` (`49 passed` Windows agent tests, `2 passed` compat, `579 passed, 1291 warnings` backend tests, `pip check` clean, `git diff --check` clean; see `TEST_RESULTS.md` Run #35).
 - **PR #35** is a separate docs-only reconciliation PR and must not be modified or merged here.
-- **Active branch:** `feat/m3-stage-3-4-crypto-reconciliation-pair-jk` (from `f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79`).
-- **Implemented scope:** Slice J (Ed25519, RFC 8785 JCS, pinned offline root key, root-signed signing certificate & KRL verification, signed lease verification; pinned `cryptography==51.0.1`) and Slice K (authenticated `GET /api/v1/agent/state`, strict schema & canonical target/exclusion consistency verification, KRL anti-rollback persistence, optional signed-lease verification, fail-closed startup recovery).
-- **Verification (Run #34):** `windows_agent/` **`46 passed in 7.24s`**, `backend/tests/test_agent_batch_03_compat.py` **`2 passed in 3.80s`**, full `backend/tests` **`579 passed, 1291 warnings in 386.62s (0:06:26)`**, `pip check` clean, `git diff --check` clean.
-- **Out of scope (separately gated):** Lease renewal/usage accounting, report outbox delivery, process discovery/monitoring, app blocking/termination, Named Pipe IPC, installer/updater/Task Scheduler, and Stage 3.5 dashboard.
+- **Active branch:** `feat/m3-stage-3-4-app-discovery-monitoring-pair-lm` (from `4bf72238af2b60aac6b5365324855da74eb1da6449e784ff610c82ad6f292b69`).
+- **Implemented scope:** Slice L (installed app discovery via Start Menu `.lnk` parser + Registry Uninstall keys, manual executable fallback, Win32 `GetFinalPathNameByHandleW` canonicalization, Authenticode `WinVerifyTrust`, versioned `ApplicationIdentity`) and Slice M (standard-user Win32 Toolhelp snapshot + kernel `SYNCHRONIZE`/`WaitForMultipleObjects` exit notifications + `15s` periodic reconciliation + PID-reuse safety + verified grouping + read-only `ActiveAppSnapshot`).
+- **Verification (Run #36):** `windows_agent/` **`58 passed in 6.80s`**, full `backend/tests` **`579 passed, 1291 warnings in 358.58s (0:05:58)`**, `pip check` clean, `git diff --check` clean. Real Windows benchmarks: process scan `68.29 ms` (`65.5 KiB` peak), cold app discovery `26.46 s` (`876.1 KiB` peak).
+- **Out of scope (separately gated):** Lease renewal/usage accounting, shared entertainment clock, report outbox delivery, app blocking/termination, Named Pipe IPC, installer/updater/Task Scheduler, and Stage 3.5 dashboard.
 
 ## 3. Baseline facts to verify
 
