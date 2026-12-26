@@ -2,7 +2,7 @@
 
 Standalone per-user Windows background enforcement agent package for **Tymora** (Milestone 3, Stage 3.4).
 
-## Implemented Scope (Batches 01–02 — Slices F, G, H, I)
+## Implemented Scope (Batches 01–03 — Slices F, G, H, I, J, K)
 
 - **Slice F — Bootstrap & Lifecycle:**
   - Explicit lifecycle state machine (`NEW`, `STARTING`, `RUNNING`, `STOPPING`, `STOPPED`, `FAILED`) with strict transition validation and no duplicate initialization.
@@ -24,10 +24,19 @@ Standalone per-user Windows background enforcement agent package for **Tymora** 
   - Exact ADR-018 HMAC-SHA256 request signing (byte-for-byte matched against `backend/app/core/crypto.py` in cross-implementation tests; zero `backend.app` imports in `windows_agent/`).
   - Single-use D7 enrollment redemption (`POST /api/v1/agent/enrollments`, no `Idempotency-Key`, no HMAC, no retries after ambiguous failure, immediate DPAPI persistence before authenticated use).
   - Privacy-minimal heartbeat (`POST /api/v1/agent/heartbeat`, default `recovering`, 60s cadence, bounded backoff, non-overlapping lock, fail-closed `needs_attention` on auth/revocation errors, `stop(timeout)` returns `bool` indicating whether thread terminated). **Note:** `HeartbeatWorker` is a tested standalone component not yet wired into the default `python -m tymora_agent` entrypoint (pending startup reconciliation and enrollment configuration in a subsequent batch).
+- **Slice J — Cryptographic Verification (`tymora_agent/security/{jcs,ed25519_verify}.py`):**
+  - Pinned runtime dependency `cryptography==51.0.1` (matching `backend/requirements.txt`).
+  - Strict RFC 8785 JCS canonicalization matching Stage 3.3 D5 (UTF-16 code-unit sort, unpaired surrogate rejection, no floats/Decimals/NaN/Inf, safe integer bounds, unescaped `/`, zero backend imports).
+  - Immutable `PinnedTrustAnchor` (Ed25519 offline root public key; raw/base64url/PEM SPKI constructors; never constructed from unverified responses).
+  - Strict verification of root-signed online signing certificates (`Tymora-SigningCert-v1\n`), root-signed Key Revocation Lists (`Tymora-KeyRevocation-v1\n`, expiry + rollback rejection), and Ed25519/JCS signed lease contracts (`Tymora-Lease-v1\n`, full device/session/lease/sequence/entitlement/target-hash/kid/validity/revocation binding checks).
+- **Slice K — Backend State Reconciliation (`tymora_agent/reconciliation/`):**
+  - Authenticated `BackendHttpClient.get_agent_state()` calling `GET /api/v1/agent/state`.
+  - Strict `AgentStateResponse` schema parser (`parse_agent_state`), canonical JCS target snapshot SHA-256 + UTF-16 order + `effective_target_keys` + temporary-exclusion consistency verification, ±60s clock-skew validation, KRL anti-rollback persistence (`last_verified_krl_version` in `agent_metadata`), optional signed-lease verification, and append-only `recovery_journal` recording inside `BEGIN IMMEDIATE`.
+  - Fail-closed outcomes (`reconciled`, `recovering`, `needs_attention`); never estimates usage, never invents lease time, never writes wallet/debt tables, and keeps `health_state='recovering'` until monitoring/enforcement are implemented.
 
 ## Explicitly Out of Scope (Later Slices)
 
-Ed25519/JCS lease verification, signing-certificate & KRL validation, `GET /api/v1/agent/state` reconciliation, lease issuance/renewal, usage accounting, report-outbox delivery, process discovery/monitoring, app closing/blocking, Named Pipe IPC, notifications, dashboard, installer, and Task Scheduler registration.
+Lease issuance/renewal, usage accounting, report-outbox delivery, process discovery/monitoring, app closing/blocking, Named Pipe IPC, notifications, dashboard, installer, and Task Scheduler registration.
 
 ## Running Tests
 

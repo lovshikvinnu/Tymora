@@ -2,15 +2,15 @@
 
 - **Feature:** FEAT-103
 - **Stage:** Milestone 3 Stage 3.4
-- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. Backend PR A–E (`#30`–`#34`, PR #34 @ `b0252d3`) and **Batch 01 (PR #36, Slices F + G, merged at `decd08df02e3cd9b9b37c9525b7638c239cfba87938c14ca17515bea6e023ba1`)** are merged. **Implementation Batch 02 (Slices H + I — DPAPI credential custody and authenticated backend HTTP/HMAC/heartbeat client)** is implemented on `feat/m3-stage-3-4-dpapi-auth-client-pair-hi` and open for independent review (not merged). Subsequent Windows agent slices and Stage 3.5 remain separately gated.
+- **Status:** Architecture accepted; owner authorized implementation on 2026-12-26. Backend PR A–E (`#30`–`#34`, PR #34 @ `b0252d3`), **Batch 01 (PR #36, Slices F + G, merged at `decd08df02e3cd9b9b37c9525b7638c239cfba87938c14ca17515bea6e023ba1`)**, and **Batch 02 (PR #37, Slices H + I, merged at `f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79`)** are merged. **Implementation Batch 03 (Slices J + K — Ed25519/JCS/cert/KRL/lease cryptographic verification and `GET /api/v1/agent/state` reconciliation)** is implemented on `feat/m3-stage-3-4-crypto-reconciliation-pair-jk` and open for independent review (not merged). Subsequent Windows agent slices and Stage 3.5 remain separately gated.
 - **Architecture source of truth:** [MILESTONE_3_STAGE_3_4_ARCHITECTURE.md](../planning/MILESTONE_3_STAGE_3_4_ARCHITECTURE.md)
 - **Repository:** `lovshikvinnu/Tymora`
-- **Expected baseline:** `main` after PR #36 merge (`decd08df02e3cd9b9b37c9525b7638c239cfba87938c14ca17515bea6e023ba1`); verify current HEAD before implementation.
+- **Expected baseline:** `main` after PR #37 merge (`f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79`); verify current HEAD before implementation.
 - **PR #28:** Merged as `948e5dd`; its T8 tests and audit work are part of the Stage 3.3 baseline.
 
 ## 1. Mandatory instruction to Antigravity
 
-Implementation Batch 02 (**Slices H + I**: DPAPI credential custody and authenticated backend HTTP/HMAC/heartbeat client) is currently implemented and **open for independent review (not merged)**. **No further implementation is authorized while Batch 02 remains unmerged.** Later Windows agent slices (Ed25519/JCS/KRL verification, `agent/state` reconciliation, leases, outbox delivery, process monitoring, enforcement, Named Pipe IPC, installer/Task Scheduler), Stage 3.5 dashboard, and any subsequent work remain separately gated.
+Implementation Batch 02 (**PR #37**, Slices H + I) is **merged** into `main` at `f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79` (merged baseline: `39 passed` Windows agent tests, `577 passed` backend tests, `pip check` clean, `git diff --check` clean). **Batch 03 (Slices J + K: cryptographic verification and `GET /api/v1/agent/state` reconciliation)** is implemented on `feat/m3-stage-3-4-crypto-reconciliation-pair-jk` and **open for independent review (not merged)**. **No further implementation is authorized while Batch 03 remains unmerged.** Later Windows agent slices (lease renewal/usage accounting, outbox delivery, process discovery/monitoring, enforcement/blocking, Named Pipe IPC, installer/Task Scheduler), Stage 3.5 dashboard, and any subsequent work remain separately gated.
 
 Implementation execution rules (for future authorized slices only):
 1. Fetch current `main` and verify its exact HEAD; do not assume it is still the baseline SHA above.
@@ -20,21 +20,15 @@ Implementation execution rules (for future authorized slices only):
 5. Keep Stage 3.4 separate from Stage 3.5 dashboard implementation.
 6. Work in small, reviewable PRs with exact scope, tests, migration evidence, security review, and release gates. Do not merge with blocking findings or unreviewed head changes.
 
-## 2. Current slice under review — PR E: Temporary App Exclusions (open, unmerged)
+## 2. Current batch under review — Batch 03: Slices J + K (open, unmerged)
 
-PR D (`PR #33`, `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`, Migration `0010_enforcement_preferences`) is **merged** into `main`.
-
-PR E (branch `feat/m3-stage-3-4-temporary-app-exclusions`, baseline `53e1a8a4a01a47341db02727dc7cf73a46148329f6e6bc6a64da70b69b95ea2b`) is **implemented and open for independent review (not merged)**. Do not start Windows runtime or modify PR E scope except to address review findings.
-
-**Implemented PR E scope**
-- `TargetTemporaryExclusion` (`target_temporary_exclusions`) and append-only `TargetExclusionAudit` (`target_exclusion_audits`) models; fixed `1,800s` duration; immutable `(target_id, target_key, target_display_name)` audit snapshot surviving target removal/replacement; SQLite `BEFORE UPDATE`/`BEFORE DELETE` triggers enforcing DB-level audit immutability; operation-scoped non-unique `ix_target_exclusion_audits_op_idempotency` on `(operation, idempotency_key)` paired with `request_hash` and `device_id`/`exclusion_id` checks for post-7-day cache-prune replay/conflict safety.
-- Online-only Alembic Migration `0011_temporary_target_exclusions` revising `0010_enforcement_preferences` (Migrations `0007`–`0010` unchanged); refuses offline mode and refuses downgrade when exclusion/audit history exists.
-- Owner endpoints under `/api/v1/devices/{device_id}/target-exclusions`: `GET` (strictly read-only), `POST` (create fixed 30-min exclusion), and `POST /{exclusion_id}/restore` (early restore), all under strict browser-only security/CSRF, required `Idempotency-Key` on mutations, `extra="forbid"`, `Cache-Control: no-store`, and `Pragma: no-cache`.
-- Agent read-only visibility via extended `GET /api/v1/agent/state` (`target_exclusions`, `targets.effective_target_keys`, `targets.items[].target_id`/`effectively_excluded`, `Pragma: no-cache`), preserving `require_authenticated_device` HMAC authentication and device isolation.
-- Safe-boundary reconciliation inside `BEGIN IMMEDIATE` in `lease_service.renew_lease` (before next lease issuance), `lease_service.report_lease`, and `command_service.complete_command` (active devices only). Signed leases and historical target snapshots are never mutated; `EnforcementTarget.enabled` is never set to `false`. `PUT /api/v1/devices/{device_id}/targets` keeps its frozen Stage 3.3 immediate-snapshot contract (new immutable snapshot version; issued leases keep their own bound snapshot hash); `expires_at` is earliest eligibility and `expiry_elapsed=true` does not imply already restored.
-- Verification: `40 passed` focused (`test_migration_0011.py`, `test_target_exclusions.py`, `test_database.py`), `575 passed, 1285 warnings in 354.40s` full suite, `ALEMBIC_LIFECYCLE_OK` (`table_count=34`, `rev=0011_temporary_target_exclusions`, `fk_check=[]`, both audit immutability triggers present), `pip check` clean, `git diff --check` clean.
-
-**Next stage (separately gated, NOT authorized yet):** Windows enforcement agent runtime. Do not begin Windows runtime or Stage 3.5 until PR E is merged and explicitly authorized.
+- **PR #37 (Batch 02: Slices H + I)** is **merged** into `main` at `f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79` (`39 passed` Windows agent tests, `577 passed, 1288 warnings` backend tests, `pip check` clean, `git diff --check` clean; see `TEST_RESULTS.md` Run #33).
+- **PR E (`PR #34`, Migration `0011_temporary_target_exclusions`)** is **merged** into `main` at `b0252d351c07370b4a1301fe1984f762ce7e56f4381fbd247d77a4d284f8986c`.
+- **PR #35** is a separate docs-only reconciliation PR and must not be modified or merged here.
+- **Active branch:** `feat/m3-stage-3-4-crypto-reconciliation-pair-jk` (from `f59edd8f8e3721bbf659bc242e5e26b9513e93e3a9cb7fab3d37192d07193d79`).
+- **Implemented scope:** Slice J (Ed25519, RFC 8785 JCS, pinned offline root key, root-signed signing certificate & KRL verification, signed lease verification; pinned `cryptography==51.0.1`) and Slice K (authenticated `GET /api/v1/agent/state`, strict schema & canonical target/exclusion consistency verification, KRL anti-rollback persistence, optional signed-lease verification, fail-closed startup recovery).
+- **Verification (Run #34):** `windows_agent/` **`46 passed in 7.24s`**, `backend/tests/test_agent_batch_03_compat.py` **`2 passed in 3.80s`**, full `backend/tests` **`579 passed, 1291 warnings in 386.62s (0:06:26)`**, `pip check` clean, `git diff --check` clean.
+- **Out of scope (separately gated):** Lease renewal/usage accounting, report outbox delivery, process discovery/monitoring, app blocking/termination, Named Pipe IPC, installer/updater/Task Scheduler, and Stage 3.5 dashboard.
 
 ## 3. Baseline facts to verify
 

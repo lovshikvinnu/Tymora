@@ -526,3 +526,21 @@ def test_real_loopback_socket_timeout_redirect_and_response_size() -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
+
+
+def test_http_client_rejects_duplicate_json_object_keys() -> None:
+    cred = _make_credential()
+    for raw in (
+        b'{"status":"revoked","status":"active"}',
+        b'{"device":{"status":"revoked","status":"active"}}',
+        b'{"items":[{"id":1,"id":2}]}',
+        b'{"x":NaN}',
+    ):
+        resp = RawHttpResponse(200, {"content-type": "application/json"}, raw)
+        client = BackendHttpClient("https://hub.example.com", transport=lambda *_a, r=resp: r)
+        with pytest.raises(MalformedResponseError, match="unambiguous"):
+            client.send_authenticated(
+                credential=cred,
+                method="GET",
+                raw_path_and_query=b"/api/v1/agent/state",
+            )
