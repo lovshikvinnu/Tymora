@@ -1,10 +1,10 @@
 # Tymora Current Engineering Handoff
 
 **Handoff Date:** 2026-12-26  
-**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Implementation (PR A: atomic active-device enrollment cap)**  
-**Latest Merged `main` Commit:** `70bc581e776de63a834997771279cfa0107b54756023de4258e31633cebf808a` (`PR #29` Stage 3.4 architecture baseline).  
-**Active Implementation Branch:** `feat/m3-stage-3-4-device-management` (created from `main` at `70bc581e776de63a834997771279cfa0107b54756023de4258e31633cebf808a`). PR A scope: configurable atomic active-device enrollment cap only. No application code has been committed yet.  
-**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–H (`PRs #21`–`#28`) are merged into `main`. PR H (#28) is merged as `948e5dd` and is part of `main`. Stage 3.4 architecture is accepted in ADR-019 and PR #29 is merged as `70bc581`. The owner explicitly authorized Stage 3.4 implementation on 2026-12-26. PR A is limited to the atomic enrollment cap. Stage 3.5 (Dashboard) remains separately gated.** No GitHub Actions CI is configured; all reported tests ran locally.
+**Current Development Phase:** Tymora — **Milestone 3 Stage 3.4 Implementation (PR B: owner-managed device friendly names and audit)**  
+**Latest Merged `main` Commit:** `e016e4d3362abf1f42b8c2f56560e8f667fba6232fbf0c20cb50555e033f5f7c` (`PR #30` atomic active-device enrollment cap).  
+**Active Implementation Branch:** `feat/m3-stage-3-4-device-friendly-name` (created from `main` at `e016e4d3362abf1f42b8c2f56560e8f667fba6232fbf0c20cb50555e033f5f7c`). Current authorized slice: PR B — owner-managed device friendly-name changes with a dedicated append-only audit record.  
+**Authorization Boundary:** Milestones 1–2 (`PR #9`), Stage 0 (`PR #11`), Stage 3.1 (`PR #12`), Stage 3.2 (`PRs #14`–`#19`), Stage 3.3 architecture baseline (`PR #20`), and **Stage 3.3 PR A–H (`PRs #21`–`#28`) are merged into `main`. PR H (#28) is merged as `948e5dd` and is part of `main`. Stage 3.4 architecture is accepted in ADR-019 and PR #29 is merged as `70bc581`. The owner explicitly authorized Stage 3.4 implementation on 2026-12-26. PR A (PR #30) is merged as `e016e4d`; PR B is limited to owner-managed device friendly-name changes and a dedicated audit record. Stage 3.5 (Dashboard) remains separately gated.** No GitHub Actions CI is configured; all reported tests ran locally.
 
 ---
 
