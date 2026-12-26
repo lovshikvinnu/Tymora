@@ -735,3 +735,20 @@
   - Full backend regression suite (`backend/tests`): **`577 passed, 1288 warnings in 388.52s (0:06:28)`** (exit `0`; zero backend files modified).
   - `python -m pip check` → `No broken requirements found.` (exit `0`).
   - `git diff --check` → clean (exit `0`).
+
+## Run #33 — PR #37 Final Credential Recovery Hardening (`2026-12-26`, Local)
+
+- **Branch:** `feat/m3-stage-3-4-dpapi-auth-client-pair-hi` (fail-closed `load_credential()` hardening for `PR #37`).
+- **Execution Environment:** Windows `.venv`, Python `3.12.13`, `pytest 9.2.0`, SQLite `3.53.1`. **No GitHub Actions CI is configured.**
+- **Commands Executed:**
+  ```powershell
+  Push-Location windows_agent; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+  .\.venv\Scripts\python.exe -m pytest -q backend/tests
+  .\.venv\Scripts\python.exe -m pip check
+  git diff --check
+  ```
+- **Outcome:**
+  - Full Windows agent suite (`windows_agent/`): **`39 passed in 5.46s`** (exit `0`; up from `38`, `+1` new Windows-native test `test_windows_load_credential_fails_closed_when_any_backup_exists` covering normal replacement backup cleanup, normal load without backups, primary + single backup refusal, primary + multiple backups refusal, primary missing + backups refusal, no secret/raw-byte leakage in errors or logs, and recovery once backups are explicitly removed).
+  - Full backend regression suite (`backend/tests`): **`577 passed, 1288 warnings in 404.32s (0:06:44)`** (exit `0`; zero backend files modified).
+  - `python -m pip check` → `No broken requirements found.` (exit `0`).
+  - `git diff --check` → clean (exit `0`).

@@ -378,3 +378,93 @@ def test_windows_rollback_failure_preserves_backup_and_surfaces_recovery_error(
     assert "OSError" in log_text
     assert orig_secret.hex() not in log_text
     assert new_secret.hex() not in log_text
+
+
+@pytest.mark.windows
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-native leftover backup fail-closed test")
+def test_windows_load_credential_fails_closed_when_any_backup_exists(tmp_path: Path) -> None:
+    """Any leftover .bak-* file must block load_credential() until explicit recovery removes it."""
+    agent_dir = tmp_path / "fail_closed_backups"
+    cfg = AgentConfig.from_data_dir(agent_dir)
+    logger, _h = configure_logging(cfg)
+    try:
+        store = CredentialStore(agent_dir, enforce_windows_acl=True)
+        device_id = str(uuid4())
+        secret = os.urandom(32)
+        store.save_credential(device_id=device_id, hmac_secret=secret)
+        orig_bytes = store.path.read_bytes()
+
+        # 1. Normal replacement succeeds and removes its temporary backup.
+        new_device_id = str(uuid4())
+        new_secret = os.urandom(32)
+        meta = store.save_credential(device_id=new_device_id, hmac_secret=new_secret)
+        assert meta.leftover_backup_files == ()
+        assert store.list_backup_files() == ()
+        current_bytes = store.path.read_bytes()
+
+        # 2. No backup present + valid primary -> normal loading succeeds.
+        loaded = store.load_credential()
+        assert loaded.device_id == new_device_id
+        assert loaded.hmac_secret == new_secret
+
+        # 3. Primary + single backup present -> loading refused; neither file modified/deleted.
+        bak1 = agent_dir / f".{store.path.name}.bak-{uuid4().hex}"
+        bak1.write_bytes(orig_bytes)
+        with pytest.raises(CorruptCredentialError) as exc_primary_and_bak:
+            store.load_credential()
+        msg1 = str(exc_primary_and_bak.value)
+        assert "Explicit recovery is required" in msg1
+        assert str(bak1) in msg1
+        assert "primary credential is present" in msg1
+        assert store.path.read_bytes() == current_bytes
+        assert bak1.read_bytes() == orig_bytes
+        assert store.inspect_metadata().leftover_backup_files == (bak1,)
+
+        # 4. Multiple backups + primary present -> loading refused; all backups surfaced and preserved.
+        bak2 = agent_dir / f".{store.path.name}.bak-{uuid4().hex}"
+        bak2.write_bytes(orig_bytes)
+        expected_backups = tuple(sorted((bak1, bak2)))
+        with pytest.raises(CorruptCredentialError) as exc_multi:
+            store.load_credential()
+        msg_multi = str(exc_multi.value)
+        assert "Explicit recovery is required" in msg_multi
+        assert str(bak1) in msg_multi
+        assert str(bak2) in msg_multi
+        assert store.inspect_metadata().leftover_backup_files == expected_backups
+        assert bak1.read_bytes() == orig_bytes
+        assert bak2.read_bytes() == orig_bytes
+
+        # 5. Primary missing + backup(s) present -> loading refused; backups preserved.
+        store.path.unlink()
+        with pytest.raises(CorruptCredentialError) as exc_missing:
+            store.load_credential()
+        msg_missing = str(exc_missing.value)
+        assert "Explicit recovery is required" in msg_missing
+        assert "primary credential is missing" in msg_missing
+        assert bak1.exists() and bak2.exists()
+        assert store.inspect_metadata().exists is False
+        assert store.inspect_metadata().leftover_backup_files == expected_backups
+
+        # Verify error messages contain no secrets or raw credential bytes.
+        for err_msg in (msg1, msg_multi, msg_missing):
+            assert secret.hex() not in err_msg
+            assert new_secret.hex() not in err_msg
+            assert orig_bytes.hex() not in err_msg
+            assert current_bytes.hex() not in err_msg
+
+        # After explicit recovery removes leftover backups and restores valid primary, loading succeeds.
+        bak1.unlink()
+        bak2.unlink()
+        store.path.write_bytes(current_bytes)
+        recovered = store.load_credential()
+        assert recovered.device_id == new_device_id
+        assert recovered.hmac_secret == new_secret
+    finally:
+        close_logging(logger)
+
+    log_text = (cfg.log_dir / "agent.log").read_text(encoding="utf-8")
+    assert "event=credential_load_blocked_leftover_backup" in log_text
+    assert secret.hex() not in log_text
+    assert new_secret.hex() not in log_text
+    assert orig_bytes.hex() not in log_text
+    assert current_bytes.hex() not in log_text

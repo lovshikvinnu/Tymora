@@ -389,21 +389,28 @@ class CredentialStore:
         return tuple(sorted(p for p in self._data_dir.glob(pattern) if p.is_file()))
 
     def load_credential(self) -> DeviceCredential:
-        """Load, validate, and DPAPI-unprotect the persisted device credential."""
+        """Load, validate, and DPAPI-unprotect the persisted device credential.
+
+        Fails closed whenever any leftover ``.<filename>.bak-*`` recovery backup exists,
+        regardless of whether the primary credential file is present or missing.
+        """
         backups = self.list_backup_files()
+        if backups:
+            primary_exists = self._path.exists()
+            state = "present" if primary_exists else "missing"
+            backup_list = ", ".join(str(p) for p in backups)
+            logging.getLogger("tymora_agent").error(
+                "event=credential_load_blocked_leftover_backup count=%d primary_exists=%s",
+                len(backups),
+                primary_exists,
+            )
+            raise CorruptCredentialError(
+                f"Cannot load credential while leftover recovery backup(s) exist ({len(backups)}; "
+                f"primary credential is {state}): {backup_list}. Explicit recovery is required."
+            )
         if not self._path.exists():
-            if backups:
-                raise CorruptCredentialError(
-                    f"Primary credential file is missing but leftover recovery backup(s) exist: "
-                    f"{', '.join(str(p) for p in backups)}. Refusing to ignore recovery copy."
-                )
             raise CredentialNotFoundError(
                 f"Device credential file does not exist: {self._path}"
-            )
-        if backups:
-            logging.getLogger("tymora_agent").warning(
-                "event=credential_leftover_backup_detected count=%d",
-                len(backups),
             )
         max_file_size = _HEADER_STRUCT.size + MAX_DPAPI_DATA_BYTES
         size = self._path.stat().st_size
